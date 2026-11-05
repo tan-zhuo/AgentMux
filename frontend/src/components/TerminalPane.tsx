@@ -3,10 +3,11 @@ import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal } from '@xterm/xterm'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { agents as agentApi, errText, on, terminal as termApi, tmux as tmuxApi } from '../lib/api'
 import { STREAM_RESUMED } from '../lib/webTransport'
 import { copyText, readText } from '../lib/clipboard'
+import { createTerminalOutput } from '../lib/terminalOutput'
 import { applyMods } from '../lib/termKeys'
 import { HISTORY_LINES, bufferText, tidyTerminalText, type TextScope } from '../lib/termText'
 import type { ShellInfo } from '../lib/types'
@@ -251,7 +252,16 @@ function enableTouchSelect(host: HTMLElement): () => void {
  * instance mounted (hidden when inactive) so switching tabs never loses
  * scrollback or forces a reattach.
  */
-export function TerminalPane({ tab, active }: { tab: Tab; active: boolean }) {
+export function TerminalPane({ tab, active, visible = active }: { tab: Tab; active: boolean; visible?: boolean }) {
+  // Restoring or batch-creating dozens of persistent sessions must not attach
+  // dozens of PTYs until they are viewed. Plain shells still start immediately.
+  const [visited, setVisited] = useState(visible || !!tab.adoptShellId || (tab.kind !== 'agent' && tab.kind !== 'tmux'))
+  useEffect(() => { if (visible) setVisited(true) }, [visible])
+  if (!visited && !visible) return null
+  return <AttachedTerminalPane tab={tab} active={active} visible={visible} />
+}
+
+function AttachedTerminalPane({ tab, active, visible }: { tab: Tab; active: boolean; visible: boolean }) {
   const t = useT()
   const hostRef = useRef<HTMLDivElement | null>(null)
   const termRef = useRef<Terminal | null>(null)
@@ -271,7 +281,11 @@ export function TerminalPane({ tab, active }: { tab: Tab; active: boolean }) {
   // change; this keeps it pointed at the current render's copy.
   const copyRef = useRef<() => Promise<void>>(async () => {})
   const pasteRef = useRef<() => Promise<void>>(async () => {})
-  const textOfRef = useRef<(scope: TextScope) => Promise<string>>(async () => '')
+  const textOfRef = useRef<(scope: TextScope, lines?: number) => Promise<string>>(async () => '')
+  const visibleRef = useRef(visible)
+  visibleRef.current = visible
+  const outputRef = useRef<ReturnType<typeof createTerminalOutput> | null>(null)
+  const sendRef = useRef<(data: string) => void>(() => {})
   // The selection as it stood the instant a click arrived, captured before
   // anything the engine does with that click can drop it. Some webviews clear
   // xterm's selection on the right-click that opens the menu, which left the
@@ -317,16 +331,16 @@ export function TerminalPane({ tab, active }: { tab: Tab; active: boolean }) {
     term.attachCustomKeyEventHandler((e) => {
       if (e.type !== 'keydown') return true
       const combo = isMac ? e.metaKey && !e.ctrlKey && !e.altKey : e.ctrlKey && e.shiftKey && !e.altKey
-      if (!combo) return true
       const key = e.key.toLowerCase()
-      if (key === 'c') {
-        // Nothing selected is not this shortcut's business; on a Mac ⌘C then
-        // means whatever the platform wants it to mean.
+      const copyCombo = combo || (e.ctrlKey && !e.metaKey && !e.altKey)
+      if (key === 'c' && copyCombo) {
+        // Without a selection, Ctrl+C must still interrupt the running agent.
         if (!term.hasSelection()) return true
         e.preventDefault()
         void copyRef.current()
         return false
       }
+      if (!combo) return true
       if (key === 'v') {
         e.preventDefault()
         void pasteRef.current()
@@ -342,6 +356,9 @@ export function TerminalPane({ tab, active }: { tab: Tab; active: boolean }) {
     )
 
     termRef.current = term
+    mountedRef.current = true
+    const output = createTerminalOutput((data) => term.write(data), () => visibleRef.current)
+    outputRef.current = output
     fitRef.current = fit
     searchRef.current = search
 
@@ -377,6 +394,11 @@ export function TerminalPane({ tab, active }: { tab: Tab; active: boolean }) {
         }
         queued--
       })
+    }
+
+    sendRef.current = (data) => {
+      const id = shellIdRef.current
+      if (id) enqueueWrite(id, toBase64(data))
     }
 
     // Forward keystrokes. onBinary carries bytes xterm could not represent as
@@ -431,6 +453,8 @@ export function TerminalPane({ tab, active }: { tab: Tab; active: boolean }) {
       observer.disconnect()
       for (const d of disposersRef.current) d()
       disposersRef.current = []
+      output.discard()
+      outputRef.current = null
       term.dispose()
       termRef.current = null
     }
@@ -501,9 +525,10 @@ export function TerminalPane({ tab, active }: { tab: Tab; active: boolean }) {
         setTabState(tab.id, { shellId: info.id, status: 'open', error: undefined })
 
         const offData = on<{ id: string; b64: string }>(`term:data:${info.id}`, (d) => {
-          termRef.current?.write(fromBase64(d.b64))
+          outputRef.current?.push(fromBase64(d.b64))
         })
         const offExit = on<{ id: string; reason: string }>(`term:exit:${info.id}`, (d) => {
+          outputRef.current?.flush()
           shellIdRef.current = undefined
           setTabState(tab.id, { status: 'closed', shellId: undefined, error: d.reason })
           termRef.current?.write(`\r\n\x1b[38;5;245m── ${d.reason} ──\x1b[0m\r\n`)
@@ -577,6 +602,7 @@ export function TerminalPane({ tab, active }: { tab: Tab; active: boolean }) {
         .scrollback(id)
         .then((b64) => {
           if (!b64 || !termRef.current) return
+          outputRef.current?.discard()
           termRef.current.reset()
           termRef.current.write(fromBase64(b64))
         })
@@ -597,24 +623,25 @@ export function TerminalPane({ tab, active }: { tab: Tab; active: boolean }) {
   useEffect(() => {
     if (!active) return
     const own: KeySink = {
-      send: (data) => {
-        const id = shellIdRef.current
-        if (id) void termApi.write(id, toBase64(data)).catch(() => {})
-      },
+      send: (data) => sendRef.current(data),
       focus: () => termRef.current?.focus(),
       blur: () => termRef.current?.blur(),
       selectAll: () => termRef.current?.selectAll(),
       copySelection: () => void copyRef.current(),
-      textOf: (scope) => textOfRef.current(scope),
+      textOf: (scope, lines) => textOfRef.current(scope, lines),
     }
     setKeySink(own)
     return () => clearKeySink(own)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active])
 
-  // Re-fit and focus when this pane becomes visible.
   useEffect(() => {
-    if (!active) return
+    if (visible) outputRef.current?.flush()
+  }, [visible])
+
+  // Re-fit all visible split panes; focus only the active pane.
+  useEffect(() => {
+    if (!visible) return
     const t = window.setTimeout(() => {
       try {
         fitRef.current?.fit()
@@ -624,10 +651,10 @@ export function TerminalPane({ tab, active }: { tab: Tab; active: boolean }) {
       const term = termRef.current
       const id = shellIdRef.current
       if (term && id) void termApi.resize(id, term.cols, term.rows).catch(() => {})
-      term?.focus()
+      if (active && !useTermKeys.getState().textView) term?.focus()
     }, 30)
     return () => window.clearTimeout(t)
-  }, [active])
+  }, [active, visible])
 
   const dead = tab.status === 'closed' || tab.status === 'error'
 
@@ -660,7 +687,9 @@ export function TerminalPane({ tab, active }: { tab: Tab; active: boolean }) {
       toast('info', t('term.pasteUnavailable'))
       return
     }
-    await termApi.write(id, toBase64(text))
+    // xterm adds bracketed-paste markers when the CLI requests them. Its
+    // onData handler then uses the same ordered/retried queue as typing.
+    if (shellIdRef.current === id) termRef.current?.paste(text)
   }
 
   pasteRef.current = pasteIntoTerminal
@@ -672,23 +701,21 @@ export function TerminalPane({ tab, active }: { tab: Tab; active: boolean }) {
   // the server, and are fetched from there — by pane for an agent, whose
   // record knows which pane it lives in, and by session for a tmux tab, which
   // gives the pane the person is looking at. A plain shell's history is all
-  // in xterm already. Should the fetch fail — the session gone, the link down
-  // — the buffer is still the truth about what was on screen, and answers.
-  async function textOf(scope: TextScope): Promise<string> {
+  // in xterm already. Failed history fetches are shown by the text sheet so
+  // a partial local cache is never presented as the requested history.
+  async function textOf(scope: TextScope, lines = HISTORY_LINES): Promise<string> {
     const term = termRef.current
     if (!term) return ''
     if (scope === 'history' && (tab.kind === 'agent' || tab.kind === 'tmux')) {
-      try {
-        const raw =
-          tab.kind === 'agent'
-            ? await agentApi.logs(tab.agentId, HISTORY_LINES)
-            : await tmuxApi.capture(tab.serverId, tab.tmuxSession, HISTORY_LINES)
-        return tidyTerminalText(raw)
-      } catch {
-        /* fall through to what xterm has */
-      }
+      const raw = tab.kind === 'agent'
+        ? await agentApi.logs(tab.agentId, lines)
+        : await tmuxApi.capture(tab.serverId, tab.tmuxSession, lines)
+      return tidyTerminalText(raw)
     }
-    return bufferText(term, scope)
+    // Flush and await parsing so the snapshot includes the latest output batch.
+    outputRef.current?.flush()
+    await new Promise<void>((resolve) => term.write('', resolve))
+    return bufferText(term, scope, lines)
   }
 
   textOfRef.current = textOf
@@ -728,7 +755,12 @@ export function TerminalPane({ tab, active }: { tab: Tab; active: boolean }) {
         // This pane's text, whichever pane has focus: the menu was opened on
         // this one.
         onSelect: () =>
-          useTermKeys.getState().openTextView({ read: (scope) => textOfRef.current(scope) }),
+          useTermKeys.getState().openTextView({
+            read: (scope, lines) => textOfRef.current(scope, lines),
+            restoreFocus: () => {
+              if (mountedRef.current && useAppStore.getState().activeTabId === tab.id) termRef.current?.focus()
+            },
+          }),
       },
       separator,
       {

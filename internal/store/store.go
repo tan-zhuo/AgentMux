@@ -219,6 +219,21 @@ CREATE TABLE IF NOT EXISTS approvals (
   expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_approvals_pending ON approvals(status, created_at);
+
+CREATE TABLE IF NOT EXISTS quick_launches (
+  request_id TEXT PRIMARY KEY,
+  server_id TEXT NOT NULL,
+  dir TEXT NOT NULL,
+  command TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  workspace_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  session TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pending',
+  created INTEGER NOT NULL DEFAULT 0,
+  error TEXT NOT NULL DEFAULT ''
+);
+
 `
 
 // Store is the encrypted local database. Every method is safe for concurrent

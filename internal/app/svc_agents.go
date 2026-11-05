@@ -13,6 +13,8 @@ import (
 	"agentmux/internal/sshx"
 	"agentmux/internal/store"
 	"agentmux/internal/tmuxx"
+
+	"github.com/google/uuid"
 )
 
 // AgentService owns the lifecycle of AI agents living inside remote tmux panes.
@@ -473,88 +475,155 @@ func (a *AgentService) Broadcast(agentIDs []string, message string, execute bool
 }
 
 // QuickLaunch is the result of starting an agent straight from a directory.
+// pending can be retried with the same request ID; uncertain must be inspected
+// by attaching, because sending again could start a second command.
 type QuickLaunch struct {
-	ServerID string `json:"serverId"`
-	Dir      string `json:"dir"`
-	Session  string `json:"session"`
-	Command  string `json:"command"`
-	Created  bool   `json:"createdSession"`
-	Reused   bool   `json:"reusedSession"`
-	AgentID  string `json:"agentId"`
+	ServerID    string `json:"serverId"`
+	Dir         string `json:"dir"`
+	Session     string `json:"session"`
+	Command     string `json:"command"`
+	Created     bool   `json:"createdSession"`
+	Reused      bool   `json:"reusedSession"`
+	AgentID     string `json:"agentId"`
+	WorkspaceID string `json:"workspaceId"`
+	Name        string `json:"name"`
+	State       string `json:"state"`
+	Error       string `json:"error"`
 }
 
-// LaunchInDir starts an agent in a directory without any prior setup: it names
-// a tmux session after the folder, creates it there, and types the command in.
-//
-// This is the path from "I am looking at a project directory" to "an agent is
-// working in it" — the reason the file browser exists next to the tree rather
-// than instead of it. Re-running it on a directory whose session already has
-// something in the pane attaches instead of stacking a second agent on top.
+// LaunchInDir preserves the original API for clients without request IDs.
 func (a *AgentService) LaunchInDir(serverID, dir, command string) (QuickLaunch, error) {
-	dir = strings.TrimRight(strings.TrimSpace(dir), "/")
+	res, err := a.LaunchInDirRequest(serverID, dir, command, uuid.NewString())
+	if err == nil && res.Error != "" {
+		err = errors.New(res.Error)
+	}
+	return res, err
+}
+
+// LaunchInDirRequest creates a tracked agent in a directory. Retrying the same
+// request recovers its session instead of launching extra work. The receipt is
+// persisted before remote input, so uncertainty survives application restarts.
+func (a *AgentService) LaunchInDirRequest(serverID, dir, command, requestID string) (QuickLaunch, error) {
+	request, err := uuid.Parse(requestID)
+	if err != nil {
+		return QuickLaunch{}, errors.New("a UUID launch request ID is required")
+	}
+	requestID = request.String()
+	dir = strings.TrimSpace(dir)
+	command = strings.TrimSpace(command)
 	if serverID == "" || dir == "" {
 		return QuickLaunch{}, errors.New("a server and a directory are required")
 	}
-	command = strings.TrimSpace(command)
 	if command == "" {
 		return QuickLaunch{}, errors.New("pick a command to run")
 	}
-
-	if info := a.core.Tmux.Available(serverID); !info.Available {
-		return QuickLaunch{}, fmt.Errorf("tmux is not available on this server: %s", info.Error)
+	if a.core.IsWinHost(serverID) {
+		dir = strings.ReplaceAll(dir, `\`, "/")
 	}
-
+	// Keep filesystem roots intact while matching folders opened with a slash.
+	if dir != "/" && !(len(dir) == 3 && dir[1:] == ":/") {
+		dir = strings.TrimRight(dir, "/")
+	}
 	base := path.Base(dir)
 	if base == "" || base == "." || base == "/" {
 		base = "root"
 	}
-	session := "agentmux/" + Slug(base)
+	cli := path.Base(strings.Trim(strings.Fields(command)[0], `"'`))
 
-	res := QuickLaunch{ServerID: serverID, Dir: dir, Session: session, Command: command}
-
-	exists, err := a.core.Tmux.HasSession(serverID, session)
+	a.core.launchMu.Lock()
+	defer a.core.launchMu.Unlock()
+	rec, err := a.core.Store.PrepareQuickLaunch(store.QuickLaunchRecord{
+		RequestID: requestID, ServerID: serverID, Dir: dir, Command: command,
+		Name:    base + " · " + cli + " · " + requestID[len(requestID)-8:],
+		Session: "agentmux/" + Slug(base) + "-" + requestID,
+	}, base)
 	if err != nil {
-		return res, err
+		return QuickLaunch{}, err
+	}
+	defer a.publish()
+	reused := rec.Created || rec.State != "pending"
+	result := func(r store.QuickLaunchRecord) QuickLaunch {
+		return QuickLaunch{ServerID: r.ServerID, Dir: r.Dir, Session: r.Session, Command: r.Command,
+			Created: r.Created, Reused: reused, AgentID: r.AgentID,
+			WorkspaceID: r.WorkspaceID, Name: r.Name, State: r.State, Error: r.Error}
+	}
+	if rec.State != "pending" {
+		return result(rec), nil
+	}
+	fail := func(failure error) (QuickLaunch, error) {
+		rec.Error = failure.Error()
+		if err := a.core.Store.SetQuickLaunchError(requestID, failure); err != nil {
+			rec.Error += "; could not persist failure: " + err.Error()
+		}
+		return result(rec), nil
+	}
+	if info := a.core.Tmux.Available(serverID); !info.Available {
+		return fail(fmt.Errorf("tmux is not available on this server: %s", info.Error))
+	}
+	exists, err := a.core.Tmux.HasSession(serverID, rec.Session)
+	if err != nil {
+		return fail(err)
 	}
 	if !exists {
-		if err := a.core.Tmux.NewSession(serverID, session, dir); err != nil {
-			return res, err
+		if err := a.core.Tmux.NewSession(serverID, rec.Session, dir); err != nil {
+			return fail(err)
 		}
-		res.Created = true
 	}
-
+	rec.Created = true
+	if err := a.core.Store.MarkQuickLaunchCreated(requestID); err != nil {
+		return fail(err)
+	}
 	panes, err := a.core.Tmux.ListPanes(serverID)
 	if err != nil {
-		return res, err
+		return fail(err)
 	}
-	var pane *tmuxx.Pane
-	for i := range panes {
-		if panes[i].SessionName == session {
-			if pane == nil || panes[i].WindowIndex < pane.WindowIndex {
-				pane = &panes[i]
-			}
+	ag, err := a.core.Store.GetAgent(rec.AgentID)
+	if err != nil {
+		return fail(err)
+	}
+	pane, ok := pickPane(ag, panes)
+	if !ok {
+		return fail(fmt.Errorf("tmux session %q has no panes", rec.Session))
+	}
+	if err := a.core.Store.SetAgentPane(ag.ID, rec.Session, pane.PaneID); err != nil {
+		return fail(err)
+	}
+	claimed, err := a.core.Store.ClaimQuickLaunchSend(requestID)
+	if err != nil {
+		return fail(err)
+	}
+	if !claimed {
+		current, err := a.core.Store.QuickLaunch(requestID)
+		if err != nil {
+			return QuickLaunch{}, err
 		}
+		return result(current), nil
 	}
-	if pane == nil {
-		return res, fmt.Errorf("tmux session %q has no panes", session)
-	}
-
-	// Something is already running in there — most likely the agent from the
-	// last time this directory was launched. Leave it be and let the caller
-	// attach to it.
+	rec.State = "uncertain"
+	// A person may have attached and started work while a pending launch was
+	// interrupted. Do not type a command into an occupied pane on recovery.
 	if !shellCommands[pane.Command] {
-		res.Reused = true
-		return res, nil
+		rec.Error = "The session is already occupied; connect to inspect it."
+		_ = a.core.Store.FinishQuickLaunch(requestID, errors.New(rec.Error))
+		return result(rec), nil
 	}
-
 	full := "cd " + sshx.ShellQuote(dir) + " && " + command
 	if a.core.IsWinHost(serverID) {
 		full = "Set-Location " + psQuote(dir) + "; " + command
 	}
-	if err := a.core.Tmux.SendText(serverID, pane.PaneID, full, true); err != nil {
-		return res, err
+	sendErr := a.core.Tmux.SendText(serverID, pane.PaneID, full, true)
+	if err := a.core.Store.FinishQuickLaunch(requestID, sendErr); err != nil {
+		rec.Error = "Could not confirm command delivery; connect to inspect the session: " + err.Error()
+		return result(rec), nil
 	}
-	return res, nil
+	if sendErr != nil {
+		rec.Error = sendErr.Error()
+		return result(rec), nil
+	}
+	rec.State, rec.Error = "started", ""
+	_ = a.core.Store.UpdateAgentRuntime(ag.ID, store.StatusRunning, store.ActivityWorking, &pane.PID, "")
+	a.noteEngaged(ag, store.ActivityWorking)
+	return result(rec), nil
 }
 
 // Logs returns the tail of an agent's pane without attaching a terminal.

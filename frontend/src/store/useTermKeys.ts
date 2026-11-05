@@ -35,7 +35,7 @@ export interface KeySink {
    * screen, or as much history as the pane can lay hands on. Async because
    * for a tmux pane the history lives on the server.
    */
-  textOf: (scope: TextScope) => Promise<string>
+  textOf: (scope: TextScope, lines?: number) => Promise<string>
 }
 
 /**
@@ -44,7 +44,8 @@ export interface KeySink {
  * if focus moves to another pane underneath it.
  */
 export interface TextSource {
-  read: (scope: TextScope) => Promise<string>
+  restoreFocus?: () => void
+  read: (scope: TextScope, lines?: number) => Promise<string>
 }
 
 let sink: KeySink | null = null
@@ -94,7 +95,11 @@ export function copyTerminalSelection(): void {
 /** Open the text view on the focused terminal. */
 export function viewTerminalText(): void {
   if (!sink) return
-  useTermKeys.getState().openTextView({ read: sink.textOf })
+  const own = sink
+  useTermKeys.getState().openTextView({
+    read: own.textOf,
+    restoreFocus: () => { if (sink === own) own.focus() },
+  })
 }
 
 /** What is armed right now, for the bar and for characters typed on the keyboard. */
@@ -210,7 +215,12 @@ export const useTermKeys = create<TermKeysState>((set, get) => ({
   },
 
   closeTextView() {
-    if (get().textView) set({ textView: null })
+    const source = get().textView
+    if (!source) return
+    set({ textView: null })
+    // Touch users keep their keyboard dismissed; desktop/keyboard users can
+    // continue typing immediately, but only into the source pane.
+    if (!window.matchMedia('(pointer: coarse)').matches) source.restoreFocus?.()
   },
 }))
 

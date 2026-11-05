@@ -211,6 +211,22 @@ downloading with `curl -L -O <url>` avoids it.
 4. `Ctrl+K` opens the command palette — the fastest route to attaching to an
    agent, opening a shell, installing a CLI or changing theme.
 
+From the file browser, launch **1–50 independent agents** at a time in the same
+folder, choosing a CLI or entering a custom command. Creation stays in the
+background; use **Open** on a result to attach, or create another batch with a
+different CLI. These agents appear in the project tree with activity and
+attention badges. The session panel groups them by directory and filters by
+CLI or status; names can be edited without changing the running session.
+
+If startup is interrupted, **Retry unfinished** recovers the same launch request.
+A result marked **Check terminal** may already be running: open it and inspect
+before sending another command.
+
+Terminal **Text view** supports selecting excerpts, copying all loaded text and
+exporting it. **Recent history** starts with up to 2,000 retained lines; **Load
+more** increases the requested range up to 100,000. Export includes only the
+loaded text, and cannot recover history the host has already discarded.
+
 | Shortcut | Action |
 |---|---|
 | `Ctrl/⌘ K` | Command palette |

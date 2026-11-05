@@ -1,9 +1,9 @@
 import clsx from 'clsx'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { isDesktop } from '../lib/api'
+import { errText, isDesktop } from '../lib/api'
 import { copyText } from '../lib/clipboard'
 import { usePresence } from '../lib/motion'
-import type { TextScope } from '../lib/termText'
+import { HISTORY_LINES, MAX_HISTORY_LINES, type TextScope } from '../lib/termText'
 import { useAppStore } from '../store/useAppStore'
 import { useT } from '../store/useI18n'
 import { useTermKeys, type TextSource } from '../store/useTermKeys'
@@ -18,9 +18,8 @@ import { Segmented } from './ui'
  * no magnifier, no system Copy or Share. Select mode gets round that by
  * turning a finger into a mouse, and a mouse is a poor thing to hand a
  * finger — the selection is fixed the moment it lifts, and the next touch
- * starts over. This sheet puts the same rows into a <pre> where all of that
- * works as it does everywhere else, and gets out of the way once something
- * has been copied.
+ * starts over. This sheet puts the same rows into a read-only text field,
+ * with native selection handles, and stays open for further copies.
  *
  * Where the text comes from is the pane's business — see `KeySink.textOf`.
  * The sheet knows two scopes: the screen, which is instant, and the history,
@@ -33,49 +32,55 @@ export function TerminalTextSheet() {
   const toast = useAppStore((s) => s.toast)
   // Held through the exit so the sheet can slide back down the way it came.
   const { value: source, exiting } = usePresence(live)
-  const preRef = useRef<HTMLPreElement | null>(null)
+  const textRef = useRef<HTMLTextAreaElement | null>(null)
 
   // The scope is remembered against the source it was picked for, so every
   // opening starts on the screen — it is what the person was just looking at,
   // and it costs nothing to show — while a sheet on its way out keeps the
   // scope it had rather than flicking back for its last frames.
-  const [picked, setPicked] = useState<{ of: TextSource; scope: TextScope } | null>(null)
+  const [picked, setPicked] = useState<{ of: TextSource; scope: TextScope; lines: number } | null>(null)
   const scope: TextScope = picked && picked.of === source ? picked.scope : 'screen'
-  const pickScope = (next: TextScope) => source && setPicked({ of: source, scope: next })
+  const lines = picked?.of === source ? picked.lines : HISTORY_LINES
+  const pickScope = (next: TextScope) => source && setPicked({ of: source, scope: next, lines })
+  const [attempt, setAttempt] = useState(0)
 
   // What has been read, tagged with where and what for: a stale answer for
   // another scope, or another terminal, shows as loading rather than as the
   // wrong text for a frame.
-  const [loaded, setLoaded] = useState<{ of: TextSource; scope: TextScope; text: string } | null>(
-    null,
-  )
-  const ready = loaded && loaded.of === source && loaded.scope === scope ? loaded : null
+  const [loaded, setLoaded] = useState<{
+    of: TextSource; scope: TextScope; lines: number; attempt: number; text: string; error?: string
+  } | null>(null)
+  const ready = loaded && loaded.of === source && loaded.scope === scope && loaded.lines === lines && loaded.attempt === attempt ? loaded : null
   const text = ready?.text ?? ''
+  const [selection, setSelection] = useState<{ of: typeof ready; text: string } | null>(null)
+  const selectedText = selection?.of === ready ? selection.text : ''
 
   useEffect(() => {
     if (!live) return
     let stale = false
     live
-      .read(scope)
-      .catch(() => '')
+      .read(scope, lines)
       .then((got) => {
-        if (!stale) setLoaded({ of: live, scope, text: got })
+        if (!stale) setLoaded({ of: live, scope, lines, attempt, text: got })
+      })
+      .catch((error) => {
+        if (!stale) setLoaded({ of: live, scope, lines, attempt, text: '', error: errText(error) })
       })
     return () => {
       stale = true
     }
-  }, [live, scope])
+  }, [live, scope, lines, attempt])
 
   // The newest output is at the end, and it is what was on screen: start there.
   useLayoutEffect(() => {
-    const pre = preRef.current
-    if (pre) pre.scrollTop = pre.scrollHeight
+    const field = textRef.current
+    if (field) field.scrollTop = field.scrollHeight
   }, [ready])
 
   // Focus moves into the sheet so the keyboard's arrows scroll it, and so the
   // terminal behind it stops being where keystrokes go.
   useEffect(() => {
-    if (source && !exiting) preRef.current?.focus({ preventScroll: true })
+    if (source && !exiting) textRef.current?.focus({ preventScroll: true })
   }, [source, exiting])
 
   useEffect(() => {
@@ -89,19 +94,17 @@ export function TerminalTextSheet() {
     return () => window.removeEventListener('keydown', onKey)
   }, [source, exiting, close])
 
-  // Called straight from the release and nothing later: on a plain-http
+  // Called directly from the click: on a plain-http
   // address the clipboard is execCommand, which only works inside the gesture
-  // that asked for it. Closing on success is the same bargain select mode
-  // makes — the sheet was opened for this copy, and it has happened.
-  const copyAll = () => {
-    if (!text) return
-    void copyText(text).then((ok) => {
+  // that asked for it. Keep the sheet open to copy additional excerpts.
+  const copy = (value: string) => {
+    if (!value) return
+    void copyText(value).then((ok) => {
       if (!ok) {
         toast('error', t('term.copyFailed'))
         return
       }
-      toast('ok', t('term.copied', { n: text.length }))
-      close()
+      toast('ok', t('term.copied', { n: value.length }))
     })
   }
 
@@ -113,6 +116,18 @@ export function TerminalTextSheet() {
     void navigator.share({ text }).catch(() => {
       /* dismissed, or nothing on this device would take it */
     })
+  }
+
+  const exportText = () => {
+    if (!text) return
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `agentmux-${scope}-${new Date().toISOString().replace(/[:.]/g, '-')}.txt`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
   if (!source) return null
@@ -153,33 +168,60 @@ export function TerminalTextSheet() {
             onChange={pickScope}
             options={[
               { value: 'screen', label: t('term.text.screen') },
-              { value: 'history', label: t('term.text.history') },
+              { value: 'history', label: t('term.text.recent') },
             ]}
           />
         </header>
-        {/* Selectable, and wrapped rather than scrolled sideways: a soft wrap
-            is not copied, so the text comes out as it was, and everything in
-            a line is reachable without a second axis of scrolling under a
-            selection handle. */}
-        <pre
-          ref={preRef}
-          tabIndex={0}
+        {scope === 'history' && (
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 pt-2">
+            <p className="text-xs text-ink-500">{t('term.text.range', { n: lines })}</p>
+            <SheetButton
+              label={t('term.text.loadMore')}
+              disabled={!ready || lines >= MAX_HISTORY_LINES}
+              onPress={() => setPicked({ of: source, scope, lines: Math.min(MAX_HISTORY_LINES, lines * 2) })}
+            />
+          </div>
+        )}
+        {ready?.error && (
+          <div role="alert" className="flex shrink-0 items-center justify-between gap-2 px-4 pt-2 text-xs text-danger">
+            <span>{t('term.text.loadFailed')}: {ready.error}</span>
+            <SheetButton label={t('common.retry')} onPress={() => setAttempt((n) => n + 1)} />
+          </div>
+        )}
+        <p className="shrink-0 px-4 pt-2 text-xs text-ink-500">{t('term.text.selectHint')}</p>
+        <textarea
+          ref={textRef}
+          readOnly
+          value={text}
+          placeholder={ready?.error ? '' : ready ? t('term.text.empty') : t('common.loading')}
+          aria-label={t('term.textView')}
+          spellCheck={false}
+          onSelect={(e) => {
+            const field = e.currentTarget
+            setSelection({ of: ready, text: field.value.slice(field.selectionStart, field.selectionEnd) })
+          }}
+          // Leave the native selection/copy menu available on desktop and touch.
+          onContextMenu={(e) => e.stopPropagation()}
           className={clsx(
-            'min-h-0 flex-1 overflow-y-auto px-4 py-3 outline-none select-text',
+            'min-h-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent px-4 py-3 outline-none select-text',
             'font-mono text-[12.5px] leading-[1.45] whitespace-pre-wrap [overflow-wrap:anywhere] text-ink-200',
           )}
-        >
-          {text || (
-            <span className="text-ink-500">{ready ? t('term.text.empty') : t('common.loading')}</span>
-          )}
-        </pre>
+          style={{ WebkitUserSelect: 'text' }}
+        />
         <footer
-          className="flex shrink-0 items-center justify-end gap-2 border-t hairline px-4 pt-3"
+          className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t hairline px-4 pt-3"
           style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
         >
           <SheetButton label={t('common.close')} onPress={close} />
+          <SheetButton label={t('term.text.exportLoaded')} onPress={exportText} disabled={!text} />
           {canShare && <SheetButton label={t('term.text.share')} onPress={share} disabled={!text} />}
-          <SheetButton label={t('term.text.copyAll')} onPress={copyAll} primary disabled={!text} />
+          <SheetButton label={t('term.text.copyAll')} onPress={() => copy(text)} disabled={!text} />
+          <SheetButton
+            label={t('term.text.copySelection')}
+            onPress={() => copy(selectedText)}
+            primary
+            disabled={!selectedText}
+          />
         </footer>
       </div>
     </div>
@@ -188,8 +230,8 @@ export function TerminalTextSheet() {
 
 /**
  * A footer button. Like the key bar's, it cancels the press and acts on the
- * release: the copy has to begin inside the gesture, and this is the one
- * handler that is both inside it and after the finger has committed.
+ * click so mouse, touch and keyboard activation all work. Preventing focus
+ * on pointer down keeps the selected excerpt intact.
  */
 function SheetButton({
   label,
@@ -215,7 +257,7 @@ function SheetButton({
           : 'bg-ink-800 text-ink-200 active:bg-ink-700',
       )}
       onPointerDown={(e) => e.preventDefault()}
-      onPointerUp={(e) => {
+      onClick={(e) => {
         e.preventDefault()
         onPress()
       }}

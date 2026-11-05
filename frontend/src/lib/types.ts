@@ -424,6 +424,10 @@ export interface AgentChoice {
 
 /** The outcome of launching an agent straight from a directory. */
 export interface QuickLaunch {
+  workspaceId: string
+  name: string
+  state: 'pending' | 'uncertain' | 'started'
+  error: string
   serverId: string
   dir: string
   session: string

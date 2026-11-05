@@ -27,7 +27,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { errText, files as filesApi, on, tree as treeApi, windows as windowsApi } from '../lib/api'
 import { copyText } from '../lib/clipboard'
 import type { MsgKey, TFunc } from '../lib/i18n'
-import type { FileEntry, Listing, SearchHit, Transfer } from '../lib/types'
+import type { FileEntry, Listing, QuickLaunch, SearchHit, Transfer } from '../lib/types'
 import { useTouchDevice } from '../lib/useCompact'
 import { useAppStore, type Tab } from '../store/useAppStore'
 import { confirmAction } from '../store/useConfirm'
@@ -123,7 +123,8 @@ export function FileBrowser({ tab }: { tab: Tab }) {
   const detached = useAppStore((s) => s.detached)
 
   /** Attach to the session the launcher just started. */
-  function openAgentTab(session: string, title: string) {
+  function openAgentTab(result: QuickLaunch) {
+    const { session, name: title, agentId, workspaceId } = result
     setLaunch(null)
     if (detached) {
       // This window shows one tab and has no strip to add another to, so the
@@ -132,10 +133,10 @@ export function FileBrowser({ tab }: { tab: Tab }) {
         .detach(
           {
             title,
-            kind: 'tmux',
+            kind: 'agent',
             serverId: tab.serverId,
-            workspaceId: tab.workspaceId,
-            agentId: '',
+            workspaceId,
+            agentId,
             tmuxSession: session,
             command: '',
             shellId: '',
@@ -150,10 +151,10 @@ export function FileBrowser({ tab }: { tab: Tab }) {
     }
     openTab({
       title,
-      kind: 'tmux',
+      kind: 'agent',
       serverId: tab.serverId,
-      workspaceId: tab.workspaceId,
-      agentId: '',
+      workspaceId,
+      agentId,
       tmuxSession: session,
     })
   }
@@ -540,6 +541,7 @@ export function FileBrowser({ tab }: { tab: Tab }) {
           in a bar above the listing that has to be found and then cancelled. */}
       {launch && (
         <AgentPicker
+          key={`${tab.serverId}:${launch.dir}`}
           serverId={tab.serverId}
           dir={launch.dir}
           x={launch.x}
