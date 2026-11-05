@@ -12,6 +12,7 @@ export type TextScope = 'screen' | 'history'
  * round trip; the whole scrollback could be a hundred times that.
  */
 export const HISTORY_LINES = 2000
+export const MAX_HISTORY_LINES = 100000
 
 /**
  * Captured terminal text, made fit to read as text.
@@ -55,9 +56,9 @@ export function tidyTerminalText(raw: string): string {
  * The screen is the viewport, not the live screen: someone who scrolled up to
  * look at something and then asked for the text meant that something.
  */
-export function bufferText(term: Terminal, scope: TextScope): string {
+export function bufferText(term: Terminal, scope: TextScope, limit = HISTORY_LINES): string {
   const buf = term.buffer.active
-  const start = scope === 'screen' ? buf.viewportY : 0
+  const start = scope === 'screen' ? buf.viewportY : Math.max(0, buf.length - limit)
   const end = scope === 'screen' ? Math.min(buf.length, buf.viewportY + term.rows) : buf.length
   const lines: string[] = []
   for (let y = start; y < end; y++) {

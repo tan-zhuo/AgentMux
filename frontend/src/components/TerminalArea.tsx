@@ -821,7 +821,7 @@ export function TerminalArea() {
                 ) : tab.kind === 'editor' ? (
                   <EditorPane tab={tab} active={focused} />
                 ) : (
-                  <TerminalPane tab={tab} active={focused} />
+                  <TerminalPane tab={tab} active={focused} visible={shown && (!zoomed || focused)} />
                 )}
 
                 {/* Reading one pane of a nine-way grid needs it bigger, and a

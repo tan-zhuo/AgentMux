@@ -1,10 +1,11 @@
 import clsx from 'clsx'
-import { Plus, RefreshCw, Terminal, Trash2 } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { Pencil, Plus, RefreshCw, Terminal, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { errText, tmux as tmuxApi } from '../../lib/api'
-import type { TmuxServerView } from '../../lib/types'
+import type { Agent, TmuxServerView } from '../../lib/types'
 import { useAppStore } from '../../store/useAppStore'
 import { confirmAction } from '../../store/useConfirm'
+import { useDialogs } from '../../store/useDialogs'
 import { useT } from '../../store/useI18n'
 import { Badge, Button, Empty, iconButtonClass, inputClass } from '../ui'
 
@@ -12,6 +13,8 @@ import { Badge, Button, Empty, iconButtonClass, inputClass } from '../ui'
  *  This is the view that makes "my agent is still running over there" concrete. */
 export function TmuxPanel({ serverId }: { serverId: string }) {
   const openTab = useAppStore((s) => s.openTab)
+  const openDialog = useDialogs((s) => s.open)
+  const snapshot = useAppStore((s) => s.snapshot)
   const toast = useAppStore((s) => s.toast)
   const toggleTarget = useAppStore((s) => s.toggleBroadcastTarget)
   const isTarget = useAppStore((s) => s.isBroadcastTarget)
@@ -22,25 +25,62 @@ export function TmuxPanel({ serverId }: { serverId: string }) {
   const [loading, setLoading] = useState(false)
   const [newName, setNewName] = useState('')
   const [creating, setCreating] = useState(false)
+  const [query, setQuery] = useState('')
+  const [command, setCommand] = useState('')
+  const [state, setState] = useState('')
+  const loadRequest = useRef(0)
 
   const load = useCallback(async () => {
+    const request = ++loadRequest.current
     setLoading(true)
     try {
-      setView(await tmuxApi.view(serverId))
+      const next = await tmuxApi.view(serverId)
+      if (request !== loadRequest.current) return
+      setView(next)
+      await useAppStore.getState().refreshSnapshot()
     } catch (e) {
+      if (request !== loadRequest.current) return
       toast('error', errText(e))
       setView(null)
     } finally {
-      setLoading(false)
+      if (request === loadRequest.current) setLoading(false)
     }
   }, [serverId, toast])
 
+  const knownSessions = snapshot.agents
+    .filter((a) => snapshot.workspaces.some((w) => w.id === a.workspaceId && w.serverId === serverId))
+    .map((a) => a.tmuxSession).sort().join('\n')
   useEffect(() => {
     void load()
-  }, [load])
+  }, [load, knownSessions])
 
-  const sessions = view?.sessions ?? []
-  const panes = view?.panes ?? []
+  // Never apply controls for the current host to a previous host's rows.
+  const currentView = view?.serverId === serverId ? view : null
+  const sessions = currentView?.sessions ?? []
+  const panes = currentView?.panes ?? []
+  const workspaceById = new Map(snapshot.workspaces.filter((w) => w.serverId === serverId).map((w) => [w.id, w]))
+  const agentBySession = new Map(snapshot.agents.filter((a) => workspaceById.has(a.workspaceId)).map((a) => [a.tmuxSession, a]))
+  const commands = Array.from(new Set(Array.from(agentBySession.values(), (a) => a.command))).sort()
+  const groups = new Map<string, typeof sessions>()
+  const matchesState = (agent?: Agent) => {
+    if (!state) return true
+    if (!agent) return state === 'unknown'
+    if (state === 'attention') return !!agent.attention
+    if (state === 'done') return agent.attention === 'done'
+    if (state === 'input') return agent.activity === 'input' || agent.attention === 'input'
+    if (state === 'working') return agent.activity === 'working'
+    if (state === 'idle') return agent.status === 'idle' || agent.activity === 'quiet'
+    return agent.status === state
+  }
+  for (const session of sessions) {
+    const agent = agentBySession.get(session.name)
+    const directory = (agent && workspaceById.get(agent.workspaceId)?.remotePath)
+      || panes.find((p) => p.sessionName === session.name)?.path || t('tmux.unknownDirectory')
+    if (command && agent?.command !== command) continue
+    if (!matchesState(agent)) continue
+    if (query && ![directory, session.name, agent?.name, agent?.command].join(' ').toLowerCase().includes(query.toLowerCase())) continue
+    groups.set(directory, [...(groups.get(directory) ?? []), session])
+  }
 
   return (
     <div className="flex h-full flex-col">
@@ -77,18 +117,44 @@ export function TmuxPanel({ serverId }: { serverId: string }) {
         </div>
       )}
 
-      {view?.error && (
-        <p className="border-b hairline px-3 py-2 text-[11px] text-danger">{view.error}</p>
+      {currentView?.error && (
+        <p className="border-b hairline px-3 py-2 text-[11px] text-danger">{currentView.error}</p>
       )}
 
+      <div className="space-y-2 border-b hairline px-3 py-2">
+        <input aria-label={t('tmux.search')} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('tmux.search')} className={inputClass} />
+        <div className="flex gap-2">
+          <select aria-label={t('tmux.filterCLI')} value={command} onChange={(e) => setCommand(e.target.value)} className={clsx(inputClass, 'min-w-0 flex-1')}>
+            <option value="">{t('tmux.allCLI')}</option>
+            {commands.map((cmd) => <option key={cmd} value={cmd}>{cmd}</option>)}
+          </select>
+          <select aria-label={t('tmux.filterState')} value={state} onChange={(e) => setState(e.target.value)} className={clsx(inputClass, 'min-w-0 flex-1')}>
+            <option value="">{t('tmux.allStates')}</option>
+            <option value="attention">{t('tmux.needsAttention')}</option>
+            <option value="working">{t('agent.status.running')}</option>
+            <option value="input">{t('agent.attention.input')}</option>
+            <option value="done">{t('agent.attention.done')}</option>
+            <option value="idle">{t('agent.status.idle')}</option>
+            <option value="error">{t('agent.status.error')}</option>
+            <option value="unknown">{t('agent.status.unknown')}</option>
+          </select>
+        </div>
+      </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {sessions.length === 0 && !loading && !view?.error && (
+        {sessions.length === 0 && !loading && !currentView?.error && (
           <Empty
             title={t('tmux.none')}
             hint={t('tmux.none.hint')}
           />
         )}
-        {sessions.map((s) => {
+        {!!sessions.length && !groups.size && <p className="px-3 py-4 text-xs text-ink-500">{t('tmux.noMatches')}</p>}
+        {Array.from(groups).sort(([a], [b]) => a.localeCompare(b)).map(([directory, group]) => <section key={directory}>
+          <h3 className="sticky top-0 z-10 flex gap-2 border-b hairline bg-ink-900 px-3 py-2 text-xs font-medium text-ink-300">
+            <span className="min-w-0 flex-1 truncate" title={directory}>{directory}</span><span>{group.length}</span>
+          </h3>
+          {group.map((s) => {
+          const agent = agentBySession.get(s.name)
+          const target = { agentId: agent?.id ?? '', serverId, session: s.name }
           const sessionPanes = panes.filter((p) => p.sessionName === s.name)
           return (
             <div key={s.name} className="border-b hairline px-3 py-2">
@@ -97,25 +163,28 @@ export function TmuxPanel({ serverId }: { serverId: string }) {
                     starts as a session with no agent record behind it. */}
                 <input
                   type="checkbox"
-                  checked={isTarget({ agentId: '', serverId, session: s.name })}
-                  onChange={() => toggleTarget({ agentId: '', serverId, session: s.name })}
+                  checked={isTarget(target)}
+                  onChange={() => toggleTarget(target)}
                   title={t('tree.includeInBroadcast')}
                   className="h-3 w-3 shrink-0 accent-accent"
                 />
                 <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-100">
-                  {s.name}
+                  {agent?.name || s.name}
                 </span>
+                {agent?.attention && <Badge tone={agent.attention === 'input' ? 'warn' : 'ok'}>{t(agent.attention === 'input' ? 'agent.attention.input' : 'agent.attention.done')}</Badge>}
+                {agent && !agent.attention && <Badge>{t(agent.activity === 'input' ? 'agent.activity.input' : agent.activity === 'quiet' ? 'agent.activity.quiet' : `agent.status.${agent.status}`)}</Badge>}
+                {agent && <button title={t('tmux.editAgent')} onClick={() => openDialog({ kind: 'agent', agent })} className={clsx(iconButtonClass, 'text-ink-400 hover:text-ink-100')}><Pencil size={12} /></button>}
                 {s.attached && <Badge tone="ok">{t('tmux.attached')}</Badge>}
                 <Badge>{t('tmux.windowCount', { n: s.windows })}</Badge>
                 <button
                   title={t('tmux.attachNewTab')}
                   onClick={() =>
                     openTab({
-                      title: s.name.split('/').pop() || s.name,
-                      kind: 'tmux',
+                      title: agent?.name || s.name.split('/').pop() || s.name,
+                      kind: agent ? 'agent' : 'tmux',
                       serverId,
-                      workspaceId: '',
-                      agentId: '',
+                      workspaceId: agent?.workspaceId ?? '',
+                      agentId: agent?.id ?? '',
                       tmuxSession: s.name,
                     })
                   }
@@ -150,6 +219,8 @@ export function TmuxPanel({ serverId }: { serverId: string }) {
                   <Trash2 size={12} />
                 </button>
               </div>
+              {agent && <p className="mt-1 truncate font-mono text-[10.5px] text-ink-500" title={agent.command}>{agent.command}</p>}
+              {agent?.progressText && <p className="mt-1 truncate text-[10.5px] text-ink-400" title={agent.progressText}>{agent.progressText}</p>}
               {sessionPanes.length > 0 && (
                 <ul className="mt-1 space-y-0.5 pl-1">
                   {sessionPanes.map((p) => (
@@ -169,6 +240,7 @@ export function TmuxPanel({ serverId }: { serverId: string }) {
             </div>
           )
         })}
+        </section>)}
       </div>
     </div>
   )

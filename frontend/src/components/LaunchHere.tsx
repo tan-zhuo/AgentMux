@@ -2,95 +2,99 @@ import clsx from 'clsx'
 import { Bot, Rocket, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { agents as agentApi, errText, toolkit } from '../lib/api'
-import { tAround } from '../lib/i18n'
-import type { AgentChoice } from '../lib/types'
+import type { AgentChoice, QuickLaunch } from '../lib/types'
 import { useAppStore } from '../store/useAppStore'
 import { useT } from '../store/useI18n'
 import { Button, iconButtonClass, inputClass } from './ui'
 
-/** The panel's fixed width, needed before it is measured to keep the first
- *  frame from being drawn off the edge of the window. */
-const PANEL_W = 320
+const PANEL_W = 360
+const MAX_BATCH = 50
+interface Attempt { id: string; command: string; result?: QuickLaunch; error?: string }
 
-/**
- * Starts an agent in a directory in one step.
- *
- * The whole point is to skip the setup: no project, no workspace, no agent
- * record. It names a tmux session after the folder, creates it there, runs the
- * command, and attaches — which is the sequence people were doing by hand.
- *
- * It opens at a point rather than under a trigger, because the thing being
- * launched into is usually a folder that was just clicked, and a panel that
- * appears somewhere else means crossing the window to answer a question raised
- * where the pointer already is.
- */
-export function AgentPicker({
-  serverId,
-  dir,
-  x,
-  y,
-  onClose,
-  onLaunched,
-}: {
+// randomUUID is unavailable on plain HTTP; getRandomValues still works there.
+function requestID(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 15) | 64
+  bytes[8] = (bytes[8] & 63) | 128
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
+function loadAttempts(key: string): Attempt[] {
+  try {
+    const saved: unknown = JSON.parse(sessionStorage.getItem(key) ?? '[]')
+    return Array.isArray(saved) ? saved.filter((a): a is Attempt =>
+      !!a && typeof a.id === 'string' && typeof a.command === 'string') : []
+  } catch { return [] }
+}
+
+/** Batch creation stays beside the folder; opening a terminal is a separate action. */
+export function AgentPicker({ serverId, dir, x, y, onClose, onLaunched }: {
   serverId: string
   dir: string
   x: number
   y: number
   onClose: () => void
-  onLaunched: (session: string, title: string) => void
+  onLaunched: (result: QuickLaunch) => void
 }) {
   const toast = useAppStore((s) => s.toast)
   const t = useT()
   const [choices, setChoices] = useState<AgentChoice[] | null>(null)
   const [custom, setCustom] = useState('')
+  const [count, setCount] = useState(1)
+  const [lastCommand, setLastCommand] = useState('')
   const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
   const [cursor, setCursor] = useState(0)
   const boxRef = useRef<HTMLDivElement | null>(null)
   const [pos, setPos] = useState({ left: x, top: y })
+  const key = `agentmux.launches:${JSON.stringify([serverId, dir])}`
+  const [attempts, setAttempts] = useState<Attempt[]>(() => loadAttempts(key))
+  const attemptsRef = useRef(attempts)
+  const mounted = useRef(true)
+  const folder = dir.replaceAll('\\', '/').split('/').filter(Boolean).pop() || dir
 
-  const folder = dir.split('/').filter(Boolean).pop() || dir
+  function save(next: Attempt[]) {
+    attemptsRef.current = next
+    // Save before sending: a lost response or page reload must reuse its ID.
+    try { sessionStorage.setItem(key, JSON.stringify(next)) } catch { /* current view retains IDs */ }
+    if (mounted.current) setAttempts(next)
+  }
 
-  // Placed at the pointer, then nudged back inside the window — the list grows
-  // when the detected agents arrive, so this re-runs on that too.
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
   useLayoutEffect(() => {
     const el = boxRef.current
-    const w = el?.offsetWidth ?? PANEL_W
-    const h = el?.offsetHeight ?? 260
     const pad = 8
-    const next = {
-      left: Math.max(pad, Math.min(x, window.innerWidth - w - pad)),
-      top: Math.max(pad, Math.min(y, window.innerHeight - h - pad)),
-    }
-    setPos((prev) => (prev.left === next.left && prev.top === next.top ? prev : next))
-  }, [x, y, choices])
+    setPos({
+      left: Math.max(pad, Math.min(x, window.innerWidth - (el?.offsetWidth ?? PANEL_W) - pad)),
+      top: Math.max(pad, Math.min(y, window.innerHeight - (el?.offsetHeight ?? 260) - pad)),
+    })
+  }, [x, y, choices, attempts])
 
   useEffect(() => {
     let cancelled = false
-    toolkit
-      .installedAgents(serverId)
+    toolkit.installedAgents(serverId)
       .then((c) => !cancelled && setChoices(c))
       .catch(() => !cancelled && setChoices([]))
-    return () => {
-      cancelled = true
-    }
+    return () => { cancelled = true }
   }, [serverId])
 
-  // Takes focus the way a menu does, so the arrow keys reach the list rather
-  // than the terminal underneath, and hands it back on the way out.
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null
     boxRef.current?.focus()
-    return () => {
-      if (before && document.contains(before)) before.focus()
-    }
+    return () => { if (before && document.contains(before)) before.focus() }
   }, [])
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) onClose()
+      if (!busyRef.current && boxRef.current && !boxRef.current.contains(e.target as Node)) onClose()
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape' && !busyRef.current) onClose()
     }
     document.addEventListener('mousedown', onDown)
     window.addEventListener('keydown', onKey)
@@ -100,198 +104,129 @@ export function AgentPicker({
     }
   }, [onClose])
 
-  async function launch(command: string) {
-    const cmd = command.trim()
-    if (!cmd) return
+  async function run(items: Attempt[]) {
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
+    let started = 0
     try {
-      const r = await agentApi.launchInDir(serverId, dir, cmd)
-      onClose()
-      onLaunched(r.session, folder)
-      if (r.reusedSession) {
-        toast('info', t('launch.reused', { session: r.session }))
-      } else {
-        toast('ok', t('launch.started', { command: cmd, session: r.session }))
+      for (const item of items) {
+        // Do not start the remainder if the owning file tab was closed.
+        if (!mounted.current) break
+        let patch: Partial<Attempt>
+        try {
+          const result = await agentApi.launchInDirRequest(serverId, dir, item.command, item.id)
+          patch = { result, error: result.error || undefined }
+          if (result.state === 'started') started++
+        } catch (e) {
+          patch = { error: errText(e) }
+        }
+        save(attemptsRef.current.map((a) => a.id === item.id ? { ...a, ...patch } : a))
       }
-    } catch (e) {
-      toast('error', errText(e))
+      await useAppStore.getState().refreshSnapshot()
+      if (mounted.current) toast(started === items.length ? 'ok' : 'info', t('launch.batchResult', { n: started, total: items.length }))
     } finally {
-      setBusy(false)
+      busyRef.current = false
+      if (mounted.current) setBusy(false)
     }
   }
 
-  const list = choices ?? []
-  // The session name is set in mono inside the sentence, so it is split rather
-  // than interpolated — where a language puts it is the translation's business.
-  const creates = tAround(t('launch.creates'), 'session')
+  function launch(command: string) {
+    const cmd = command.trim()
+    if (!cmd || busyRef.current) return
+    const size = Math.max(1, Math.min(MAX_BATCH, Math.trunc(count) || 1))
+    const items = Array.from({ length: size }, () => ({ id: requestID(), command: cmd }))
+    // Keep every unresolved operation and a bounded list of completed launches.
+    const retained = attemptsRef.current.filter((a) => a.result?.state !== 'started')
+      .concat(attemptsRef.current.filter((a) => a.result?.state === 'started').slice(-50))
+    save([...retained, ...items])
+    setLastCommand(cmd)
+    void run(items)
+  }
 
+  const list = choices ?? []
+  const retryable = attempts.filter((a) => !a.result || a.result.state === 'pending')
   return (
-    <div
-      ref={boxRef}
-      style={{ left: pos.left, top: pos.top, width: PANEL_W }}
-      // Arrow keys and Enter, so a picker that opened under the pointer can also
-      // be answered from the keyboard. Keys typed into the command field below
-      // are its own business.
+    <div ref={boxRef} role="dialog" aria-label={t('launch.title', { folder })}
+      style={{ left: pos.left, top: pos.top, width: PANEL_W, maxWidth: 'calc(100vw - 16px)', maxHeight: 'calc(100dvh - 16px)' }}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return
-        if (e.key === 'ArrowDown') {
-          e.preventDefault()
-          setCursor((c) => Math.min(c + 1, list.length - 1))
-        } else if (e.key === 'ArrowUp') {
-          e.preventDefault()
-          setCursor((c) => Math.max(c - 1, 0))
-        } else if (e.key === 'Enter') {
-          e.preventDefault()
-          const pick = list[cursor]
-          if (pick) void launch(pick.command)
-        }
-      }}
-      tabIndex={-1}
-      className="fixed z-50 overflow-hidden rounded-card border hairline bg-ink-850 shadow-2xl outline-none"
-    >
-      <div className="flex items-start justify-between gap-2 border-b hairline px-3 py-2">
+        if (e.key === 'ArrowDown') { e.preventDefault(); setCursor((c) => Math.min(c + 1, list.length - 1)) }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); setCursor((c) => Math.max(c - 1, 0)) }
+        else if (e.key === 'Enter') { e.preventDefault(); if (list[cursor]) launch(list[cursor].command) }
+      }} tabIndex={-1}
+      className="fixed z-50 flex flex-col overflow-hidden rounded-card border hairline bg-ink-850 shadow-2xl outline-none">
+      <div className="flex shrink-0 items-start justify-between gap-2 border-b hairline px-3 py-2">
         <div className="min-w-0">
           <p className="text-xs font-semibold text-ink-100">{t('launch.title', { folder })}</p>
-          <p className="mt-0.5 truncate font-mono text-[10.5px] text-ink-500">{dir}</p>
-          <p className="mt-1 text-[10.5px] text-ink-500">
-            {creates[0]}
-            <span className="font-mono text-ink-400">agentmux/{slug(folder)}</span>
-            {creates[1]}
-          </p>
+          <p className="mt-0.5 truncate font-mono text-[10.5px] text-ink-500" title={dir}>{dir}</p>
+          <p className="mt-1 text-[10.5px] text-ink-500">{t('launch.backgroundHint')}</p>
         </div>
-        <button
-          onClick={onClose}
-          className={clsx(iconButtonClass, 'text-ink-500 hover:bg-ink-800 hover:text-ink-100')}
-        >
-          <X size={12} />
-        </button>
+        <button disabled={busy} onClick={onClose} aria-label={t('common.close')}
+          className={clsx(iconButtonClass, 'text-ink-500 hover:bg-ink-800 disabled:opacity-40')}><X size={12} /></button>
       </div>
-
-      <div className="max-h-56 overflow-y-auto py-1">
-        {choices === null && (
-          <p className="px-3 py-2 text-[11px] text-ink-500">{t('launch.detecting')}</p>
-        )}
-        {choices?.length === 0 && (
-          <p className="px-3 py-2 text-[11px] leading-relaxed text-ink-500">
-            {t('launch.none')}
-          </p>
-        )}
-        {list.map((c, i) => (
-          <button
-            key={c.id}
-            disabled={busy}
-            onMouseEnter={() => setCursor(i)}
-            onClick={() => void launch(c.command)}
-            className={clsx(
-              'flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs disabled:opacity-50',
-              i === cursor ? 'bg-accent text-white' : 'text-ink-200 hover:bg-ink-800',
-            )}
-          >
-            <Bot size={13} className={clsx('shrink-0', i === cursor ? 'text-white' : 'text-accent')} />
-            <span className="min-w-0 flex-1 truncate">{c.name}</span>
-            <span
-              className={clsx(
-                'shrink-0 font-mono text-[10.5px]',
-                i === cursor ? 'text-white/70' : 'text-ink-600',
-              )}
-            >
-              {c.command}
-            </span>
-          </button>
-        ))}
-      </div>
-
-      <div className="border-t hairline px-3 py-2">
-        <label className="mb-1 block text-[10.5px] text-ink-500">{t('launch.other')}</label>
-        <div className="flex gap-1.5">
-          <input
-            value={custom}
-            onChange={(e) => setCustom(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') void launch(custom)
-            }}
-            placeholder="claude --resume"
-            className={clsx(inputClass, 'font-mono')}
-          />
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={busy || !custom.trim()}
-            onClick={() => void launch(custom)}
-          >
-            {t('launch.run')}
-          </Button>
+      <div className="min-h-0 overflow-y-auto">
+        <label className="flex items-center gap-2 border-b hairline px-3 py-2 text-xs text-ink-300">
+          {t('launch.quantity')}
+          <input aria-label={t('launch.quantity')} type="number" min={1} max={MAX_BATCH} value={count} disabled={busy}
+            onChange={(e) => setCount(Math.max(1, Math.min(MAX_BATCH, Number(e.target.value) || 1)))}
+            className={clsx(inputClass, 'w-20')} />
+        </label>
+        <div className="py-1">
+          {choices === null && <p className="px-3 py-2 text-[11px] text-ink-500">{t('launch.detecting')}</p>}
+          {choices?.length === 0 && <p className="px-3 py-2 text-[11px] text-ink-500">{t('launch.none')}</p>}
+          {list.map((c, i) => (
+            <button key={c.id} disabled={busy} onMouseEnter={() => setCursor(i)} onClick={() => launch(c.command)}
+              className={clsx('flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs disabled:opacity-50', i === cursor ? 'bg-accent text-white' : 'text-ink-200 hover:bg-ink-800')}>
+              <Bot size={13} className="shrink-0" /><span className="min-w-0 flex-1 truncate">{c.name}</span>
+              <span className="font-mono text-[10.5px] opacity-70">{c.command}</span>
+            </button>
+          ))}
         </div>
+        <div className="border-t hairline px-3 py-2">
+          <label className="mb-1 block text-[10.5px] text-ink-500">{t('launch.other')}</label>
+          <div className="flex gap-1.5">
+            <input value={custom} disabled={busy} onChange={(e) => setCustom(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') launch(custom) }} placeholder="claude" className={clsx(inputClass, 'font-mono')} />
+            <Button size="sm" variant="primary" disabled={busy || !custom.trim()} onClick={() => launch(custom)}>{t('launch.run')}</Button>
+          </div>
+          {lastCommand && <Button size="sm" disabled={busy} onClick={() => launch(lastCommand)} className="mt-2">{t('launch.repeat')}</Button>}
+        </div>
+        {!!attempts.length && <div className="border-t hairline px-3 py-2" aria-live="polite">
+          <div className="mb-2 flex items-center justify-between gap-2 text-xs text-ink-300">
+            <span>{busy ? t('launch.creating') : t('launch.results')}</span>
+            {!!retryable.length && <Button size="sm" disabled={busy} onClick={() => void run(retryable)}>{t('launch.retry')}</Button>}
+          </div>
+          {attempts.slice().reverse().map((a) => <div key={a.id} className="border-t hairline py-2 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate text-ink-200" title={a.result?.name ?? a.command}>{a.result?.name || a.command}</span>
+              <span className="text-[10px] text-ink-500">{t(a.result?.state === 'started' ? 'launch.state.started' : a.result?.state === 'uncertain' ? 'launch.state.uncertain' : 'launch.state.pending')}</span>
+              {a.result && (a.result.createdSession || a.result.state !== 'pending') && <Button size="sm" disabled={busy} onClick={() => { onClose(); onLaunched(a.result!) }}>{t('launch.open')}</Button>}
+            </div>
+            {a.error && <p className="mt-1 break-words text-danger">{a.error}</p>}
+            {a.result?.state === 'uncertain' && <p className="mt-1 text-ink-400">{t('launch.uncertainHint')}</p>}
+          </div>)}
+        </div>}
       </div>
     </div>
   )
 }
 
-/**
- * The toolbar button for the directory currently open.
- *
- * It opens the same picker as a folder row does, anchored under itself: a button
- * that answers where it was pressed, rather than in a bar somewhere above.
- */
-export function LaunchHere({
-  serverId,
-  dir,
-  onLaunched,
-}: {
-  serverId: string
-  dir: string
-  onLaunched: (session: string, title: string) => void
+export function LaunchHere({ serverId, dir, onLaunched }: {
+  serverId: string; dir: string; onLaunched: (result: QuickLaunch) => void
 }) {
   const t = useT()
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
   const anchorRef = useRef<HTMLSpanElement | null>(null)
-  const folder = dir.split('/').filter(Boolean).pop() || dir
-
-  return (
-    <>
-      {/* The picker closes on any mousedown outside itself, and this button is
-          outside it. Stopping the event here keeps the button a toggle instead
-          of a close followed immediately by a reopen. */}
-      <span ref={anchorRef} onMouseDown={(e) => e.stopPropagation()}>
-        <Button
-          size="sm"
-          variant="primary"
-          onClick={() => {
-            if (at) {
-              setAt(null)
-              return
-            }
-            // Right-aligned to the button, which sits at the right end of the
-            // toolbar; the picker then clamps itself inside the window.
-            const r = anchorRef.current?.getBoundingClientRect()
-            setAt({ x: (r?.right ?? PANEL_W) - PANEL_W, y: (r?.bottom ?? 0) + 4 })
-          }}
-          title={t('launch.here.title', { folder })}
-        >
-          <Rocket size={11} /> {t('launch.here')}
-        </Button>
-      </span>
-
-      {at && (
-        <AgentPicker
-          serverId={serverId}
-          dir={dir}
-          x={at.x}
-          y={at.y}
-          onClose={() => setAt(null)}
-          onLaunched={onLaunched}
-        />
-      )}
-    </>
-  )
-}
-
-/** Mirrors the backend's session naming so the panel can show it up front. */
-function slug(s: string): string {
-  const out = s
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-  return (out || 'untitled').slice(0, 40)
+  const folder = dir.replaceAll('\\', '/').split('/').filter(Boolean).pop() || dir
+  return <>
+    <span ref={anchorRef} onMouseDown={(e) => e.stopPropagation()}>
+      <Button size="sm" variant="primary" onClick={() => {
+        if (at) { setAt(null); return }
+        const r = anchorRef.current?.getBoundingClientRect()
+        setAt({ x: (r?.right ?? PANEL_W) - PANEL_W, y: (r?.bottom ?? 0) + 4 })
+      }} title={t('launch.here.title', { folder })}><Rocket size={11} /> {t('launch.here')}</Button>
+    </span>
+    {at && <AgentPicker key={`${serverId}:${dir}`} serverId={serverId} dir={dir} x={at.x} y={at.y} onClose={() => setAt(null)} onLaunched={onLaunched} />}
+  </>
 }

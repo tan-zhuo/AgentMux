@@ -253,6 +253,8 @@ export const agents = {
   broadcastTo: (targets: BroadcastTarget[], message: string, execute: boolean) =>
     call<Receipt[]>('AgentService', 'BroadcastTo', targets, message, execute),
   logs: (id: string, lines: number) => call<string>('AgentService', 'Logs', id, lines),
+  launchInDirRequest: (serverId: string, dir: string, command: string, requestId: string) =>
+    call<QuickLaunch>('AgentService', 'LaunchInDirRequest', serverId, dir, command, requestId),
   launchInDir: (serverId: string, dir: string, command: string) =>
     call<QuickLaunch>('AgentService', 'LaunchInDir', serverId, dir, command),
   refresh: (serverId: string) => call<Agent[]>('AgentService', 'Refresh', serverId),

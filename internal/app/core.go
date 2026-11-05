@@ -59,6 +59,9 @@ type Core struct {
 	// Session daemon clients for remote Windows hosts, one per server, built on
 	// first use. Each speaks the same protocol as NatMux, carried through an
 	// SSH port forward instead of the local pipe.
+	// Serialises quick-launch recovery across service instances sharing this core.
+	launchMu sync.Mutex
+
 	remoteMuxMu sync.Mutex
 	remoteMux   map[string]*natmux.Client
 
