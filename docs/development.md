@@ -68,8 +68,8 @@ powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -Build
 ```sh
 go test -tags gtk3 ./...
 cd frontend && npm run lint && npm run build
-# Node 22.18+ or 24+: output batching and history-range regression tests
-node tests/terminalOutput.test.mjs
+# Run task overview and terminal regression tests with Node 22.18+ or 24+
+node --test tests/overview.test.mjs tests/team.test.mjs tests/terminalOutput.test.mjs
 ```
 
 Most of the suite is offline and hermetic: every test that touches the database
@@ -88,6 +88,10 @@ runs against a scripted model: a destructive call parks the run and nothing
 executes until a decision arrives; a patrol is refused outright rather than
 queued; hostile tool output reaches the model wrapped and flagged. Those
 assertions are about behaviour, not about parts.
+
+**Team runs.** `OrchService.TeamPlan` produces a versioned draft. CLI and Ollama planners can only supply instructions in member order. `TeamStart` binds approval to a fixed roster and workspace configuration. The scheduler in `internal/app/team_run.go` handles dependency handoff, the parallelism limit and selective retry. Each result is saved in the encrypted team snapshot. On restart, interrupted runs become cancelled and require a human retry. Browser and desktop clients fetch results by ID after a `team:changed` event.
+
+Run `go test -tags gtk3 ./internal/app ./internal/store -run Team` to exercise disposable workspaces, real Git transfers, local CLI fixtures and a stub Ollama endpoint. The CLI fixtures use a private PATH and require no vendor accounts. Use `-race` to check the scheduler and transports.
 
 The SSH, tmux and SFTP integration tests need a real host and skip themselves
 unless one is configured:
@@ -164,5 +168,6 @@ Three rules hold across the Go side:
   never what it is.
 - **The orchestrator reaches nothing a person could not.** Its tools are thin
   wrappers over the same services the UI calls, with a gate in front.
-- **Nothing long-lived belongs to this process.** Agents live in remote tmux;
-  the app is a viewer and a controller.
+- **Interactive sessions survive the UI.** Team CLI invocations run under the
+  backend and have explicit timeouts. Interactive agents live in tmux or the
+  native session daemon.

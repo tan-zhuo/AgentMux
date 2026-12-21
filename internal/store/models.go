@@ -227,6 +227,7 @@ type Agent struct {
 	Status       AgentStatus    `json:"status"`
 	Activity     AgentActivity  `json:"activity"`
 	Attention    AgentAttention `json:"attention"`
+	WaitingSince *int64         `json:"waitingSince"` // Unix seconds at the first poll of the current input prompt.
 	LastSeen     *int64         `json:"lastSeen"`
 	PID          *int           `json:"pid"`
 	ProgressText string         `json:"progressText"`

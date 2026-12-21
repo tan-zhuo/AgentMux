@@ -1,3 +1,4 @@
+import type { Assignment, TeamInfo, TeamRequest, TeamRun } from './team'
 import { Call, Events } from '@wailsio/runtime'
 import { httpCall, isDesktop, sseOn } from './webTransport'
 
@@ -390,6 +391,18 @@ export const skills = {
   exportMarkdown: (ids: string[]) => call<string>('SkillService', 'ExportMarkdown', ids),
   importJson: (data: string) => call<ImportResult>('SkillService', 'ImportJSON', data),
   tools: () => call<ToolMeta[]>('SkillService', 'Tools'),
+}
+
+export const teams = {
+  plan: (request: TeamRequest) => call<TeamRun>('OrchService', 'TeamPlan', request),
+  list: () => call<TeamInfo[]>('OrchService', 'TeamRuns'),
+  get: (id: string) => call<TeamRun>('OrchService', 'TeamGet', id),
+  patch: (r: TeamRun, index: number) => call<string>('OrchService', 'TeamPatch', r.id, r.revision, index),
+  start: (r: TeamRun, tasks: Assignment[]) => call<TeamRun>('OrchService', 'TeamStart', r.id, r.revision, tasks),
+  retry: (r: TeamRun, index: number, feedback: string) =>
+    call<TeamRun>('OrchService', 'TeamRetry', r.id, r.revision, index, feedback),
+  cancel: (id: string) => call<void>('OrchService', 'TeamCancel', id),
+  accept: (r: TeamRun) => call<TeamRun>('OrchService', 'TeamAccept', r.id, r.revision),
 }
 
 export const orch = {

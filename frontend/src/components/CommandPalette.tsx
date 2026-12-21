@@ -6,6 +6,7 @@ import {
   Expand,
   FolderTree,
   Laptop,
+  LayoutGrid,
   Minimize2,
   Monitor,
   Palette,
@@ -54,6 +55,7 @@ interface Command {
 /** Cmd/Ctrl+K palette. With hundreds of projects, typing a name beats hunting
  *  through the tree. */
 export function CommandPalette() {
+  const overview = useAppStore((s) => s.overview)
   const live = useAppStore((s) => s.paletteOpen)
   const { value: held, exiting } = usePresence(live ? true : null)
   const open = held === true
@@ -81,6 +83,13 @@ export function CommandPalette() {
   const commands = useMemo<Command[]>(() => {
     const wsById = new Map(snapshot.workspaces.map((w) => [w.id, w]))
     const out: Command[] = [
+      {
+        id: 'switch-view',
+        label: t(overview ? 'overview.workspace' : 'overview.title'),
+        icon: overview ? TerminalSquare : LayoutGrid,
+        section: 'actions',
+        run: () => useAppStore.getState().setOverview(!overview),
+      },
       {
         id: 'new-server',
         label: t('server.addHost'),
@@ -325,12 +334,16 @@ export function CommandPalette() {
         hint: ws.name,
         icon: Bot,
         section: 'agents',
-        run: () => select({ kind: 'agent', id: a.id }),
+        run: () => {
+          select({ kind: 'agent', id: a.id })
+          if (overview) setRightPanel('detail')
+        },
       })
     }
 
-    return out
-  }, [snapshot, openDialog, openTab, select, setRightPanel, setTheme, toast, t])
+    // Splitting or closing panes behind the overview would be invisible.
+    return overview ? out.filter((c) => !['split-pane', 'close-pane', 'zoom-pane', 'flip-split'].includes(c.id)) : out
+  }, [overview, snapshot, openDialog, openTab, select, setRightPanel, setTheme, toast, t])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()

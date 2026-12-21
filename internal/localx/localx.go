@@ -16,6 +16,7 @@ package localx
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -78,6 +79,37 @@ func (r *Runner) Exec(_ string, cmd string) (sshx.ExecResult, error) {
 		return res, err
 	}
 	return res, nil
+}
+
+// ExecInput runs a noninteractive command. The prompt goes over stdin so it
+// never becomes shell syntax or appears in the command's argument list.
+func (r *Runner) ExecInput(ctx context.Context, _ string, cmd, input string) (sshx.ExecResult, error) {
+	if err := ctx.Err(); err != nil {
+		return sshx.ExecResult{}, err
+	}
+	if err := r.Available(); err != nil {
+		return sshx.ExecResult{}, err
+	}
+	name, args := shellCommand(cmd)
+	c := exec.CommandContext(ctx, name, args...)
+	configureCancellation(c)
+	// A detached descendant might retain the pipes after the shell exits.
+	c.WaitDelay = time.Second
+	c.Env = withUTF8Locale(os.Environ())
+	c.Stdin = strings.NewReader(input)
+	var out, errBuf sshx.OutputTail
+	c.Stdout, c.Stderr = &out, &errBuf
+	err := c.Run()
+	res := sshx.ExecResult{Stdout: out.String(), Stderr: errBuf.String()}
+	if ctx.Err() != nil {
+		return res, ctx.Err()
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		res.Code = exitErr.ExitCode()
+		return res, nil
+	}
+	return res, err
 }
 
 // Probe answers the same question ServerService.Test asks of an SSH host: can

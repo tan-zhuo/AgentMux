@@ -1,6 +1,6 @@
 import { Window } from '@wailsio/runtime'
 import clsx from 'clsx'
-import { PanelLeft, PanelRight } from 'lucide-react'
+import { LayoutGrid, PanelLeft, PanelRight } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { isDesktop } from '../lib/api'
 import { useCompact } from '../lib/useCompact'
@@ -108,6 +108,7 @@ function TrafficLight({
  */
 export function TitleBar() {
   const t = useT()
+  const overview = useAppStore((s) => s.overview)
   const tabs = useAppStore((s) => s.tabs)
   const activeTabId = useAppStore((s) => s.activeTabId)
   const sidebarOpen = useAppStore((s) => s.sidebarOpen)
@@ -203,14 +204,21 @@ export function TitleBar() {
           focused ? 'text-ink-400' : 'text-ink-600',
         )}
       >
-        {loading ? t('title.loading') : (active?.title ?? t('title.tagline'))}
+        {loading ? t('title.loading') : overview ? t('overview.title') : (active?.title ?? t('title.tagline'))}
       </span>
 
       {/* On a phone the bar along the bottom has these two at a size a thumb
           can hit; a second pair up here, 26px wide, would be the ones nobody
           could use. */}
-      {!compact && (
+      {!compact && !overview && (
         <div className="ml-auto flex items-center gap-0.5 touch:gap-2.5">
+          <button
+            type="button"
+            className="no-drag-region mr-1 flex items-center gap-1.5 rounded-control px-2 py-1 text-xs text-ink-200 hover:bg-ink-750"
+            onClick={() => useAppStore.getState().setOverview(true)}
+          >
+            <LayoutGrid size={14} /> {t('overview.title')}
+          </button>
           <TitleBarButton
             active={sidebarOpen}
             tip={t('title.toggleSidebar')}

@@ -31,6 +31,10 @@ func shellCommand(cmd string) (string, []string) {
 	return wslExe, []string{"-e", "sh", "-lc", cmd}
 }
 
+// CommandContext cancels this wsl.exe invocation. Terminating the entire
+// distribution would also stop unrelated sessions.
+func configureCancellation(_ *exec.Cmd) {}
+
 func terminalCommand(line string) (string, []string) {
 	if line == "" {
 		// The login shell of the WSL account, not sh: it is where the user's PATH

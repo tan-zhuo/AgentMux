@@ -6,7 +6,21 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"syscall"
 )
+
+// Give the task its own process group. Cancelling only the login shell
+// would leave a running CLI (and its children) behind.
+func configureCancellation(c *exec.Cmd) {
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	c.Cancel = func() error {
+		err := syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+		if err == syscall.ESRCH {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+}
 
 // shellCommand runs a POSIX command line on this machine. A login shell is used
 // so the command sees the PATH the user's own terminal would: agents installed

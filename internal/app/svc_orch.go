@@ -58,6 +58,9 @@ func (o *OrchService) SaveConfig(cfg OrchConfig) (OrchConfig, error) {
 	if err := o.core.Store.SetSetting(SettingOrchEnabled, boolText(cfg.Enabled)); err != nil {
 		return OrchConfig{}, err
 	}
+	if !cfg.Enabled {
+		o.core.teams.stop("")
+	}
 	if err := o.core.Store.SetSetting(
 		SettingOrchPatrolMinutes, strconv.Itoa(cfg.PatrolMinutes)); err != nil {
 		return OrchConfig{}, err

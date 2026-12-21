@@ -11,7 +11,7 @@ import (
 )
 
 const agentCols = `id, workspace_id, name, command, tmux_session, tmux_window, tmux_pane_id,
-	status, activity, attention, last_seen, pid, progress_text, created_at`
+	status, activity, attention, waiting_since, last_seen, pid, progress_text, created_at`
 
 func scanAgent(sc interface{ Scan(...any) error }) (Agent, error) {
 	var (
@@ -20,7 +20,7 @@ func scanAgent(sc interface{ Scan(...any) error }) (Agent, error) {
 		pid      sql.NullInt64
 	)
 	err := sc.Scan(&a.ID, &a.WorkspaceID, &a.Name, &a.Command, &a.TmuxSession, &a.TmuxWindow,
-		&a.TmuxPaneID, &a.Status, &a.Activity, &a.Attention, &lastSeen, &pid, &a.ProgressText, &a.CreatedAt)
+		&a.TmuxPaneID, &a.Status, &a.Activity, &a.Attention, &a.WaitingSince, &lastSeen, &pid, &a.ProgressText, &a.CreatedAt)
 	if err != nil {
 		return Agent{}, err
 	}
@@ -118,8 +118,12 @@ func (s *Store) UpdateAgentRuntime(id string, status AgentStatus, activity Agent
 	if pid != nil {
 		pidVal = *pid
 	}
-	_, err := s.db.Exec(`UPDATE agents SET status = ?, activity = ?, pid = ?, progress_text = ?, last_seen = ? WHERE id = ?`,
-		string(status), string(activity), pidVal, progress, time.Now().Unix(), id)
+	// Opening a terminal acknowledges the alert but doesn't answer the prompt.
+	// Keep the first observation until the pane leaves the input state.
+	now := time.Now().Unix()
+	_, err := s.db.Exec(`UPDATE agents SET status = ?, activity = ?, pid = ?, progress_text = ?, last_seen = ?,
+		waiting_since = CASE WHEN ? THEN COALESCE(waiting_since, ?) END WHERE id = ?`,
+		string(status), string(activity), pidVal, progress, now, activity == ActivityInput, now, id)
 	return err
 }
 

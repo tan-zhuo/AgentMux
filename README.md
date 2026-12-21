@@ -16,11 +16,11 @@ English · [中文](README.zh-CN.md)
 
 Long agent runs should not depend on an SSH window staying open. Closing the client, sleeping the laptop, or dropping the network should not kill a four-hour migration.
 
-AgentMux does not own the agent process. Every agent lives in a `tmux` session on the host where the work belongs (or in AgentMux’s Windows session daemon where `tmux` cannot). The app attaches to that session — a real terminal pane, not a chat transcript — so you can leave, come back, and pick up the same scrollback.
+Interactive agents live in a `tmux` session on their host or in the AgentMux Windows session daemon. Reattach to the terminal to pick up the same scrollback. AI collaboration starts separate CLI processes managed by the AgentMux backend.
 
 One binary. No account. No hosted control plane. State is a local SQLite file.
 
-**Not another “open N agents in tmux” launcher.** It is a control plane: multi-host tree, up to nine live panes, broadcast with delivery receipts, local-only orchestration under human approval, and this machine managed like any other host.
+One interface brings together the multi-host tree, up to nine live panes, broadcasts with delivery receipts and multi-host team workflows with human approval. You can manage the local computer alongside remote hosts.
 
 ## Overview
 
@@ -70,6 +70,8 @@ any selection of agents, and each returns a receipt confirming whether it was
 delivered. Fan-out to a fleet is auditable rather than assumed.
 
 ![Broadcast receipts](docs/broadcast.png)
+
+**AI collaboration.** Split one goal across Codex, Claude Code and Gemini CLI on separate machines. A selected member or Ollama can draft the assignments. Review the plan, run tasks in dependency order and inspect the reports and optional Git patches before accepting the result.
 
 **Local orchestration under human approval.** A local model, served by Ollama,
 can be given an objective — for example, determining why a specific agent has
@@ -123,8 +125,8 @@ including Nord, Solarized and a light theme.
   install commands by hand.
 - **Unattended monitoring.** Scheduled read-only patrols that report agents which
   have stalled, without authority to act on them.
-- **Restricted environments.** Planning, embedding and memory run locally.
-  AgentMux does not proxy agent model traffic and does not read agent API keys.
+- **Restricted environments.** Ollama can plan and index memory locally.
+  A CLI used for planning or execution contacts its configured provider.
 
 ## Limits
 
@@ -156,7 +158,8 @@ Stated plainly, because they decide whether this is the right tool:
 | Credentials | Passwords and key passphrases are encrypted with AES-256-GCM before storage. The key is held in the OS keychain — Credential Manager, Keychain, or Secret Service. If the keychain is unavailable, AgentMux falls back to a `0600` file and reports this in the status bar. |
 | Host identity | Host keys are pinned on first connection. A subsequent mismatch aborts the connection with an explanation. |
 | Frontend exposure | Secrets never cross into the UI process. The interface learns only whether a secret is set. |
-| Orchestrator authority | Tools are a fixed whitelist bound to existing services. Each carries a risk tier fixed at declaration. Execution is reachable only through a single gate, which combines the tier, the host's trust level and the run's trigger. |
+| Team authority | A human requests planning, approves the assignments and authorizes retries. Each CLI enforces its own tool permissions. |
+| Local orchestrator authority | Tools are a fixed whitelist bound to existing services. Each carries a risk tier fixed at declaration. Execution is reachable only through a single gate, which combines the tier, the host's trust level and the run's trigger. |
 | Unattended execution | Scheduled runs are refused every non-read tool unconditionally; the restriction is not configurable. |
 | Untrusted input | Output from remote hosts reaches the model inside a delimited block marked as data. Instruction-shaped text raises a flag on the approval card and in the decision log. |
 | Destructive actions | Deleting anything inside AgentMux never stops remote work: removing a workspace or an agent record leaves the `tmux` session running. The one control that destroys a running session is named Kill, and it confirms first, stating what is lost. |
@@ -210,6 +213,27 @@ downloading with `curl -L -O <url>` avoids it.
 3. **Add an agent**: a name and the command that starts it. Select Start.
 4. `Ctrl+K` opens the command palette — the fastest route to attaching to an
    agent, opening a shell, installing a CLI or changing theme.
+
+**Task overview** opens by default. Filter by project, host, CLI or status, or
+search for a task, directory or host. **Waiting** lists the oldest prompts first.
+Select a task to open its terminal. If the agent still needs input, it stays in
+the queue. Return via **Task overview** in the title bar or **Overview** on the
+phone's bottom bar. Open terminals and splits stay in place. Project pins are
+saved on the current device.
+
+### Coordinate three hosts
+
+1. Install and sign in to a supported CLI on each Linux, macOS or WSL host. Set the agent command to exactly `codex`, `claude` or `gemini`. Use absolute workspace paths. Tasks start fresh non-interactive processes, leaving existing terminal conversations alone.
+2. Open **AI collaboration** from the overview sidebar or **Team** on mobile. Enable the orchestrator and enter a goal. For example, assign the login retry limit to Codex, boundary tests to Claude Code and review to Gemini. Select **Parallel with review**.
+3. Pick a member or Ollama to generate assignments from the goal, CLI types and roles, or assign them manually. Check the host, path, dependencies and permissions for each member. **Approve and run** starts the workers.
+4. By default workers edit their original directories. Only direct dependency reports are forwarded. To share code, enable **Git isolation and integration** before planning. Select repository roots at the same commit on all hosts, with permission to create sibling directories. Each task gets a fresh detached worktree at that commit, with ancestor patches applied in dependency order. Local uncommitted changes stay in the original checkout.
+5. Inspect reports and download task patches in **History**. Retry a task with feedback to rerun it and its dependents. Previous worktrees remain available. **Accept results** records your decision. Retrieve the combined files from the final review worktree or apply the downloaded patches in dependency order. AgentMux never automatically commits, pushes or merges the result.
+
+One plan can contain 2–12 members with one task each. Choose parallel execution, a pipeline or parallel work followed by review. One team runs at a time with up to six concurrent tasks. Direct tasks sharing a host and directory queue up. Planning has a five-minute limit, tasks one hour each and runs four hours. The backend must stay up, though browsers may disconnect. Cancellation is best effort. Check the remote process before retrying after a disconnect.
+
+Use trusted repositories, hosts and CLIs. Read-only modes depend on CLI support, and Git worktrees provide no security sandbox. Each patch can include new non-ignored files and is limited to 96 KiB of UTF-8 text. Conflicts, suspected secrets and unsupported files block handoff. Keep secrets outside worktrees. A returned report still needs human verification.
+
+### Batch launch and terminals
 
 From the file browser, launch **1–50 independent agents** at a time in the same
 folder, choosing a CLI or entering a custom command. Creation stays in the

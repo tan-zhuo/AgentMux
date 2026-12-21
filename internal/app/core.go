@@ -61,6 +61,7 @@ type Core struct {
 	// SSH port forward instead of the local pipe.
 	// Serialises quick-launch recovery across service instances sharing this core.
 	launchMu sync.Mutex
+	teams    teamControl
 
 	remoteMuxMu sync.Mutex
 	remoteMux   map[string]*natmux.Client
@@ -130,6 +131,10 @@ func NewCore() (*Core, error) {
 	// A run only exists inside a running process, so anything the database
 	// still calls "running" died with the last one.
 	_ = st.RecoverRunningRuns()
+	if err := st.InterruptTeams(); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
 
 	registry, err := c.buildRegistry()
 	if err != nil {
@@ -431,6 +436,7 @@ func (c *Core) Emit(name string, data any) {
 func (c *Core) Shutdown() {
 	c.stopOnce.Do(func() {
 		close(c.stopCh)
+		c.teams.shutdown()
 		c.Shells.CloseAll()
 		c.Files.Close()
 		c.Pool.Stop()
