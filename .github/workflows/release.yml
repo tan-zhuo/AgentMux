@@ -5,12 +5,17 @@ name: Release
 # build automatically — a push to main does not produce artifacts, so a release
 # is always something you decided to make.
 #
-# workflow_dispatch is here for rehearsals: it builds everything and leaves the
-# archives as workflow artifacts without touching any release.
+# Manual runs leave the archives as workflow artifacts. A desktop_tag lets the
+# current workflow rebuild a published version without moving its tag.
 on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      desktop_tag:
+        description: 'Rebuild desktop archives for an existing tag (e.g. v0.2.17). Leave blank for a full rehearsal.'
+        type: string
+        required: false
 
 permissions:
   contents: write
@@ -36,7 +41,7 @@ jobs:
           - os: ubuntu-22.04
             label: Linux (x86_64)
             asset: agentmux-linux-amd64.tar.gz
-          - os: macos-14
+          - os: macos-15
             label: macOS (universal)
             asset: agentmux-macos-universal.zip
           - os: windows-latest
@@ -44,7 +49,21 @@ jobs:
             asset: agentmux-windows-amd64.zip
 
     steps:
+      - name: Validate desktop tag
+        if: inputs.desktop_tag != ''
+        shell: bash
+        env:
+          TAG: ${{ inputs.desktop_tag }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected an existing version tag such as v0.2.17"
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.desktop_tag && format('refs/tags/{0}', inputs.desktop_tag) || github.sha }}
+          persist-credentials: false
 
       - uses: actions/setup-go@v5
         with:
@@ -77,14 +96,12 @@ jobs:
       - name: Work out the version
         id: ver
         shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.desktop_tag }}
         run: |
-          if [ "${{ github.event_name }}" = "release" ]; then
-            v="${{ github.event.release.tag_name }}"
-          else
-            v="dev-$(git rev-parse --short HEAD)"
-          fi
+          v=${RELEASE_TAG:-dev-$(git rev-parse --short HEAD)}
           echo "version=$v" >> "$GITHUB_OUTPUT"
-          echo "Building $v"
+          echo "Building $v from $(git rev-parse HEAD)"
 
       # ----------------------------------------------------------------- Linux
       - name: Build (Linux)
@@ -158,6 +175,7 @@ jobs:
             go build -trimpath -ldflags "$LD" -o dist/agentmux-amd64 .
           lipo -create -output dist/agentmux dist/agentmux-arm64 dist/agentmux-amd64
           lipo -info dist/agentmux
+          lipo dist/agentmux -verify_arch arm64 x86_64
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
@@ -198,10 +216,9 @@ jobs:
           </plist>
           PLIST
 
-          # The build is unsigned, so macOS quarantines it on first open. An
-          # ad-hoc signature at least keeps the bundle internally consistent;
-          # the README explains the right-click-Open step.
-          codesign --force --deep --sign - "$app" || true
+          # Ad-hoc signing ensures bundle integrity. Gatekeeper still applies.
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
 
           cp README.md LICENSE dist/
           ditto -c -k --sequesterRsrc --keepParent "$app" "dist/${{ matrix.asset }}"
@@ -268,6 +285,7 @@ jobs:
   # from the desktop matrix because it deliberately shares none of the desktop
   # build's system dependencies.
   server:
+    if: inputs.desktop_tag == ''
     name: Server (Linux ${{ matrix.arch }}, headless)
     runs-on: ubuntu-22.04
     strategy:
@@ -355,6 +373,7 @@ jobs:
   # an Apple Developer signing identity, and the PWA (“Add to Home Screen”)
   # already covers it with nothing to download.
   android:
+    if: inputs.desktop_tag == ''
     name: Android (APK)
     runs-on: ubuntu-latest
     steps:

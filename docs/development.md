@@ -137,9 +137,20 @@ The workflow builds the tagged commit, stamps the tag into the binary through
 `.sha256` files.
 
 macOS is built twice, for `arm64` and `x86_64`, and joined with `lipo` into one
-universal binary. The builds are ad-hoc signed, which is what lets an arm64
-binary load at all; they are not notarized, so first launch needs the step
-described in the README.
+universal binary. Packaging verifies both architectures and the ad-hoc
+signature. The app is not notarized, so first launch needs the step described
+in the README.
+
+If a runner is retired, retrying an old run uses the old workflow. To rebuild
+the desktop archives with the workflow from `main` and the original tagged
+source and version, run
+
+```sh
+gh workflow run release.yml --ref main -f desktop_tag=v0.2.17
+```
+
+Download the archive and its checksum from the run's artifacts. This skips
+server and Android builds and leaves the tag and published release untouched.
 
 ## Layout
 
