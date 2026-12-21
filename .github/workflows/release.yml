@@ -174,8 +174,6 @@ jobs:
             CGO_CFLAGS="-arch x86_64" CGO_LDFLAGS="-arch x86_64" \
             go build -trimpath -ldflags "$LD" -o dist/agentmux-amd64 .
           lipo -create -output dist/agentmux dist/agentmux-arm64 dist/agentmux-amd64
-          lipo -info dist/agentmux
-          lipo dist/agentmux -verify_arch arm64 x86_64
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
@@ -218,9 +216,7 @@ jobs:
 
           # Ad-hoc signing ensures bundle integrity. Gatekeeper still applies.
           codesign --force --deep --sign - "$app"
-          codesign --verify --deep --strict "$app"
 
-          cp README.md LICENSE dist/
           ditto -c -k --sequesterRsrc --keepParent "$app" "dist/${{ matrix.asset }}"
 
       # --------------------------------------------------------------- Windows
@@ -260,6 +256,34 @@ jobs:
             shasum -a 256 "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"
           fi
           cat "${{ matrix.asset }}.sha256"
+
+      - name: Verify the macOS archive
+        if: runner.os == 'macOS'
+        working-directory: dist
+        env:
+          ARCHIVE: ${{ matrix.asset }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          shasum -a 256 -c "$ARCHIVE.sha256"
+          dest=$(mktemp -d)
+          ditto -x -k "$ARCHIVE" "$dest"
+          app="$dest/AgentMux.app"
+          exe="$app/Contents/MacOS/AgentMux"
+          test -x "$exe"
+          codesign --verify --deep --strict --all-architectures "$app"
+          lipo "$exe" -verify_arch arm64 x86_64
+          short=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
+          if [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            test "$short" = "${VERSION#v}"
+          fi
+          echo "::notice title=Verified macOS archive::$short from $(git rev-parse HEAD) — $(cat "$ARCHIVE.sha256")"
+          for arch in arm64 x86_64; do
+            minimum=$(otool -arch "$arch" -l "$exe" | awk '
+              $1 == "cmd" { cmd = $2 }
+              cmd == "LC_BUILD_VERSION" && $1 == "minos" { print $2 }
+              cmd == "LC_VERSION_MIN_MACOSX" && $1 == "version" { print $2 }')
+            echo "::notice title=macOS deployment target::$arch targets macOS $minimum"
+          done
 
       - uses: actions/upload-artifact@v4
         with:
