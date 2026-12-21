@@ -196,6 +196,7 @@ function sameAgents(a: Agent[], b: Agent[]): boolean {
       x.status !== y.status ||
       x.activity !== y.activity ||
       x.attention !== y.attention ||
+      x.waitingSince !== y.waitingSince ||
       x.pid !== y.pid ||
       x.progressText !== y.progressText ||
       x.name !== y.name ||
@@ -249,6 +250,8 @@ interface AppState {
   /** True in a window holding a single torn-out tab. Such a window must not
    *  write the persisted layout: its one tab is not the main window's list. */
   detached: boolean
+  overview: boolean
+  setOverview: (show: boolean) => void
 
   selection: Selection
   /** Tabs currently on screen, in pane order. Always contains activeTabId,
@@ -361,6 +364,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   tabs: [],
   activeTabId: null,
   detached: false,
+  overview: true,
+  setOverview(overview) {
+    set({ overview })
+    if (!overview) {
+      const { tabs, activeTabId } = get()
+      const active = tabs.find((t) => t.id === activeTabId)
+      if (active?.kind === 'agent') acknowledgeAgent(active.agentId)
+    }
+  },
 
   selection: { kind: 'none' },
   paneIds: [],
@@ -418,6 +430,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         return { snapshot, tabs }
       })
       if (synced) void get().persistTabs()
+      // A newly added local host has no SSH connection event of its own.
+      if (snapshot.servers.some((server) => !get().connections[server.id])) {
+        await get().refreshConnections()
+      }
     } catch (e) {
       get().toast('error', errText(e))
     }
@@ -435,6 +451,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   applyAgents(list) {
+    // A folder launch in another client can create a project and workspace
+    // together. Agent events only include the agents, not their parents.
+    const { snapshot, loading } = get()
+    if (!loading) {
+      const known = new Set(snapshot.workspaces.map((w) => w.id))
+      if (list.some((a) => !known.has(a.workspaceId))) void get().refreshSnapshot()
+    }
     let synced = false
     set((s) => {
       const tabs = syncAgentTabs(s.tabs, list)
@@ -445,6 +468,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       return { snapshot: { ...s.snapshot, agents: list }, tabs }
     })
     if (synced) void get().persistTabs()
+    if (get().overview) return
     // A mark raised for the agent whose terminal is already in the focused
     // pane is telling someone to look at what they are looking at.
     const { tabs, activeTabId } = get()
@@ -522,7 +546,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ selection })
   },
   setRightPanel(rightPanel) {
-    set({ rightPanel, rightOpen: true })
+    set({ overview: false, rightPanel, rightOpen: true })
     // Remembered across restarts: whichever panel you work in is almost always
     // the one you want back.
     void tree.setSetting('rightPanel', rightPanel).catch(() => {})
@@ -597,6 +621,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     )
     if (existing && spec.kind !== 'shell') {
       set((s) => ({
+        overview: false,
         activeTabId: existing.id,
         paneIds: newPane
           ? addPane(s.paneIds, existing.id)
@@ -609,6 +634,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const id = spec.id ?? nextTabId()
     const tab: Tab = { ...spec, id, status: 'pending' }
     set((s) => ({
+      overview: false,
       tabs: [...s.tabs, tab],
       activeTabId: id,
       paneIds: newPane ? addPane(s.paneIds, id) : focusIntoPane(s.paneIds, s.activeTabId, id),

@@ -288,6 +288,7 @@ interface DragState {
 }
 
 export function TerminalArea() {
+  const overview = useAppStore((s) => s.overview)
   const t = useT()
   const tabs = useAppStore((s) => s.tabs)
   const activeTabId = useAppStore((s) => s.activeTabId)
@@ -819,9 +820,9 @@ export function TerminalArea() {
                 ) : tab.kind === 'desktop' ? (
                   <DesktopPane tab={tab} />
                 ) : tab.kind === 'editor' ? (
-                  <EditorPane tab={tab} active={focused} />
+                  <EditorPane tab={tab} active={!overview && focused} />
                 ) : (
-                  <TerminalPane tab={tab} active={focused} visible={shown && (!zoomed || focused)} />
+                  <TerminalPane tab={tab} active={!overview && focused} visible={!overview && shown && (!zoomed || focused)} />
                 )}
 
                 {/* Reading one pane of a nine-way grid needs it bigger, and a

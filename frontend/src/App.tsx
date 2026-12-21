@@ -16,7 +16,8 @@ import { TerminalTextSheet } from './components/TerminalTextSheet'
 import { TitleBar } from './components/TitleBar'
 import { Toasts } from './components/Toasts'
 import { UpdateBanner } from './components/UpdateBanner'
-import { on } from './lib/api'
+import { TaskOverview } from './components/TaskOverview'
+import { isDesktop, on } from './lib/api'
 import { STREAM_RESUMED } from './lib/webTransport'
 import { useCompact, useKeyboardInset, useMedium, useTouchDevice, useViewportResizing } from './lib/useCompact'
 import { usePresence } from './lib/motion'
@@ -43,11 +44,9 @@ export default function App() {
   const toggleSidebar = useAppStore((s) => s.toggleSidebar)
   const toggleRight = useAppStore((s) => s.toggleRight)
   const activeTabId = useAppStore((s) => s.activeTabId)
-  const activeKind = useAppStore((s) => s.tabs.find((tb) => tb.id === s.activeTabId)?.kind)
   const initTermKeys = useTermKeys((s) => s.init)
   const compact = useCompact()
   const medium = useMedium()
-  const touch = useTouchDevice()
   const keyboardInset = useKeyboardInset()
 
   // Each side panel is held through its exit so it can slide shut rather than
@@ -76,11 +75,7 @@ export default function App() {
     !compact && !medium && right.value ? rightWidth : null,
   )
 
-  // The key bar belongs to a terminal. A file browser or an editor has its own
-  // controls, and Esc into either of them means nothing.
-  const onTerminal = activeKind !== undefined && activeKind !== 'files' && activeKind !== 'editor'
-
-  // A phone starts with the terminal, not with two open drawers.
+  // A narrow workspace starts with both drawers closed.
   useEffect(() => {
     if (!compact) return
     const s = useAppStore.getState()
@@ -175,6 +170,7 @@ export default function App() {
         e.preventDefault()
         setPaletteOpen(!useAppStore.getState().paletteOpen)
       }
+      if (useAppStore.getState().overview) return
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
         e.preventDefault()
         useAppStore.getState().toggleSidebar()
@@ -222,10 +218,9 @@ export default function App() {
       // keyboard instead. Elsewhere this is zero and changes nothing.
       style={keyboardInset ? { paddingBottom: keyboardInset } : undefined}
     >
-      <TitleBar />
+      {isDesktop && <TitleBar />}
       <UpdateBanner />
-
-      <div className="relative flex min-h-0 flex-1">
+      <Workspace>
         {side.value &&
           (fit.side == null ? (
             // On a phone there is no room to dock three columns, so the tree
@@ -336,16 +331,37 @@ export default function App() {
               </div>
             </>
           ))}
-      </div>
-
-      {touch && onTerminal && <TerminalKeyBar />}
-      {compact ? <MobileNav /> : <StatusBar />}
+      </Workspace>
       <Dialogs />
       <TerminalTextSheet />
       <CommandPalette />
       <ConfirmDialog />
       <ContextMenu />
       <Toasts />
+    </div>
+  )
+}
+
+/** Both views share one grid cell. Keeping the workspace at its full size,
+ * including its bars, avoids resizing every live PTY on each round trip. */
+function Workspace({ children }: { children: React.ReactNode }) {
+  const overview = useAppStore((s) => s.overview)
+  const activeKind = useAppStore((s) => s.tabs.find((tb) => tb.id === s.activeTabId)?.kind)
+  const touch = useTouchDevice()
+  const compact = useCompact()
+  // The key bar belongs to a terminal. A file browser or an editor has its own
+  // controls, and Esc into either of them means nothing.
+  const onTerminal = activeKind !== undefined && activeKind !== 'files' && activeKind !== 'editor'
+
+  return (
+    <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-1">
+      <TaskOverview />
+      <div inert={overview} className={clsx('col-start-1 row-start-1 flex min-h-0 min-w-0 flex-col', overview && 'invisible')}>
+        {!isDesktop && <TitleBar />}
+        <div className="relative flex min-h-0 flex-1">{children}</div>
+        {touch && onTerminal && <TerminalKeyBar />}
+        {compact ? <MobileNav /> : <StatusBar />}
+      </div>
     </div>
   )
 }

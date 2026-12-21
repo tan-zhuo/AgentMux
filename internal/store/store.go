@@ -77,6 +77,7 @@ CREATE TABLE IF NOT EXISTS agents (
   status        TEXT NOT NULL DEFAULT 'unknown',
   activity      TEXT NOT NULL DEFAULT '',
   attention     TEXT NOT NULL DEFAULT '',
+  waiting_since INTEGER,
   last_seen     INTEGER,
   pid           INTEGER,
   progress_text TEXT NOT NULL DEFAULT '',
@@ -220,6 +221,16 @@ CREATE TABLE IF NOT EXISTS approvals (
 );
 CREATE INDEX IF NOT EXISTS idx_approvals_pending ON approvals(status, created_at);
 
+CREATE TABLE IF NOT EXISTS team_runs (
+  id TEXT PRIMARY KEY,
+  revision INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  goal BLOB NOT NULL,
+  payload BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_team_recent ON team_runs(updated_at DESC);
+
 CREATE TABLE IF NOT EXISTS quick_launches (
   request_id TEXT PRIMARY KEY,
   server_id TEXT NOT NULL,
@@ -325,6 +336,7 @@ func migrate(db *sql.DB) {
 		// Both empty for existing rows: the next poll fills them in.
 		`ALTER TABLE agents ADD COLUMN activity TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE agents ADD COLUMN attention TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE agents ADD COLUMN waiting_since INTEGER`,
 	} {
 		_, _ = db.Exec(stmt)
 	}

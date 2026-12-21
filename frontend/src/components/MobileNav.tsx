@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { Command, PanelLeft, PanelRight, Settings } from 'lucide-react'
+import { Command, LayoutGrid, PanelLeft, PanelRight, Settings } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
 import { useDialogs } from '../store/useDialogs'
 import { useT } from '../store/useI18n'
@@ -24,6 +24,15 @@ export function MobileNav() {
       className="material-bar flex shrink-0 items-stretch border-t hairline"
       style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
     >
+      <NavButton
+        icon={<LayoutGrid size={18} />}
+        label={t('overview.short')}
+        onClick={() => {
+          if (sidebarOpen) toggleSidebar()
+          if (rightOpen) toggleRight()
+          useAppStore.getState().setOverview(true)
+        }}
+      />
       <NavButton
         icon={<PanelLeft size={18} />}
         label={t('nav.tree')}

@@ -517,3 +517,152 @@
     transition-duration: 60ms;
   }
 }
+
+@layer components {
+  .overview {
+    background: linear-gradient(115deg, color-mix(in srgb, var(--color-accent) 3%, transparent), transparent 65%),
+      var(--color-ink-900);
+  }
+
+  /* The default dark theme has neutral system greys. A cool glass tint on the
+     overview separates it from the terminal without changing other themes. */
+  [data-theme='macos-dark'] .overview {
+    --color-ink-900: #101216;
+    --color-ink-850: #191c22;
+    --color-ink-800: #22252d;
+    --color-ink-300: #b1b6c2;
+    --color-ink-100: #f4f6fb;
+    --color-accent: #86aaff;
+    --color-accent-dim: #355ef6;
+    --color-warn: #ffc34a;
+    --color-ok: #72e789;
+  }
+
+  .overview-logo {
+    position: relative;
+    display: block;
+    width: 38px;
+    height: 35px;
+  }
+  .overview-logo::before,
+  .overview-logo::after {
+    content: '';
+    position: absolute;
+    width: 29px;
+    height: 23px;
+    border-radius: 5px;
+    transform: skewY(-15deg);
+    box-shadow: inset 0 1px 1px #ffffff45, 0 2px 5px #071a5029;
+    background: linear-gradient(140deg, #527fff, #1636ac);
+    top: 3px;
+  }
+  .overview-logo::after {
+    top: 10px;
+    left: 9px;
+    background: linear-gradient(135deg, #658aff, #2446ee);
+  }
+
+  [data-mode='light'] .overview {
+    --color-accent: color-mix(in srgb, var(--color-accent-dim) 25%, #124fb8);
+    --color-accent-dim: #245bd9;
+  }
+  .overview button {
+    @apply cursor-pointer transition-colors disabled:cursor-default disabled:opacity-50;
+  }
+  .overview button:focus-visible,
+  .overview select:focus-visible {
+    @apply outline-2 -outline-offset-2 outline-accent;
+  }
+  .overview-link {
+    @apply flex min-h-11 w-full items-center gap-3 rounded-control px-3 text-sm font-medium text-ink-200 hover:bg-ink-100/5 lg:text-base;
+  }
+  .overview-link[aria-current],
+  .overview-link[aria-pressed='true'] {
+    @apply bg-accent/20 text-ink-100;
+  }
+  .overview-link[aria-current] svg { @apply text-accent; }
+
+  .overview-count {
+    @apply inline-grid h-[21px] min-w-[21px] shrink-0 place-items-center rounded-full bg-ink-100/10 px-1.5 text-[13px] font-semibold text-ink-200 tabular-nums;
+  }
+  .overview-icon,
+  .overview-create {
+    @apply inline-flex size-11 shrink-0 items-center justify-center rounded-control;
+  }
+  .overview-icon:hover {
+    @apply bg-ink-100/10;
+  }
+  .overview-control {
+    @apply h-11 rounded-control border border-ink-100/20 bg-ink-800/75 text-sm shadow-sm;
+  }
+  .overview select { @apply cursor-pointer; }
+  .overview option { @apply bg-ink-800 text-ink-100; }
+  .overview-create {
+    @apply gap-2 md:w-auto md:bg-accent-dim md:px-5 md:font-semibold md:text-white md:shadow-sm md:hover:brightness-110;
+  }
+  .overview-status {
+    @apply flex h-auto items-stretch rounded-[10px];
+  }
+  .overview-status button {
+    @apply relative flex min-h-11 flex-auto items-center justify-center gap-1 rounded-[9px] text-[13px] font-medium whitespace-nowrap text-ink-200 hover:bg-ink-100/5 md:min-h-13 md:flex-1 md:gap-2 md:text-base;
+  }
+  .overview-status button:not(:first-child)::before {
+    @apply absolute left-0 h-1/2 w-px bg-ink-100/15;
+    content: '';
+  }
+  .overview-status button[aria-pressed='true'] {
+    @apply bg-accent/20 font-semibold text-ink-100 ring-1 ring-accent/60;
+  }
+  .overview-status button[aria-pressed='true']::before,
+  .overview-status button[aria-pressed='true'] + button::before { display: none; }
+  .overview-row {
+    @apply flex w-full items-center gap-2.5 px-3 text-left hover:bg-ink-100/5 active:bg-ink-100/10 md:gap-4 md:px-4;
+  }
+  .overview-row svg,
+  .overview-link svg { flex-shrink: 0; }
+  .overview-bottom {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .overview-bottom button {
+    @apply flex h-[60px] flex-1 flex-col items-center justify-center gap-1;
+  }
+  .overview-bottom svg { @apply size-5; }
+
+  @media (max-width: 374px) {
+    .overview-status button { @apply flex-col gap-0 py-1 text-xs; }
+    .overview-row { @apply gap-2 px-2; }
+  }
+}
+
+@layer components {
+  .team-layout {
+    @apply grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(330px,32%)] xl:gap-5;
+  }
+  .team-panel {
+    @apply rounded-card border border-ink-100/15 bg-ink-850/65 p-3.5 shadow-sm md:p-5;
+  }
+  .team-heading {
+    @apply flex items-center gap-2 text-base font-semibold md:text-lg;
+  }
+  .team-heading > svg { @apply shrink-0 text-accent; }
+  .team-note { @apply text-[13px] leading-relaxed text-ink-300; }
+  .team-link {
+    @apply inline-flex min-h-9 shrink-0 items-center gap-1 text-sm font-medium text-accent hover:underline;
+  }
+  .team-input {
+    @apply block min-h-11 w-full min-w-0 resize-y rounded-control border border-ink-100/20 bg-ink-900/55 px-3 py-2 text-base leading-relaxed text-ink-100 placeholder:text-ink-300/80 focus:border-accent focus:outline-none md:text-sm;
+  }
+  .team-icon { @apply inline-grid size-8 place-items-center rounded-control text-ink-300 hover:bg-ink-100/10 hover:text-ink-100; }
+  .team-primary {
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-control bg-accent-dim px-4 text-sm font-semibold text-white hover:brightness-110;
+  }
+  .team-mode {
+    @apply flex w-full items-start gap-3 rounded-control border border-ink-100/10 px-3 py-3 text-left hover:bg-ink-100/5;
+  }
+  .team-dep {
+    @apply flex min-h-9 min-w-9 items-center justify-center gap-1 rounded-control border border-ink-100/20 px-2 hover:bg-ink-100/5;
+  }
+  .team-mode[aria-pressed='true'], .team-dep[aria-pressed='true'] {
+    @apply border-accent/60 bg-accent/10;
+  }
+}

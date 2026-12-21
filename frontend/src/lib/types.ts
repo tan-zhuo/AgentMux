@@ -109,6 +109,8 @@ export interface Agent {
   status: AgentStatus
   activity: AgentActivity
   attention: AgentAttention
+  /** First observation of the current input prompt, in Unix seconds. */
+  waitingSince?: number | null
   lastSeen: number | null
   pid: number | null
   progressText: string

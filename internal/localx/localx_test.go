@@ -1,6 +1,8 @@
 package localx
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -52,6 +54,53 @@ func TestExecCapturesOutputAndExitCodes(t *testing.T) {
 	}
 	if res.Code != 3 {
 		t.Errorf("code = %d, want 3", res.Code)
+	}
+}
+
+func TestExecInput(t *testing.T) {
+	r := skipUnlessPOSIX(t)
+	const prompt = "don't expand $HOME or $(whoami)\nsecond line\n"
+	input := strings.Repeat("x", 200000) + prompt
+	res, err := r.ExecInput(t.Context(), "", "cat; printf 'error' >&2; exit 7", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Code != 7 || res.Stderr != "error" || res.Stdout != input[len(input)-(128<<10):] {
+		t.Fatalf("unexpected exit %d, stderr %q, stdout size %d", res.Code, res.Stderr, len(res.Stdout))
+	}
+}
+
+func TestExecInputCancellation(t *testing.T) {
+	r := skipUnlessPOSIX(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	ready := filepath.Join(t.TempDir(), "ready")
+	t.Setenv("AGENTMUX_READY", ready)
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.ExecInput(ctx, "", `sleep 10 & echo ready > "$AGENTMUX_READY"; wait`, "")
+		done <- err
+	}()
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("command finished before cancellation: %v", err)
+		case <-ctx.Done():
+			t.Fatal("command did not start")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("want cancellation, got %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("command did not stop on cancellation")
 	}
 }
 
