@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { allTasks, type Filters, type Task } from '../../lib/overview'
 import { useAppStore, type RightPanel } from '../../store/useAppStore'
 
-type Page = 'tasks' | 'team' | 'hosts'
+type Page = 'rooms' | 'tasks' | 'team' | 'hosts'
 interface DesktopNav {
   page: Page
   inspect: boolean
@@ -24,7 +24,7 @@ interface DesktopNav {
 // Selection in the resource tree must not retarget a live terminal. Settings
 // also keeps its caller, so transfer and update flows can return in place.
 export const useDesktopNav = create<DesktopNav>((set) => ({
-  page: 'tasks',
+  page: 'rooms',
   inspect: false,
   filters: allTasks,
   teamProject: '',
@@ -45,6 +45,8 @@ function show(page: Page) {
   useDesktopNav.setState({ page, focus: false, settings: false, toolsFromTerminal: false })
   useAppStore.setState({ toolPage: null, overview: true })
 }
+
+export function openRooms() { show('rooms') }
 
 export function openOverview(filters?: Filters) {
   if (filters) useDesktopNav.setState({ filters, inspect: false })

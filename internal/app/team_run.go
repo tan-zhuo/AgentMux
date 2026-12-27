@@ -99,18 +99,27 @@ func (o *OrchService) TeamStart(id string, revision int, assignments []TeamAssig
 	if err != nil {
 		return TeamRun{}, err
 	}
+	if err := r.applyAssignments(assignments); err != nil {
+		return TeamRun{}, err
+	}
+	return o.launchTeam(r)
+}
+
+// Validate both room previews and subsequent approvals, even when a caller
+// builds a graph without using the editor. Edges only point to earlier rows.
+func (r *teamRecord) applyAssignments(assignments []TeamAssignment) error {
 	if r.Status != "draft" || len(assignments) != len(r.Tasks) {
-		return TeamRun{}, errors.New("approve all assignments in a draft")
+		return errors.New("approve all assignments in a draft")
 	}
 	for i, a := range assignments {
 		a.Instruction = strings.TrimSpace(a.Instruction)
 		if a.Instruction == "" || utf8.RuneCountInString(a.Instruction) > 4000 {
-			return TeamRun{}, fmt.Errorf("task %d needs an instruction (1–4000 characters)", i+1)
+			return fmt.Errorf("task %d needs an instruction (1–4000 characters)", i+1)
 		}
 		seen := map[int]bool{}
 		for _, d := range a.DependsOn {
 			if d <= 0 || d > i || seen[d] {
-				return TeamRun{}, errors.New("dependencies must be distinct earlier tasks")
+				return errors.New("dependencies must be distinct earlier tasks")
 			}
 			seen[d] = true
 		}
@@ -119,7 +128,7 @@ func (o *OrchService) TeamStart(id string, revision int, assignments []TeamAssig
 		}
 		r.Tasks[i].TeamAssignment = a
 	}
-	return o.launchTeam(r)
+	return nil
 }
 
 // A revision invalidates exactly its downstream consumers, including reports
@@ -159,15 +168,26 @@ func (o *OrchService) TeamRetry(id string, revision, index int, feedback string)
 	return o.launchTeam(r)
 }
 
-func (o *OrchService) resolveTeamTask(t TeamTask, target string) (store.Workspace, error) {
+func (o *OrchService) resolveTeamTask(t TeamTask, target, roomID string) (store.Workspace, roomContext, error) {
 	_, ws, actual, err := o.teamTarget(t.TeamMember)
 	if err != nil {
-		return ws, err
+		return ws, roomContext{}, err
+	}
+	var ref roomContext
+	if roomID != "" {
+		dir, err := o.readRoomDirectory()
+		if err != nil {
+			return ws, ref, err
+		}
+		actual, ref, err = o.roomTaskContext(dir, roomID, t.AgentID, ws.ProjectID, actual)
+		if err != nil {
+			return ws, roomContext{}, fmt.Errorf("%s: %w", t.AgentName, err)
+		}
 	}
 	if actual != target {
-		return ws, fmt.Errorf("target changed for %s, create a new plan", t.AgentName)
+		return ws, roomContext{}, fmt.Errorf("target changed for %s, create a new plan", t.AgentName)
 	}
-	return ws, nil
+	return ws, ref, nil
 }
 
 func (o *OrchService) launchTeam(r teamRecord) (TeamRun, error) {
@@ -183,7 +203,7 @@ func (o *OrchService) launchTeam(r teamRecord) (TeamRun, error) {
 		if t.Status != "pending" {
 			continue
 		}
-		ws, err := o.resolveTeamTask(t, r.Targets[i])
+		ws, _, err := o.resolveTeamTask(t, r.Targets[i], r.RoomID)
 		if err != nil {
 			release()
 			return TeamRun{}, err
@@ -295,15 +315,15 @@ func (o *OrchService) schedule(ctx context.Context, r *teamRecord, locks []strin
 }
 
 type teamInput struct {
-	index                int
-	task                 TeamTask
-	target, base, prompt string
-	patches              []string
+	index                        int
+	task                         TeamTask
+	target, base, prompt, roomID string
+	patches                      []string
 }
 
 func (r *teamRecord) input(index int) teamInput {
 	t := r.Tasks[index]
-	in := teamInput{index: index, task: t, base: r.Base, target: r.Targets[index]}
+	in := teamInput{index: index, task: t, base: r.Base, target: r.Targets[index], roomID: r.RoomID}
 	// Apply each ancestor once in topological order, even through diamonds.
 	needed := map[int]bool{index: true}
 	for i := index; i >= 0; i-- {
@@ -354,7 +374,7 @@ func (o *OrchService) executeTeamTask(parent context.Context, in teamInput) team
 	defer cancel()
 	out := teamResult{index: in.index, task: in.task}
 	t := &out.task
-	ws, err := o.resolveTeamTask(*t, in.target)
+	ws, ref, err := o.resolveTeamTask(*t, in.target, in.roomID)
 	var tree string
 	if err == nil && in.base != "" {
 		original := ws.RemotePath
@@ -365,18 +385,27 @@ func (o *OrchService) executeTeamTask(parent context.Context, in teamInput) team
 		if err == nil {
 			tree, err = o.core.teamIndex(ctx, ws)
 		}
+		// A large checkout can take time. Recheck room membership and
+		// references before handing the prompt to a remote process.
+		if err == nil && in.roomID != "" {
+			_, ref, err = o.resolveTeamTask(*t, in.target, in.roomID)
+		}
 	}
 	if err == nil {
 		var answer string
+		if in.roomID != "" {
+			in.prompt += ref.prompt()
+		}
 		answer, err = o.core.runTeamCLI(ctx, ws, t.CLI, in.prompt, t.ReadOnly)
+		if err == nil && strings.HasPrefix(answer, "TEAM_BLOCKED") {
+			err = errors.New("agent reported a blocker")
+		}
+		answer = ref.scrubEcho(answer)
 		answer, _ = memory.Redact(answer)
 		if a := []rune(answer); len(a) > 12000 {
 			answer = string(a[:12000]) + "\n[… truncated …]"
 		}
 		t.Result = answer
-		if err == nil && strings.HasPrefix(answer, "TEAM_BLOCKED") {
-			err = errors.New("agent reported a blocker")
-		}
 	}
 	if err == nil && in.base != "" {
 		out.patch, err = o.core.teamPatch(ctx, ws, tree)
@@ -384,7 +413,7 @@ func (o *OrchService) executeTeamTask(parent context.Context, in teamInput) team
 			err = errors.New("read-only member modified the worktree")
 		}
 		if err == nil {
-			if _, sensitive := memory.Redact(out.patch); sensitive {
+			if _, sensitive := memory.Redact(out.patch); sensitive || ref.scrubEcho(out.patch) != out.patch {
 				err = errors.New("potential secret in patch, inspect this worktree before sharing")
 			}
 		}

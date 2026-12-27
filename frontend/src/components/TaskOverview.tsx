@@ -15,6 +15,9 @@ import { useConfirm } from '../store/useConfirm'
 import { useTermKeys } from '../store/useTermKeys'
 import { useDialogs } from '../store/useDialogs'
 import { useT } from '../store/useI18n'
+import { RoomLinks } from './rooms/RoomParts'
+import { RoomHub } from './rooms/RoomHub'
+import { useChannels } from './rooms/useChannels'
 import { LoadFailure } from './LoadFailure'
 import { TeamCenter } from './TeamCenter'
 import { CliMark } from './desktop/CliMark'
@@ -23,7 +26,7 @@ import { statusLabel } from '../lib/agentStatus'
 import { TaskDetail } from './desktop/TaskDetail'
 import { SettingsPage } from './SettingsPage'
 import { DesktopTools } from './ToolPage'
-import { closeSettings, openHosts, openOverview, openSettings, openTask, openTeam, openTools, useDesktopNav } from './desktop/navigation'
+import { closeSettings, openHosts, openOverview, openRooms, openSettings, openTask, openTeam, openTools, useDesktopNav } from './desktop/navigation'
 import { HostArt } from './phone/HostArt'
 import './desktop/desktop.css'
 
@@ -119,7 +122,7 @@ export function WorkspaceHeader() {
   const project = snapshot.projects.find(p => p.id === workspace?.projectId)
   const page = useDesktopNav(s => s.page)
   const tool = useAppStore(s => s.toolPage)
-  const origin = tool ? t(`tools.${tool}`) : page === 'hosts' ? t('hosts.title') : page === 'team' ? t('team.short') : ''
+  const origin = tool ? t(`tools.${tool}`) : page === 'rooms' ? t('room.title') : page === 'hosts' ? t('hosts.title') : page === 'team' ? t('team.short') : ''
   const back = origin ? t('control.return', { page: origin }) : t('desk.home')
   return <header className="d-header d-work-header">
     <h1>{t('overview.workspace')}</h1>
@@ -181,6 +184,7 @@ export function TaskOverview({ rail, children }: { rail: number; children: React
   const settings = useDesktopNav(s => s.settings)
   const active = !overview ? 'terminal' : settings ? 'settings' : tool ? 'tools' : page
   const home = active === 'tasks'
+  const channels = useChannels(active === 'rooms')
   useEffect(() => {
     const model = () => openSettings('model')
     window.addEventListener('agentmux:model-settings', model)
@@ -350,8 +354,9 @@ export function TaskOverview({ rail, children }: { rail: number; children: React
   }
 
   const navigate = [
-    ['tasks', 'overview.title', LayoutDashboard, () => home ? change(allTasks) : openOverview()],
-    ['team', 'team.title', Network, () => {
+    ['rooms', 'room.title', MessageCircleMore, openRooms],
+    ['tasks', 'room.board', LayoutDashboard, () => home ? change(allTasks) : openOverview()],
+    ['team', 'room.advanced', Network, () => {
       const id = projectId ?? teamProject
       openTeam(id, active === 'terminal' ? tab?.agentId : id === teamProject ? teamAgent : '')
     }],
@@ -383,6 +388,8 @@ export function TaskOverview({ rail, children }: { rail: number; children: React
         </button>)}
       </nav>
       <div className="d-rail-scroll">
+        {rail !== 64 && <RoomLinks channels={channels} selected={active === 'rooms'}
+          open={() => { drawer.current?.close(); openRooms() }} />}
         <section>
           <h2>{t('overview.projects')}<button className="d-icon" title={t('project.new')} aria-label={t('project.new')}
             onClick={() => { drawer.current?.close(); openDialog({ kind: 'project' }) }}><Plus size={16} /></button></h2>
@@ -448,6 +455,11 @@ export function TaskOverview({ rail, children }: { rail: number; children: React
       {rail ? navigation : <dialog ref={drawer} className="d-nav-dialog" aria-label={t('overview.menu')}
         onClick={e => { if (e.target === drawer.current) drawer.current?.close() }}>{navigation}</dialog>}
       <main className="d-stage">
+        <div className="d-page" hidden={active !== 'rooms'}>
+          {loadError ? <LoadFailure error={loadError} /> :
+            <RoomHub channels={channels} active={active === 'rooms'} tasks={tasks} create={create} createLabel={createLabel}
+              inspect={id => { change(allTasks); inspectTask(id, false) }} advanced={() => openTeam('')} />}
+        </div>
         <div hidden={!home} className="d-page">
           <header className="d-header">
             <h1>{t('overview.title')}</h1>
@@ -516,7 +528,7 @@ export function TaskOverview({ rail, children }: { rail: number; children: React
             </div>}
         </div>
         {teamVisited && <div className="d-page" hidden={active !== 'team'}>
-          <TeamCenter tasks={tasks} active={active === 'team'} projectId={teamProject || undefined} agentId={teamAgent || undefined}
+          <TeamCenter linked={channels.linked} tasks={tasks} active={active === 'team'} projectId={teamProject || undefined} agentId={teamAgent || undefined}
             onProject={openTeam} create={create} createLabel={createLabel} />
         </div>}
         <div className="d-page" hidden={active !== 'hosts'}>

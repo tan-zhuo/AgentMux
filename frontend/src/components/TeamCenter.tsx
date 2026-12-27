@@ -293,6 +293,7 @@ function Detail({ run, act, busy, enabled, copy, enable, scroll, assignments, se
 
 type Props = {
   tasks: Task[]
+  linked?: TeamRun
   projectId?: string
   agentId?: string
   active: boolean
@@ -310,7 +311,7 @@ interface ProjectTeam {
   error?: string
 }
 
-export function TeamCenter({ tasks, projectId, agentId, onProject, active, create, createLabel, phone }: Props) {
+export function TeamCenter({ tasks, linked, projectId, agentId, onProject, active, create, createLabel, phone }: Props) {
   const t = useT()
   const fmt = useFmt()
   const scroll = useRef<HTMLDivElement>(null)
@@ -348,6 +349,13 @@ export function TeamCenter({ tasks, projectId, agentId, onProject, active, creat
   const setError = useCallback((message: string) => change((s) => ({ ...s, error: message })), [change])
   const setBusy = (value: boolean) => change((s) => ({ ...s, busy: value }))
   const initializing = useRef(true)
+  const previousLink = useRef<TeamRun | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (!linked || linked === previousLink.current) return
+    previousLink.current = linked
+    initializing.current = false
+    change(s => ({ ...s, error: '', run: linked }))
+  }, [change, linked])
   const current = run?.id
   const status = run?.status
 

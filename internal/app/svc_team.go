@@ -18,6 +18,11 @@ import (
 type TeamMember struct {
 	AgentID string `json:"agentId"`
 	Role    string `json:"role"`
+	// A room confirmation can stay open while another client moves an
+	// agent. Display names and checkout paths can match on multiple hosts.
+	ProjectID   string `json:"projectId,omitempty"`
+	WorkspaceID string `json:"workspaceId,omitempty"`
+	ServerID    string `json:"serverId,omitempty"`
 }
 
 type TeamRequest struct {
@@ -26,6 +31,12 @@ type TeamRequest struct {
 	Planner string       `json:"planner"` // manual, ollama or a selected agent ID
 	Git     bool         `json:"git"`
 	Members []TeamMember `json:"members"`
+
+	// A room draft is already arranged in the user's intended order.
+	// Creating it never starts a CLI or sends its contents to a model.
+	RoomID            string           `json:"roomId,omitempty"`
+	DirectoryRevision int              `json:"directoryRevision,omitempty"`
+	Assignments       []TeamAssignment `json:"assignments,omitempty"`
 }
 
 // Only these fields are editable during approval. All references are one-based
@@ -74,8 +85,9 @@ type TeamRun struct {
 // persisted inside the encrypted payload for resumable retries.
 type teamRecord struct {
 	TeamRun
-	Targets []string
-	Patches []string
+	Targets           []string
+	Patches           []string
+	directoryRevision int // only used to authorize the initial room message
 }
 
 func (o *OrchService) TeamRuns() ([]store.TeamInfo, error) { return o.core.Store.ListTeams() }
@@ -119,11 +131,14 @@ func (o *OrchService) saveTeam(r *teamRecord) error {
 	if err != nil {
 		return err
 	}
-	i, err := o.core.Store.SaveTeam(r.TeamInfo, string(raw))
+	i, err := o.core.Store.SaveTeamForRoom(r.TeamInfo, string(raw), r.directoryRevision)
 	if err != nil {
 		return err
 	}
 	r.TeamInfo = i
+	if i.RoomID != "" && i.Revision == 1 {
+		o.core.Emit("rooms:changed", i.RoomID)
+	}
 	o.core.Emit("team:changed", i.ID)
 	return nil
 }
@@ -161,8 +176,27 @@ func (o *OrchService) TeamPlan(req TeamRequest) (TeamRun, error) {
 	}
 	req.Goal = strings.TrimSpace(req.Goal)
 	n := len(req.Members)
-	if n < 2 || n > 12 || req.Goal == "" || utf8.RuneCountInString(req.Goal) > 4000 {
-		return TeamRun{}, errors.New("provide a goal (1–4000 characters) and 2–12 team members")
+	if req.Goal == "" || utf8.RuneCountInString(req.Goal) > 4000 {
+		return TeamRun{}, errors.New("provide a goal (1–4000 characters)")
+	}
+	var dir RoomDirectory
+	if req.RoomID != "" {
+		if !roomText(req.Goal, 4000, true) {
+			return TeamRun{}, errors.New("invalid room message")
+		}
+		if req.Planner != "manual" || req.Mode != "parallel" || n == 0 || n > 12 || len(req.Assignments) != n {
+			return TeamRun{}, errors.New("a room plan needs a manual assignment for each of 1–12 members")
+		}
+		var err error
+		dir, err = o.readRoomDirectory()
+		if err != nil {
+			return TeamRun{}, err
+		}
+		if req.DirectoryRevision != dir.Revision {
+			return TeamRun{}, store.ErrRoomDirectoryChanged
+		}
+	} else if n < 2 || n > 12 || len(req.Assignments) != 0 {
+		return TeamRun{}, errors.New("choose 2–12 team members and approve assignments after planning")
 	}
 	if req.Mode != "parallel" && req.Mode != "pipeline" && req.Mode != "review" {
 		return TeamRun{}, errors.New("unknown team mode")
@@ -174,10 +208,11 @@ func (o *OrchService) TeamPlan(req TeamRequest) (TeamRun, error) {
 	defer release()
 	r := teamRecord{
 		TeamRun: TeamRun{
-			TeamInfo: store.TeamInfo{ID: uuid.NewString(), Goal: req.Goal, Status: "draft"},
+			TeamInfo: store.TeamInfo{ID: uuid.NewString(), Goal: req.Goal, Status: "draft", RoomID: req.RoomID},
 			Mode:     req.Mode, Planner: req.Planner, Git: req.Git,
 		},
-		Patches: make([]string, n),
+		Patches:           make([]string, n),
+		directoryRevision: dir.Revision,
 	}
 	seen := map[string]bool{}
 	workspaces := make([]store.Workspace, n)
@@ -195,6 +230,15 @@ func (o *OrchService) TeamPlan(req TeamRequest) (TeamRun, error) {
 		if err != nil {
 			return TeamRun{}, fmt.Errorf("member %d: %w", i+1, err)
 		}
+		if req.RoomID != "" {
+			if m.WorkspaceID != ws.ID || m.ProjectID != ws.ProjectID || m.ServerID != ws.ServerID {
+				return TeamRun{}, fmt.Errorf("member %d moved, refresh the project, host and workspace before planning", i+1)
+			}
+			target, _, err = o.roomTaskContext(dir, req.RoomID, m.AgentID, ws.ProjectID, target)
+			if err != nil {
+				return TeamRun{}, fmt.Errorf("member %d: %w", i+1, err)
+			}
+		}
 		t.DependsOn = []int{}
 		if req.Mode == "pipeline" && i > 0 {
 			t.DependsOn = []int{i}
@@ -211,6 +255,11 @@ func (o *OrchService) TeamPlan(req TeamRequest) (TeamRun, error) {
 	}
 	if planner < 0 && req.Planner != "ollama" && req.Planner != "manual" {
 		return TeamRun{}, errors.New("select a coordinator from this team")
+	}
+	if req.RoomID != "" {
+		if err := r.applyAssignments(req.Assignments); err != nil {
+			return TeamRun{}, err
+		}
 	}
 	if req.Git {
 		for i, ws := range workspaces {

@@ -6,7 +6,7 @@
 
 面向 Claude Code、Codex、Gemini CLI、Grok CLI、OpenCode、Aider、Cursor CLI 等工具的桌面控制平面——管远程主机，也管本机。
 
-[English](README.md) · 中文 · [控制、协作与故障复查](docs/control-verification.zh-CN.md)
+[English](README.md) · 中文 · [工作群与团队编排](docs/work-rooms.zh-CN.md) · [控制、协作与故障复查](docs/control-verification.zh-CN.md)
 
 ![AgentMux](docs/demo.gif)
 

@@ -3,8 +3,17 @@ import type { Task } from './overview'
 export type TeamMode = 'parallel' | 'pipeline' | 'review'
 export type TeamStatus = 'draft' | 'running' | 'review' | 'accepted' | 'failed' | 'cancelled'
 export type TaskStatus = 'pending' | 'running' | 'done' | 'failed' | 'blocked' | 'cancelled'
-export interface TeamMember { agentId: string; role: string }
+export interface TeamMember {
+  agentId: string
+  role: string
+  projectId?: string
+  workspaceId?: string
+  serverId?: string
+}
 export interface TeamRequest {
+  roomId?: string
+  directoryRevision?: number
+  assignments?: Assignment[]
   goal: string
   planner: string
   mode: TeamMode
@@ -34,6 +43,7 @@ export interface TeamTask extends TeamMember, Assignment, Attempt {
 }
 
 export interface TeamInfo {
+  roomId?: string
   id: string
   revision: number
   status: TeamStatus

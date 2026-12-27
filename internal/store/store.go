@@ -221,7 +221,23 @@ CREATE TABLE IF NOT EXISTS approvals (
 );
 CREATE INDEX IF NOT EXISTS idx_approvals_pending ON approvals(status, created_at);
 
+CREATE TABLE IF NOT EXISTS room_directory (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  revision INTEGER NOT NULL,
+  payload BLOB NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS room_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  room_id TEXT NOT NULL,
+  body BLOB NOT NULL,
+  run_id TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_room_messages ON room_messages(room_id,id DESC);
+
 CREATE TABLE IF NOT EXISTS team_runs (
+  room_id TEXT NOT NULL DEFAULT '',
   id TEXT PRIMARY KEY,
   revision INTEGER NOT NULL,
   status TEXT NOT NULL,
@@ -321,6 +337,7 @@ func Open() (*Store, error) {
 // builds. Each statement fails harmlessly when the column already exists.
 func migrate(db *sql.DB) {
 	for _, stmt := range []string{
+		`ALTER TABLE team_runs ADD COLUMN room_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE agents ADD COLUMN tmux_pane_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE terminal_tabs ADD COLUMN command TEXT NOT NULL DEFAULT ''`,
 		// How much the orchestrator is allowed to do on a server without

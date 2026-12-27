@@ -72,6 +72,8 @@ import type {
   Step,
 } from './types'
 
+import type { RoomDirectory, RoomMessage } from './rooms'
+
 // Wails binds methods as "<go package path>.<Type>.<Method>".
 const PKG = 'agentmux/internal/app'
 
@@ -398,6 +400,13 @@ export const skills = {
   exportMarkdown: (ids: string[]) => call<string>('SkillService', 'ExportMarkdown', ids),
   importJson: (data: string) => call<ImportResult>('SkillService', 'ImportJSON', data),
   tools: () => call<ToolMeta[]>('SkillService', 'Tools'),
+}
+
+export const rooms = {
+  directory: () => call<RoomDirectory>('OrchService', 'RoomDirectory'),
+  save: (directory: RoomDirectory) => call<RoomDirectory>('OrchService', 'SaveRoomDirectory', directory),
+  messages: (id: string, before = 0) => call<RoomMessage[]>('OrchService', 'RoomMessages', id, before),
+  post: (id: string, text: string) => call<RoomMessage>('OrchService', 'RoomPost', id, text),
 }
 
 export const teams = {

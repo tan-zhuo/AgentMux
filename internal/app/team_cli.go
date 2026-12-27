@@ -46,7 +46,10 @@ func teamCommand(ws store.Workspace, cli string, readOnly bool) (string, error) 
 	var b strings.Builder
 	b.WriteString(agentkit.PathPrelude())
 	b.WriteString("unset " + teamGitLocationEnv + "\n")
-	b.WriteString("cd -P " + sshx.ShellQuote(dir) + " || exit 125\nexec env ")
+	// The login shell can lack even /usr/bin. Resolve the env launcher
+	// before applying workspace overrides (including a private CLI PATH).
+	b.WriteString("am_env=/usr/bin/env\n[ -x \"$am_env\" ] || am_env=/bin/env\n[ -x \"$am_env\" ] || am_env=env\n")
+	b.WriteString("cd -P " + sshx.ShellQuote(dir) + " || exit 125\nexec \"$am_env\" ")
 	// Give the environment to the CLI directly, without evaluating shell
 	// assignments or changing the shell's own environment before cd.
 	ignored := strings.Fields(teamGitLocationEnv)
