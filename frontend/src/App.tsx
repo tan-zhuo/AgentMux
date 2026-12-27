@@ -1,11 +1,12 @@
 import clsx from 'clsx'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { CommandPalette } from './components/CommandPalette'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { ContextMenu } from './components/ContextMenu'
 import { Dialogs } from './components/Dialogs'
 import { showEditMenu } from './lib/editMenu'
-import { MobileNav } from './components/MobileNav'
+import { PhoneApp } from './components/phone/PhoneApp'
+import { closeSettings, closeTools, useDesktopNav } from './components/desktop/navigation'
 import { RightPanel } from './components/RightPanel'
 import { Sidebar } from './components/Sidebar'
 import { Splitter } from './components/Splitter'
@@ -16,19 +17,37 @@ import { TerminalTextSheet } from './components/TerminalTextSheet'
 import { TitleBar } from './components/TitleBar'
 import { Toasts } from './components/Toasts'
 import { UpdateBanner } from './components/UpdateBanner'
-import { TaskOverview } from './components/TaskOverview'
+import { TaskOverview, WorkspaceHeader } from './components/TaskOverview'
 import { isDesktop, on } from './lib/api'
 import { STREAM_RESUMED } from './lib/webTransport'
-import { useCompact, useKeyboardInset, useMedium, useTouchDevice, useViewportResizing } from './lib/useCompact'
+import { useCompact, useKeyboardInset, useMedium, usePhoneLayout, useTouchDevice, useViewport, useViewportResizing } from './lib/useCompact'
 import { usePresence } from './lib/motion'
+import { desktopShortcut } from './lib/shortcuts'
 import { useFittedPanes } from './lib/panes'
+import { railWidth, SPLITTER, terminalWidth } from './lib/paneLayout'
 import type { Agent, ConnState } from './lib/types'
 import { RIGHT_DEFAULT, RIGHT_MIN, SIDEBAR_DEFAULT, SIDEBAR_MIN, useAppStore } from './store/useAppStore'
-import { useI18n } from './store/useI18n'
+import { useI18n, useT } from './store/useI18n'
 import { useTermKeys } from './store/useTermKeys'
 import { useTheme } from './store/useTheme'
 
+// Drawing a panel over the terminal is a temporary state. Restore its docked
+// visibility when the viewport grows or the split shrinks.
+function useDrawerMode(key: 'sidebarOpen' | 'rightOpen', floating: boolean) {
+  const docked = useRef<boolean | null>(null)
+  useLayoutEffect(() => {
+    if (floating && docked.current === null) {
+      docked.current = useAppStore.getState()[key]
+      useAppStore.setState({ [key]: false })
+    } else if (!floating && docked.current !== null) {
+      useAppStore.setState({ [key]: docked.current })
+      docked.current = null
+    }
+  }, [floating, key])
+}
+
 export default function App() {
+  const t = useT()
   const loadAll = useAppStore((s) => s.loadAll)
   const initTheme = useTheme((s) => s.init)
   const initI18n = useI18n((s) => s.init)
@@ -48,6 +67,7 @@ export default function App() {
   const compact = useCompact()
   const medium = useMedium()
   const keyboardInset = useKeyboardInset()
+  const phone = usePhoneLayout()
 
   // Each side panel is held through its exit so it can slide shut rather than
   // vanish, and the width transition is switched off while its splitter is
@@ -63,54 +83,61 @@ export default function App() {
   const loading = useAppStore((s) => s.loading)
   const animateWidth = !resizing && !windowResizing && !loading
 
-  // Where each panel goes. Below 768px neither can dock, so both ride over the
-  // terminal as drawers; up to 1023px — a tablet held upright — the tree docks
-  // and the panel floats; from 1024px both dock. A docked panel gets its stored
-  // width where the window has room for it beside a usable terminal, and a
-  // narrower one where it has not: widths chosen on a monitor would otherwise
-  // squeeze a tablet's terminal down to a word a line. A panel fitted to null
-  // has no dock at all and floats.
+  const count = useAppStore((s) => s.paneIds.length)
+  const overview = useAppStore((s) => s.overview)
+  const min = terminalWidth(count)
+  const collapsed = useDesktopNav(s => s.collapsed)
+  const focus = useDesktopNav(s => s.focus) && !overview
+  const rail = useViewport(w => focus || phone ? 0 : railWidth(w, collapsed, min))
+  // The project tree is an additional, user-opened tool. Only dock it on
+  // wide displays where the fixed project navigation and terminal also fit.
+  const floatSide = useViewport(width => width < 1500 || width - rail < min + 264 + SPLITTER) || phone || focus
+  const sideReserve = !floatSide && side.value ? 264 + SPLITTER : 0
+  const floatRight = useViewport(width => width - rail < min + RIGHT_MIN + SPLITTER + sideReserve)
+    || compact || medium || phone || focus
+  useDrawerMode('sidebarOpen', floatSide)
+  useDrawerMode('rightOpen', floatRight)
   const fit = useFittedPanes(
-    !compact && side.value ? sidebarWidth : null,
-    !compact && !medium && right.value ? rightWidth : null,
+    !floatSide && side.value ? sidebarWidth : null,
+    !floatRight && right.value ? rightWidth : null,
+    min, rail,
   )
+  const covered = !phone && ((floatSide && !!side.value) || (floatRight && !!right.value))
 
-  // A narrow workspace starts with both drawers closed.
-  useEffect(() => {
-    if (!compact) return
+  // Entering a terminal or changing panes restores its context after a
+  // host diagnostic. Keep manual tree selections until the next transition.
+  useLayoutEffect(() => {
+    if (overview || !activeTabId) return
+    const store = useAppStore.getState()
+    const tab = store.tabs.find(item => item.id === activeTabId)
+    if (!tab) return
+    if (tab.kind === 'agent' && tab.agentId) store.select({ kind: 'agent', id: tab.agentId })
+    else if (tab.workspaceId) store.select({ kind: 'workspace', id: tab.workspaceId })
+    else if (tab.serverId) store.select({ kind: 'server', id: tab.serverId })
+  }, [activeTabId, overview])
+
+  // An overlay belongs to the task that opened it. Leave a dock in place,
+  // but never carry a drawer through the overview onto the next terminal.
+  const previousTab = useRef(activeTabId)
+  useLayoutEffect(() => {
+    const pickedTab = activeTabId && activeTabId !== previousTab.current
+    previousTab.current = activeTabId
+    if (phone || (!overview && !pickedTab)) return
     const s = useAppStore.getState()
-    if (s.sidebarOpen) s.toggleSidebar()
-    if (s.rightOpen) s.toggleRight()
-    // Only on entering compact — the user may reopen them afterwards.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [compact])
+    if (floatSide && s.sidebarOpen) s.toggleSidebar()
+    if (floatRight && s.rightOpen) s.toggleRight()
+  }, [overview, activeTabId, floatSide, floatRight, phone])
 
-  // Likewise a tablet held upright starts with the tree and the terminal, not
-  // with the panel it has no room to dock lying over the terminal. It comes
-  // back as a drawer when asked for.
-  useEffect(() => {
-    if (!medium) return
-    const s = useAppStore.getState()
-    if (s.rightOpen) s.toggleRight()
-  }, [medium])
-
-  // Picking a tab from the drawer means "show me that", so the drawer yields.
-  useEffect(() => {
-    if (!compact || !activeTabId) return
-    const s = useAppStore.getState()
-    if (s.sidebarOpen) s.toggleSidebar()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTabId])
-
-  // One drawer at a time on a phone: whichever was opened second wins.
+  // When neither side fits, whichever drawer was opened second wins.
   const prevDrawers = useRef({ side: sidebarOpen, right: rightOpen })
   useEffect(() => {
     const prev = prevDrawers.current
     prevDrawers.current = { side: sidebarOpen, right: rightOpen }
-    if (!compact || !sidebarOpen || !rightOpen) return
+    const current = useAppStore.getState()
+    if (phone || !floatSide || !floatRight || !current.sidebarOpen || !current.rightOpen) return
     if (!prev.right) toggleSidebar()
     else if (!prev.side) toggleRight()
-  }, [compact, sidebarOpen, rightOpen, toggleSidebar, toggleRight])
+  }, [phone, floatSide, floatRight, sidebarOpen, rightOpen, toggleSidebar, toggleRight])
 
   useEffect(() => {
     // Theme first: it only needs one settings read, so the window is painted in
@@ -129,14 +156,23 @@ export default function App() {
     // that only arrives when it changes does not come back on its own: a host
     // that dropped, an agent that finished. Ask once, rather than show
     // yesterday's answer until something else happens to move.
-    const refresh = () => void loadAll()
+    const refresh = () => {
+      // Restoring persisted tabs here would replace live shells and dirty editors.
+      const store = useAppStore.getState()
+      if (store.loadError) {
+        void store.loadAll()
+      } else {
+        void store.refreshSnapshot()
+        void store.refreshConnections()
+      }
+    }
     window.addEventListener(STREAM_RESUMED, refresh)
     return () => {
       offAgents()
       offConn()
       window.removeEventListener(STREAM_RESUMED, refresh)
     }
-  }, [applyAgents, applyConnState, loadAll])
+  }, [applyAgents, applyConnState])
 
   // The webview's own menu offers Reload and Back, which are meaningless here
   // and destructive — a stray Reload drops every attached terminal view. Text
@@ -166,52 +202,67 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault()
-        setPaletteOpen(!useAppStore.getState().paletteOpen)
-      }
-      if (useAppStore.getState().overview) return
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
-        e.preventDefault()
-        useAppStore.getState().toggleSidebar()
-      }
-      // Split and unsplit, on the key every terminal app uses for it. The
-      // terminal has keyboard focus almost all the time, so this has to be
-      // caught here rather than inside a pane. `code` as well as `key`, because
-      // shifted backslash is a different character on most layouts.
-      if ((e.metaKey || e.ctrlKey) && (e.key === '\\' || e.key === '|' || e.code === 'Backslash')) {
-        e.preventDefault()
-        const store = useAppStore.getState()
-        if (e.shiftKey) {
-          if (store.activeTabId) store.closePane(store.activeTabId)
-        } else {
-          store.requestSplit()
-        }
-      }
-      // Zoom the focused pane, for reading something a crowded grid made too
-      // small. Enter rather than a letter: the terminal owns the letters.
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === 'Enter') {
-        e.preventDefault()
-        useAppStore.getState().toggleZoom()
-      }
-      // Move between panes without reaching for the mouse, which is the whole
-      // point of watching two agents at once.
-      if ((e.metaKey || e.ctrlKey) && e.altKey && e.key.startsWith('Arrow')) {
-        const forward = e.key === 'ArrowRight' || e.key === 'ArrowDown'
-        const back = e.key === 'ArrowLeft' || e.key === 'ArrowUp'
-        if (forward || back) {
+      if (e.defaultPrevented || e.isComposing || (!e.metaKey && !e.ctrlKey && e.key !== 'Escape')) return
+      const store = useAppStore.getState()
+      const el = e.target instanceof HTMLElement ? e.target : null
+      const terminal = !!el?.closest('.xterm')
+      const shortcut = desktopShortcut(e, terminal)
+      if (store.paletteOpen) {
+        if (shortcut === 'palette') {
           e.preventDefault()
-          useAppStore.getState().focusPane(forward ? 1 : -1)
+          setPaletteOpen(false)
         }
+        return
+      }
+      if (document.querySelector('dialog[open], [aria-modal=true]:not([inert]), [role=menu]:not([inert])')) {
+        if (shortcut === 'palette') e.preventDefault()
+        return
+      }
+      if (e.key === 'Escape' && !phone && store.overview && !el?.closest('input, textarea, select, [contenteditable=true]')) {
+        if (useDesktopNav.getState().settings) closeSettings()
+        else if (store.toolPage) closeTools()
+        return
+      }
+      if (e.key === 'Escape' && !phone && !store.overview) {
+        if (floatSide && sidebarOpen) toggleSidebar()
+        else if (floatRight && rightOpen) toggleRight()
+        else if (focus) useDesktopNav.getState().toggleFocus()
+        return
+      }
+      if (!shortcut) return
+      if (shortcut !== 'palette') {
+        if (store.overview || (covered && shortcut !== 'tree')) return
+        // Let text editors, search fields and reply boxes own their shortcuts.
+        if (!terminal && el?.closest('input, textarea, select, [contenteditable=true], .monaco-editor')) return
+      }
+      e.preventDefault()
+      if (terminal) e.stopPropagation()
+      switch (shortcut) {
+        case 'palette': setPaletteOpen(true); break
+        case 'tree': toggleSidebar(); break
+        case 'split': store.requestSplit(); break
+        case 'closePane': if (store.activeTabId) store.closePane(store.activeTabId); break
+        case 'zoom': store.toggleZoom(); break
+        case 'next': store.focusPane(1); break
+        case 'previous': store.focusPane(-1); break
       }
     }
+    // Only intercept app shortcuts on the way into xterm. Everywhere else
+    // the focused widget gets first refusal, including native text inputs.
+    const capture = (e: KeyboardEvent) => {
+      if (!phone && e.target instanceof HTMLElement && e.target.closest('.xterm') && desktopShortcut(e, true)) onKey(e)
+    }
+    window.addEventListener('keydown', capture, true)
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [setPaletteOpen])
+    return () => {
+      window.removeEventListener('keydown', capture, true)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [setPaletteOpen, covered, focus, phone, floatSide, floatRight, sidebarOpen, rightOpen, toggleSidebar, toggleRight])
 
   return (
     <div
-      className="flex h-full w-full flex-col overflow-hidden bg-ink-900"
+      className={clsx('flex h-full w-full flex-col overflow-hidden bg-ink-900', phone ? 'phone-root' : 'desk')}
       // On iOS the page keeps its full height behind the keyboard, so the
       // terminal's last lines and the key bar would both sit under it. Giving
       // the covered height back as padding compresses the whole app above the
@@ -220,15 +271,14 @@ export default function App() {
     >
       {isDesktop && <TitleBar />}
       <UpdateBanner />
-      <Workspace>
+      <Workspace phone={phone} covered={covered} rail={rail}>
         {side.value &&
           (fit.side == null ? (
-            // On a phone there is no room to dock three columns, so the tree
-            // rides over the terminal as a drawer; picking something closes it.
+            // Float the tree when docking would squeeze the terminal grid.
             <>
               <button
                 type="button"
-                aria-label="Close sidebar"
+                aria-label={t('layout.closeSide')}
                 className={clsx(
                   'absolute inset-0 z-30 bg-black/45',
                   // Inert on the way out, scrim and drawer both: the scrim
@@ -240,11 +290,11 @@ export default function App() {
               />
               <div
                 className={clsx(
-                  'material-bar absolute inset-y-0 left-0 z-40 w-[min(320px,85vw)] border-r hairline shadow-2xl',
+                  'bg-[var(--am-surface)] absolute inset-y-0 left-0 z-40 w-[min(320px,85vw)] border-r hairline shadow-2xl',
                   side.exiting ? 'animate-drawer-out pointer-events-none' : 'animate-drawer-in',
                 )}
               >
-                <Sidebar />
+                <Sidebar floating />
               </div>
             </>
           ) : (
@@ -266,7 +316,7 @@ export default function App() {
               </div>
               {!side.exiting && (
                 <Splitter
-                  label="Sidebar width"
+                  label={t('layout.sideWidth')}
                   value={fit.side}
                   min={SIDEBAR_MIN}
                   max={fit.sideMax}
@@ -278,15 +328,14 @@ export default function App() {
               )}
             </>
           ))}
-        <TerminalArea />
+        <TerminalArea desktop covered={covered} />
         {right.value &&
           (fit.right == null ? (
-            // Without a dock — a phone, a tablet upright, or a window with no
-            // room for it beside the tree — the panel floats the same way.
+            // Session tools float when they cannot fit beside the grid.
             <>
               <button
                 type="button"
-                aria-label="Close panel"
+                aria-label={t('layout.closePanel')}
                 className={clsx(
                   'absolute inset-0 z-30 bg-black/45',
                   right.exiting ? 'animate-fade-out pointer-events-none' : 'animate-fade-in',
@@ -295,7 +344,7 @@ export default function App() {
               />
               <div
                 className={clsx(
-                  'material-bar absolute inset-y-0 right-0 z-40 w-[min(360px,92vw)] border-l hairline shadow-2xl',
+                  'bg-[var(--am-surface)] absolute inset-y-0 right-0 z-40 w-[min(360px,92vw)] border-l hairline shadow-2xl',
                   right.exiting ? 'animate-drawer-out-right pointer-events-none' : 'animate-drawer-in-right',
                 )}
               >
@@ -306,7 +355,7 @@ export default function App() {
             <>
               {!right.exiting && (
                 <Splitter
-                  label="Panel width"
+                  label={t('layout.panelWidth')}
                   value={fit.right}
                   min={RIGHT_MIN}
                   max={fit.rightMax}
@@ -344,24 +393,23 @@ export default function App() {
 
 /** Both views share one grid cell. Keeping the workspace at its full size,
  * including its bars, avoids resizing every live PTY on each round trip. */
-function Workspace({ children }: { children: React.ReactNode }) {
+function Workspace({ children, phone, covered, rail }: { children: React.ReactNode; phone: boolean; covered: boolean; rail: number }) {
   const overview = useAppStore((s) => s.overview)
   const activeKind = useAppStore((s) => s.tabs.find((tb) => tb.id === s.activeTabId)?.kind)
   const touch = useTouchDevice()
-  const compact = useCompact()
   // The key bar belongs to a terminal. A file browser or an editor has its own
   // controls, and Esc into either of them means nothing.
-  const onTerminal = activeKind !== undefined && activeKind !== 'files' && activeKind !== 'editor'
+  if (phone) return <PhoneApp />
+  const onTerminal = activeKind !== undefined && activeKind !== 'files' && activeKind !== 'editor' && activeKind !== 'desktop'
 
   return (
-    <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-1">
-      <TaskOverview />
-      <div inert={overview} className={clsx('col-start-1 row-start-1 flex min-h-0 min-w-0 flex-col', overview && 'invisible')}>
-        {!isDesktop && <TitleBar />}
+    <TaskOverview rail={rail}>
+      <div inert={overview} className={clsx('d-workspace', overview && 'invisible')}>
+        <WorkspaceHeader />
         <div className="relative flex min-h-0 flex-1">{children}</div>
-        {touch && onTerminal && <TerminalKeyBar />}
-        {compact ? <MobileNav /> : <StatusBar />}
+        {touch && onTerminal && <div inert={covered}><TerminalKeyBar /></div>}
+        <StatusBar />
       </div>
-    </div>
+    </TaskOverview>
   )
 }

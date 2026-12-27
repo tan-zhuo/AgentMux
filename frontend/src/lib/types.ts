@@ -155,6 +155,7 @@ export interface Tool {
 }
 
 export interface Presence {
+  tmux?: TmuxInfo
   binary: string
   installed: boolean
   path: string
@@ -171,6 +172,7 @@ export interface ToolStatus {
 }
 
 export interface ToolReport {
+  tmux?: TmuxInfo
   serverId: string
   os: string
   shell: string
@@ -474,6 +476,7 @@ export interface Snapshot {
 }
 
 export interface Probe {
+  tmux?: TmuxInfo
   ok: boolean
   latencyMs: number
   os: string
@@ -545,6 +548,8 @@ export interface TmuxPane {
 }
 
 export interface TmuxInfo {
+  path?: string
+  reason?: 'missing' | 'not_executable' | 'probe_failed' | ''
   available: boolean
   version: string
   error: string
@@ -656,6 +661,7 @@ export interface MemoryStats {
 
 export interface ReindexStatus {
   running: boolean
+  canceled: boolean
   done: number
   total: number
   error: string

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agentmux/internal/sshx"
+	"agentmux/internal/tmuxx"
 )
 
 // The local transport is the one part of AgentMux that can be exercised without a
@@ -178,13 +179,17 @@ func TestTerminalAppliesCwdAndEnvironment(t *testing.T) {
 	run := skipUnlessPOSIX(t)
 	terms := NewTerminals(run)
 
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "a user's folder")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const value = "yes ' $HOME"
 	opened, err := terms.OpenTerminal(sshx.ShellOptions{
 		ServerID: "local",
 		Cols:     80,
 		Rows:     24,
 		Cwd:      dir,
-		Env:      map[string]string{"AGENTMUX_TEST": "yes"},
+		Env:      map[string]string{"AGENTMUX_TEST": value},
 		Command:  `printf '%s|%s' "$PWD" "$AGENTMUX_TEST"`,
 	})
 	if err != nil {
@@ -201,7 +206,7 @@ func TestTerminalAppliesCwdAndEnvironment(t *testing.T) {
 			n, err := opened.Stdout.Read(buf)
 			if n > 0 {
 				seen.Write(buf[:n])
-				if strings.Contains(seen.String(), "|yes") {
+				if strings.Contains(seen.String(), "|"+value) {
 					read <- seen.String()
 					return
 				}
@@ -216,7 +221,7 @@ func TestTerminalAppliesCwdAndEnvironment(t *testing.T) {
 	select {
 	case out := <-read:
 		// macOS reports /var as /private/var, so the tail is what matters.
-		if !strings.Contains(out, filepath.Base(dir)) || !strings.Contains(out, "|yes") {
+		if !strings.Contains(out, filepath.Base(dir)) || !strings.Contains(out, "|"+value) {
 			t.Fatalf("terminal output = %q, want the working directory and the variable", out)
 		}
 	case <-deadline:
@@ -316,13 +321,10 @@ func TestProbeReportsThisMachine(t *testing.T) {
 	if p.OS == "" {
 		t.Error("probe reported no operating system")
 	}
-	// tmux may or may not be installed on a build machine; what matters is that
-	// the answer is consistent with what the shell says.
-	res, err := run.Exec("", "command -v tmux >/dev/null")
-	if err != nil {
-		t.Fatalf("exec: %v", err)
-	}
-	if (res.Code == 0) != p.HasTmux {
-		t.Errorf("probe says tmux=%v, but the shell disagrees", p.HasTmux)
+	// A GUI login shell may lack the install location. The session client
+	// and the host summary should agree even then.
+	info := tmuxx.New(run).Available("")
+	if p.Tmux == nil || *p.Tmux != info || p.HasTmux != info.Available || p.TmuxVer != info.Version {
+		t.Errorf("host and session client disagree: %+v, %+v", p, info)
 	}
 }

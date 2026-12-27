@@ -1,5 +1,6 @@
+import './editorForms.css'
 import { Dialogs } from '@wailsio/runtime'
-import { AlertTriangle, Download, Upload } from 'lucide-react'
+import { AlertTriangle, Download, FileKey, Upload } from 'lucide-react'
 import { useState } from 'react'
 import { config, errText } from '../lib/api'
 import { MIN_PASSPHRASE } from '../lib/transfer'
@@ -53,6 +54,8 @@ function ExportPane() {
         includeLibrary: library,
       })
       setDone({ manifest, path })
+      setPass('')
+      setAgain('')
     } catch (e) {
       toast('error', errText(e))
     } finally {
@@ -73,40 +76,39 @@ function ExportPane() {
           <>
             <Button onClick={close}>{t('common.cancel')}</Button>
             <Button variant="primary" disabled={!ready} onClick={() => void run()}>
-              <Download size={11} /> {busy ? t('transfer.exporting') : t('transfer.export.go')}
+              <Download size={17} /> {busy ? t('transfer.exporting') : t('transfer.export.go')}
             </Button>
           </>
         )
       }
     >
       {done ? (
-        <div className="space-y-3">
+        <div className="am-editor">
           <Counts manifest={done.manifest} />
-          <p className="text-[11px] leading-relaxed break-all text-ink-400">
+          <p className="leading-relaxed break-all text-ink-400">
             {t('transfer.exported', { path: done.path })}
           </p>
-          {done.manifest.hasSecrets && (
-            <Warning>{t('transfer.keyPathNote')}</Warning>
-          )}
+          {done.manifest.hasSecrets && <Warning>{t('transfer.keyPathNote')}</Warning>}
         </div>
       ) : (
-        <div className="space-y-3">
-          <p className="text-[11px] leading-relaxed text-ink-400">{t('transfer.export.blurb')}</p>
+        <div className="am-editor">
+          <p className="leading-relaxed">{t('transfer.export.blurb')}</p>
 
-          <Check
-            checked={secrets}
-            onChange={setSecrets}
-            label={t('transfer.includeSecrets')}
-            hint={t('transfer.includeSecrets.hint')}
-          />
-          <Check
-            checked={library}
-            onChange={setLibrary}
-            label={t('transfer.includeLibrary')}
-            hint={t('transfer.includeLibrary.hint')}
-          />
-
-          <div className="grid grid-cols-2 gap-3">
+          <fieldset disabled={busy} className="min-w-0 space-y-3">
+            <Check
+              checked={secrets}
+              onChange={setSecrets}
+              label={t('transfer.includeSecrets')}
+              hint={t('transfer.includeSecrets.hint')}
+            />
+            <Check
+              checked={library}
+              onChange={setLibrary}
+              label={t('transfer.includeLibrary')}
+              hint={t('transfer.includeLibrary.hint')}
+            />
+          </fieldset>
+          <div className="am-edit-pair">
             <Field
               label={t('transfer.passphrase')}
               hint={t('transfer.passphrase.hint', { n: MIN_PASSPHRASE })}
@@ -114,6 +116,8 @@ function ExportPane() {
               <input
                 autoFocus
                 type="password"
+                autoComplete="new-password"
+                disabled={busy}
                 className={inputClass}
                 value={pass}
                 onChange={(e) => setPass(e.target.value)}
@@ -122,11 +126,14 @@ function ExportPane() {
             <Field label={t('transfer.passphrase.again')}>
               <input
                 type="password"
+                autoComplete="new-password"
+                disabled={busy}
                 className={inputClass}
                 value={again}
                 onChange={(e) => setAgain(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && ready) void run()
+                  if (!e.nativeEvent.isComposing && !e.repeat && e.key === 'Enter' && ready)
+                    void run()
                 }}
               />
             </Field>
@@ -134,7 +141,7 @@ function ExportPane() {
           {/* A passphrase typed once and mistyped locks the file for good, so
               the mismatch is said here rather than after the file is written. */}
           {(short || mismatch) && (
-            <p className="text-[11px] text-warn">
+            <p className="text-warn">
               {mismatch
                 ? t('transfer.passphrase.mismatch')
                 : t('transfer.passphrase.hint', { n: MIN_PASSPHRASE })}
@@ -164,6 +171,8 @@ function ImportPane() {
   const [busy, setBusy] = useState(false)
 
   async function pick() {
+    if (busy) return
+    setBusy(true)
     try {
       const picked = await Dialogs.OpenFile({
         Title: t('transfer.import.title'),
@@ -172,6 +181,9 @@ function ImportPane() {
       const chosen = Array.isArray(picked) ? picked[0] : picked
       if (!chosen) return
       setPath(chosen)
+      setPass('')
+      setWrittenAt(0)
+      setRecognised(true)
       setManifest(null)
       setResult(null)
       // The header is not encrypted, so the wrong file can be named as such
@@ -181,6 +193,8 @@ function ImportPane() {
       setWrittenAt(info.exportedAt)
     } catch (e) {
       toast('error', errText(e))
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -200,6 +214,7 @@ function ImportPane() {
     try {
       const res = await config.import(path, pass)
       setResult(res)
+      setPass('')
       await refreshSnapshot()
       // A file may have carried the theme, the language and the zone. Both
       // stores read them back from the settings they were just written to.
@@ -220,7 +235,7 @@ function ImportPane() {
     </Button>
   ) : manifest ? (
     <Button variant="primary" disabled={busy} onClick={() => void run()}>
-      <Upload size={11} /> {busy ? t('transfer.importing') : t('transfer.go')}
+      <Upload size={17} /> {busy ? t('transfer.importing') : t('transfer.go')}
     </Button>
   ) : (
     <Button variant="primary" disabled={!path || !pass || busy} onClick={() => void open()}>
@@ -239,19 +254,18 @@ function ImportPane() {
         </>
       }
     >
-      <div className="space-y-3">
-        <p className="text-[11px] leading-relaxed text-ink-400">{t('transfer.import.blurb')}</p>
+      <div className="am-editor">
+        <p className="leading-relaxed">{t('transfer.import.blurb')}</p>
 
-        <div className="flex items-center gap-2">
-          <Button size="sm" onClick={() => void pick()}>
+        <div className="am-edit-card space-y-2">
+          <Button disabled={busy} onClick={() => void pick()}>
+            <FileKey size={16} />
             {t('transfer.pickFile')}
           </Button>
-          <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-ink-500">
-            {path || t('transfer.noFile')}
-          </span>
+          <span className="block font-mono am-edit-note">{path || t('transfer.noFile')}</span>
         </div>
         {path && recognised && writtenAt > 0 && (
-          <p className="text-[10.5px] text-ink-600">
+          <p className="am-edit-note">
             {t('transfer.fileWritten', { date: fmt.dateTime(writtenAt) })}
           </p>
         )}
@@ -261,6 +275,8 @@ function ImportPane() {
           <Field label={t('transfer.passphrase')}>
             <input
               type="password"
+              autoComplete="off"
+              disabled={busy}
               className={inputClass}
               value={pass}
               onChange={(e) => {
@@ -268,7 +284,15 @@ function ImportPane() {
                 setManifest(null)
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && path && pass && !busy) void (manifest ? run() : open())
+                if (
+                  !e.nativeEvent.isComposing &&
+                  !e.repeat &&
+                  e.key === 'Enter' &&
+                  path &&
+                  pass &&
+                  !busy
+                )
+                  void (manifest ? run() : open())
               }}
             />
           </Field>
@@ -276,7 +300,7 @@ function ImportPane() {
 
         {manifest && !result && (
           <div>
-            <p className="mb-1.5 text-[11px] font-semibold text-ink-300">{t('transfer.contents')}</p>
+            <p className="mb-1.5 am-edit-title">{t('transfer.contents')}</p>
             <Counts manifest={manifest} />
           </div>
         )}
@@ -301,18 +325,18 @@ function Counts({ manifest }: { manifest: ConfigManifest }) {
     [t('transfer.count.settings'), manifest.settings],
   ]
   return (
-    <div className="rounded-card border hairline bg-ink-850 px-2.5 py-2">
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
+    <div className="am-edit-card">
+      <dl className="am-edit-counts">
         {rows
           .filter(([, n]) => n > 0)
           .map(([label, n]) => (
             <div key={label} className="flex items-baseline justify-between gap-2">
-              <dt className="text-ink-500">{label}</dt>
+              <dt className="text-ink-300">{label}</dt>
               <dd className="tabular-nums text-ink-200">{n}</dd>
             </div>
           ))}
       </dl>
-      <p className="mt-1.5 text-[10.5px] text-ink-600">
+      <p className="mt-1.5 am-edit-note">
         {manifest.hasSecrets ? t('transfer.withSecrets') : t('transfer.withoutSecrets')}
       </p>
     </div>
@@ -335,21 +359,23 @@ function Landed({ result }: { result: ConfigImport }) {
   const addedAnything = shown.some(([, tally]) => tally.added > 0)
 
   return (
-    <div className="space-y-2">
-      <p className="text-[11px] font-semibold text-ink-300">{t('transfer.imported')}</p>
+    <div className="am-editor">
+      <p className="am-edit-title">{t('transfer.imported')}</p>
       {addedAnything ? (
-        <div className="rounded-card border hairline bg-ink-850 px-2.5 py-2">
-          <dl className="space-y-1 text-[11px]">
+        <div className="am-edit-card">
+          <dl className="space-y-2">
             {shown.map(([label, tally]) => (
               <div key={label} className="flex items-baseline justify-between gap-2">
-                <dt className="text-ink-500">{label}</dt>
+                <dt className="text-ink-300">{label}</dt>
                 <dd className="tabular-nums text-ink-200">
                   {tally.added > 0 && (
                     <span className="text-ok">{t('transfer.added', { n: tally.added })}</span>
                   )}
-                  {tally.added > 0 && tally.skipped > 0 && <span className="text-ink-600"> · </span>}
+                  {tally.added > 0 && tally.skipped > 0 && (
+                    <span className="text-ink-300"> · </span>
+                  )}
                   {tally.skipped > 0 && (
-                    <span className="text-ink-500">
+                    <span className="text-ink-300">
                       {t('transfer.skipped', { n: tally.skipped })}
                     </span>
                   )}
@@ -359,14 +385,14 @@ function Landed({ result }: { result: ConfigImport }) {
           </dl>
         </div>
       ) : (
-        <p className="text-[11px] leading-relaxed text-ink-400">{t('transfer.nothingNew')}</p>
+        <p className="leading-relaxed">{t('transfer.nothingNew')}</p>
       )}
       {result.notes.length > 0 && (
         <div>
-          <p className="mb-1 text-[11px] font-semibold text-ink-300">{t('transfer.notes')}</p>
+          <p className="mb-1 am-edit-title">{t('transfer.notes')}</p>
           <ul className="space-y-0.5">
             {result.notes.map((note, i) => (
-              <li key={i} className="flex gap-1.5 text-[10.5px] leading-relaxed text-warn">
+              <li key={i} className="flex gap-1.5 leading-relaxed text-warn">
                 <span className="shrink-0">·</span>
                 <span className="min-w-0">{note}</span>
               </li>
@@ -390,16 +416,16 @@ function Check({
   hint: string
 }) {
   return (
-    <label className="flex cursor-default gap-2">
+    <label className="am-edit-choice">
       <input
         type="checkbox"
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
-        className="mt-0.5 h-3 w-3 shrink-0 accent-accent"
+        className="self-start mt-0.5"
       />
       <span className="min-w-0">
-        <span className="block text-[11px] text-ink-200">{label}</span>
-        <span className="block text-[10.5px] leading-relaxed text-ink-500">{hint}</span>
+        <span className="block am-edit-title">{label}</span>
+        <span className="block mt-1 am-edit-note">{hint}</span>
       </span>
     </label>
   )
@@ -407,8 +433,8 @@ function Check({
 
 function Warning({ children }: { children: React.ReactNode }) {
   return (
-    <p className="flex items-start gap-1.5 text-[10.5px] leading-relaxed text-warn">
-      <AlertTriangle size={11} className="mt-0.5 shrink-0" />
+    <p className="am-edit-warning flex items-start gap-2">
+      <AlertTriangle size={17} className="mt-0.5 shrink-0" />
       <span>{children}</span>
     </p>
   )

@@ -1,12 +1,11 @@
+import { confirmLeavingEditors } from '../lib/unsaved'
 import { Window } from '@wailsio/runtime'
 import clsx from 'clsx'
-import { LayoutGrid, PanelLeft, PanelRight } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { isDesktop } from '../lib/api'
-import { useCompact } from '../lib/useCompact'
 import { useAppStore } from '../store/useAppStore'
 import { useT } from '../store/useI18n'
-import { Tooltip } from './Tooltip'
+import './desktop/resources.css'
 
 type Light = 'close' | 'minimise' | 'zoom'
 
@@ -52,7 +51,7 @@ function TrafficLight({
       style={{
         // The lit colours are macOS's and stay fixed across themes — that is
         // what makes them recognisable. Only the unfocused grey follows the theme.
-        backgroundColor: inactive ? 'var(--color-ink-600)' : c.fill,
+        backgroundColor: inactive ? 'var(--d-muted)' : c.fill,
         boxShadow: inactive ? 'none' : `inset 0 0 0 0.5px ${c.ring}`,
       }}
     >
@@ -111,13 +110,6 @@ export function TitleBar() {
   const overview = useAppStore((s) => s.overview)
   const tabs = useAppStore((s) => s.tabs)
   const activeTabId = useAppStore((s) => s.activeTabId)
-  const sidebarOpen = useAppStore((s) => s.sidebarOpen)
-  const rightOpen = useAppStore((s) => s.rightOpen)
-  const toggleSidebar = useAppStore((s) => s.toggleSidebar)
-  const toggleRight = useAppStore((s) => s.toggleRight)
-  const loading = useAppStore((s) => s.loading)
-  const compact = useCompact()
-
   const [focused, setFocused] = useState(true)
   const [hovered, setHovered] = useState(false)
   const [maximised, setMaximised] = useState(false)
@@ -147,15 +139,13 @@ export function TitleBar() {
     return () => window.removeEventListener('resize', syncMaximised)
   }, [])
 
+  if (!isDesktop) return null
   const active = tabs.find((t) => t.id === activeTabId)
 
   return (
-    <header className="drag-region material-bar relative flex h-[38px] shrink-0 items-center gap-3 border-b hairline pr-2 pl-3 select-none">
-      {/* In a browser there is no native window to close or move, so the
-          traffic lights stay off and the bar is just a bar. */}
-      {isDesktop && (
+    <header className="drag-region dr-title">
       <div
-        className="no-drag-region flex items-center gap-2"
+        className="no-drag-region dr-controls"
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
       >
@@ -165,7 +155,7 @@ export function TitleBar() {
           focused={focused}
           hovered={hovered}
           maximised={maximised}
-          onClick={() => void Window.Close()}
+          onClick={async () => { if (await confirmLeavingEditors()) await Window.Close() }}
         />
         <TrafficLight
           kind="minimise"
@@ -186,82 +176,9 @@ export function TitleBar() {
           }}
         />
       </div>
-      )}
-
-      <span
-        className={clsx(
-          'ml-2 text-xs font-semibold tracking-tight transition-colors duration-[var(--duration-base)]',
-          focused ? 'text-ink-100' : 'text-ink-500',
-        )}
-      >
-        AgentMux
-      </span>
-
-      {/* Centred document title, the way a native window titles itself. */}
-      <span
-        className={clsx(
-          'pointer-events-none absolute inset-x-0 mx-auto hidden max-w-[46%] truncate text-center text-[11px] transition-colors duration-[var(--duration-base)] sm:block',
-          focused ? 'text-ink-400' : 'text-ink-600',
-        )}
-      >
-        {loading ? t('title.loading') : overview ? t('overview.title') : (active?.title ?? t('title.tagline'))}
-      </span>
-
-      {/* On a phone the bar along the bottom has these two at a size a thumb
-          can hit; a second pair up here, 26px wide, would be the ones nobody
-          could use. */}
-      {!compact && !overview && (
-        <div className="ml-auto flex items-center gap-0.5 touch:gap-2.5">
-          <button
-            type="button"
-            className="no-drag-region mr-1 flex items-center gap-1.5 rounded-control px-2 py-1 text-xs text-ink-200 hover:bg-ink-750"
-            onClick={() => useAppStore.getState().setOverview(true)}
-          >
-            <LayoutGrid size={14} /> {t('overview.title')}
-          </button>
-          <TitleBarButton
-            active={sidebarOpen}
-            tip={t('title.toggleSidebar')}
-            onClick={toggleSidebar}
-          >
-            <PanelLeft size={14} />
-          </TitleBarButton>
-          <TitleBarButton active={rightOpen} tip={t('title.togglePanel')} onClick={toggleRight}>
-            <PanelRight size={14} />
-          </TitleBarButton>
-        </div>
+      {!overview && active && (
+        <span>{active.title}</span>
       )}
     </header>
-  )
-}
-
-function TitleBarButton({
-  children,
-  tip,
-  active,
-  onClick,
-}: {
-  children: React.ReactNode
-  tip: string
-  active?: boolean
-  onClick: () => void
-}) {
-  return (
-    <Tooltip label={tip}>
-      <button
-        type="button"
-        onClick={onClick}
-        className={clsx(
-          'no-drag-region pressable rounded-control p-1.5 active:bg-ink-750',
-          // 26px drawn; 36px under a finger, through a halo (see touchHalo).
-          'touch:relative touch:before:absolute touch:before:-inset-[5px]',
-          active
-            ? 'text-ink-200 hover:bg-ink-800'
-            : 'text-ink-600 hover:bg-ink-800 hover:text-ink-300',
-        )}
-      >
-        {children}
-      </button>
-    </Tooltip>
   )
 }

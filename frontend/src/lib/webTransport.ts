@@ -117,12 +117,21 @@ export function setToken(token: string) {
 
 /** Validates a token against the server before storing it. */
 export async function verifyToken(token: string): Promise<boolean> {
-  const res = await fetch('/api/auth', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token }),
-  })
-  return res.ok
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 12000)
+  try {
+    const res = await fetch('/api/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+      signal: controller.signal,
+    })
+    if (res.status === 401) return false
+    if (!res.ok) throw new Error(res.statusText)
+    return true
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /** Fired when the server rejects the stored token, so the gate can reappear. */
@@ -224,8 +233,10 @@ async function openStream(gen: number) {
   const es = new EventSource(`/api/events?${auth}`)
   source = es
 
+  let interrupted = false
   es.onopen = () => {
-    if (attempts === 0) return
+    if (source !== es || (!interrupted && attempts === 0)) return
+    interrupted = false
     attempts = 0
     // Only after a real gap: a first connection has nothing to catch up on.
     window.dispatchEvent(new Event(STREAM_RESUMED))
@@ -239,11 +250,13 @@ async function openStream(gen: number) {
     }
   }
   es.onerror = () => {
+    if (source !== es) return
+    interrupted = true
     // Still CONNECTING means the browser is retrying on its own terms, which
     // is the case this does not need to improve on.
     if (es.readyState !== EventSource.CLOSED) return
     es.close()
-    if (source === es) source = null
+    source = null
     scheduleReopen()
   }
 }

@@ -18,7 +18,7 @@ func TestInstallScriptWrapsForFreshServers(t *testing.T) {
 	if !ok {
 		t.Fatal("codex has no npm method to wrap")
 	}
-	s := MethodScript("Codex CLI via npm (global)", npm)
+	s := MethodScript(tool, npm)
 
 	if !strings.Contains(s, `"$HOME/.local/bin"`) {
 		t.Error("PATH prelude missing: a runtime installed into $HOME would be invisible")
@@ -40,7 +40,7 @@ func TestInstallScriptWrapsForFreshServers(t *testing.T) {
 func TestInstallScriptWithoutNpmSkipsNpmMachinery(t *testing.T) {
 	tool, _ := ByID("claude-code")
 	native, _ := MethodByID(tool, "native")
-	s := MethodScript("Claude Code via Native installer", native)
+	s := MethodScript(tool, native)
 	if strings.Contains(s, "npm config set prefix") || strings.Contains(s, npmMirror) {
 		t.Error("npm-specific handling leaked into a non-npm install")
 	}
@@ -75,7 +75,7 @@ func TestEveryInstallScriptParsesAsShell(t *testing.T) {
 	}
 	for _, tool := range All() {
 		for _, m := range tool.Methods {
-			scripts[tool.ID+"/"+m.ID] = MethodScript(tool.Name+" via "+m.Label, m)
+			scripts[tool.ID+"/"+m.ID] = MethodScript(tool, m)
 		}
 	}
 	for name, script := range scripts {
@@ -124,7 +124,7 @@ func TestDockerInstallSurvivesAFreshServer(t *testing.T) {
 	if !strings.Contains(script.Retry, "--mirror Aliyun") {
 		t.Error("no mirror fallback: the official script times out on restricted networks")
 	}
-	s := MethodScript("Docker via Official script", script)
+	s := MethodScript(tool, script)
 	if !strings.Contains(s, "--mirror Aliyun") {
 		t.Error("the wrapper dropped the mirror retry")
 	}

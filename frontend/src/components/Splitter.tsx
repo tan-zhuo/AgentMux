@@ -1,5 +1,6 @@
 import clsx from 'clsx'
 import { useRef, useState } from 'react'
+import { useT } from '../store/useI18n'
 
 /**
  * A draggable divider between two panes.
@@ -33,6 +34,7 @@ export function Splitter({
    *  transition it has on the pane for the duration. */
   onDragging?: (dragging: boolean) => void
 }) {
+  const t = useT()
   const [dragging, setDragging] = useState(false)
   const start = useRef({ x: 0, value: 0, latest: 0 })
 
@@ -50,7 +52,7 @@ export function Splitter({
       aria-valuemin={min}
       aria-valuemax={max}
       tabIndex={0}
-      title={`${label} — drag to resize, double-click to reset`}
+      title={`${label} · ${t('layout.adjust')}`}
       onDoubleClick={() => onCommit(resetTo)}
       onKeyDown={(e) => {
         // Keyboard resizing, because a pointer-only control is unreachable for

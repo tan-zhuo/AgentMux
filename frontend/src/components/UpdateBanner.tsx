@@ -1,12 +1,15 @@
-import { ArrowUpCircle } from 'lucide-react'
+import { ArrowUpCircle, CircleAlert, ExternalLink, RefreshCw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { errText, isDesktop, on, tree as treeApi, update as updateApi } from '../lib/api'
+import { confirmLeavingEditors } from '../lib/unsaved'
 import type { UpdateInfo, UpdateProgress } from '../lib/types'
+import { useAppStore } from '../store/useAppStore'
 import { useT } from '../store/useI18n'
 import { Button, inputClass } from './ui'
+import './feedback.css'
 
 function bytes(n: number): string {
-  if (!n) return '0 B'
+  if (!Number.isFinite(n) || n <= 0) return '0 B'
   const units = ['B', 'KB', 'MB', 'GB']
   const i = Math.min(Math.floor(Math.log(n) / Math.log(1024)), units.length - 1)
   const v = n / Math.pow(1024, i)
@@ -20,29 +23,40 @@ function bytes(n: number): string {
  */
 export function UpdateMirrorField() {
   const t = useT()
-  const [value, setValue] = useState('')
-  const loaded = useRef(false)
+  const [value, setValue] = useState<string | null>(null)
+  const original = useRef<string | null>(null)
+  const toast = useAppStore(s => s.toast)
 
   useEffect(() => {
     treeApi
       .getSetting('update.mirror', '')
       .then((v) => {
         setValue(v)
-        loaded.current = true
+        original.current = v
       })
-      .catch(() => {})
-  }, [])
+      .catch(e => toast('error', errText(e)))
+  }, [toast])
 
   const save = () => {
     // Never write before the stored value has been read, or a quick open and
     // close of the dialog would blank a configured mirror.
-    if (loaded.current) void treeApi.setSetting('update.mirror', value.trim()).catch(() => {})
+    if (value == null) return
+    const next = value.trim()
+    if (original.current == null || original.current === next) return
+    void treeApi.setSetting('update.mirror', next)
+      .then(() => { original.current = next })
+      .catch(e => toast('error', errText(e)))
   }
 
   return (
     <input
       className={inputClass}
-      value={value}
+      aria-label={t('update.mirror')}
+      inputMode="url"
+      autoComplete="off"
+      autoCapitalize="none"
+      disabled={value == null}
+      value={value ?? ''}
       onChange={(e) => setValue(e.target.value)}
       onBlur={save}
       placeholder={t('update.mirror.placeholder')}
@@ -52,25 +66,23 @@ export function UpdateMirrorField() {
   )
 }
 
-/**
- * The manual check, for the settings dialog. A found update raises the
- * banner (the backend announces every hit), so this only has to say whether
- * anything was found.
- */
+// A manual check can return a cached result without emitting a new event.
 export function UpdateCheckButton({ current }: { current: string }) {
   const t = useT()
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
   const [pageUrl, setPageUrl] = useState('')
+  const [failed, setFailed] = useState(false)
 
   const check = async () => {
     setBusy(true)
     setNote('')
+    setFailed(false)
     setPageUrl('')
     try {
       const info = await updateApi.check()
-      if (info.error) setNote(t('update.checkFailed', { error: info.error }))
-      else if (info.hasUpdate) {
+      if (info.error) throw new Error(info.error)
+      if (info.hasUpdate) {
         // The desktop announces the banner with its upgrade button; a browser
         // or phone cannot replace its own binary, so the release page link is
         // the actionable answer there.
@@ -79,10 +91,12 @@ export function UpdateCheckButton({ current }: { current: string }) {
             ? t('update.found', { version: info.latestVersion })
             : t('update.foundWeb', { version: info.latestVersion }),
         )
-        if (!isDesktop) setPageUrl(info.pageUrl)
+        if (isDesktop) manualCheck.dispatchEvent(new CustomEvent('available', { detail: info }))
+        else if (/^https?:\/\//i.test(info.pageUrl)) setPageUrl(info.pageUrl)
       } else if (current === 'dev') setNote(t('update.devBuild'))
       else setNote(t('update.upToDate'))
     } catch (e) {
+      setFailed(true)
       setNote(t('update.checkFailed', { error: errText(e) }))
     } finally {
       setBusy(false)
@@ -90,42 +104,22 @@ export function UpdateCheckButton({ current }: { current: string }) {
   }
 
   return (
-    <span className="inline-flex flex-wrap items-center gap-2">
-      <Button size="sm" variant="subtle" disabled={busy} onClick={() => void check()}>
+    <span className="am-check-update" aria-busy={busy}>
+      <Button size="sm" variant="ghost" disabled={busy} onClick={() => void check()}>
+        <RefreshCw size={15} className={busy ? 'animate-spin' : undefined} />
         {busy ? t('update.checking') : t('update.check')}
       </Button>
-      {note && <span className="font-sans text-[11px] text-ink-400">{note}</span>}
-      {pageUrl && (
-        <a
-          href={pageUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="font-sans text-[11px] text-accent hover:underline"
-        >
-          {t('update.releasePage')}
-        </a>
-      )}
+      {note && <span role="status" data-error={failed}>{note}</span>}
+      {pageUrl && <a href={pageUrl} target="_blank" rel="noreferrer">
+        {t('update.releasePage')}<ExternalLink size={15} />
+      </a>}
     </span>
   )
 }
 
-/**
- * A strip under the title bar that appears when a newer release exists.
- *
- * It stays out of the way — one line, dismissable for the session — until the
- * user clicks upgrade, at which point it narrates the download with a real
- * progress bar and ends with the app restarting itself. Errors land in the
- * same strip: the user who clicked is looking exactly here.
- */
-// The desktop replaces its own binary, and so does the headless server build —
-// a served browser offers the same banner when the server says it can act on
-// it. That capability rides on every UpdateInfo (canApply), so there is no
-// separate probe to fail: what stays out is what cannot act — a desktop
-// binary run as --serve, and the phone's embedded core (the APK is the
-// update) — because their UpdateInfo says so.
-export function UpdateBanner() {
-  return <UpdateBannerInner />
-}
+// A deliberate check should bring back a previously deferred desktop
+// update. Periodic background checks must leave the dismissal in place.
+const manualCheck = new EventTarget()
 
 /**
  * After a server-side upgrade the process execs over itself: the page is
@@ -155,7 +149,7 @@ async function reloadWhenServerReturns() {
   window.location.reload()
 }
 
-function UpdateBannerInner() {
+export function UpdateBanner() {
   const t = useT()
   const [info, setInfo] = useState<UpdateInfo | null>(null)
   const [progress, setProgress] = useState<UpdateProgress | null>(null)
@@ -164,6 +158,12 @@ function UpdateBannerInner() {
   const [dismissed, setDismissed] = useState('')
 
   useEffect(() => {
+    const reveal = (e: Event) => {
+      setInfo((e as CustomEvent<UpdateInfo>).detail)
+      setError('')
+      setDismissed('')
+    }
+    manualCheck.addEventListener('available', reveal)
     const offAvail = on<UpdateInfo>('update:available', (u) => {
       if (u) setInfo(u)
     })
@@ -183,6 +183,7 @@ function UpdateBannerInner() {
         .catch(() => {})
     }
     return () => {
+      manualCheck.removeEventListener('available', reveal)
       offAvail()
       offProg()
     }
@@ -193,6 +194,7 @@ function UpdateBannerInner() {
   if (!isDesktop && !info.canApply) return null
 
   const upgrade = async () => {
+    if (!(await confirmLeavingEditors())) return
     setBusy(true)
     setError('')
     setProgress(null)
@@ -215,80 +217,44 @@ function UpdateBannerInner() {
     }
   }
 
-  // The desktop's Go opens the release page in the machine's browser; from a
-  // served page that machine is the server, so the page opens it itself.
+  // A remote server can't open the release page in the user's browser.
+  const canOpenNotes = isDesktop || /^https?:\/\//i.test(info.pageUrl)
   const openNotes = () => {
-    if (isDesktop) void updateApi.openReleasePage()
-    else if (info.pageUrl) window.open(info.pageUrl, '_blank', 'noopener')
+    if (isDesktop) void updateApi.openReleasePage().catch(e => useAppStore.getState().toast('error', errText(e)))
+    else if (canOpenNotes) window.open(info.pageUrl, '_blank', 'noopener,noreferrer')
   }
 
   const phase = progress?.phase
+  const downloading = !phase || phase === 'download'
   const pct = Math.max(0, Math.min(100, progress?.percent ?? 0))
+  const description = phase === 'install' ? t('update.installing') : phase === 'restart' ? t('update.restarting')
+    : t('update.downloading', {
+      done: bytes(progress?.doneBytes ?? 0),
+      total: bytes(progress?.totalBytes || info.assetSize),
+    })
+  const available = t('update.available', { latest: info.latestVersion, current: info.currentVersion })
+  const Icon = error ? CircleAlert : ArrowUpCircle
 
   return (
-    <div
-      className="flex animate-rise-in items-center gap-3 border-b hairline px-3 py-1.5 text-[11px]"
-      style={{ background: 'color-mix(in oklab, var(--color-accent) 12%, transparent)' }}
-    >
-      <ArrowUpCircle size={13} className="shrink-0 text-accent" />
-
-      {!busy && !error && (
-        <>
-          <span className="min-w-0 truncate text-ink-200">
-            {t('update.available', { latest: info.latestVersion, current: info.currentVersion })}
-          </span>
-          <span className="flex-1" />
-          <Button size="sm" variant="subtle" onClick={openNotes}>
-            {t('update.notes')}
-          </Button>
-          <Button size="sm" variant="subtle" onClick={() => setDismissed(info.latestVersion)}>
-            {t('update.later')}
-          </Button>
-          <Button size="sm" variant="primary" onClick={() => void upgrade()}>
-            {t('update.upgrade')}
-          </Button>
-        </>
-      )}
-
-      {busy && (
-        <>
-          <span className="shrink-0 text-ink-200">
-            {phase === 'install' && t('update.installing')}
-            {phase === 'restart' && t('update.restarting')}
-            {(!phase || phase === 'download') &&
-              t('update.downloading', {
-                done: bytes(progress?.doneBytes ?? 0),
-                total: bytes(progress?.totalBytes ?? info.assetSize),
-              })}
-          </span>
-          <div
-            className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-capsule"
-            style={{ background: 'color-mix(in oklab, var(--color-accent) 18%, transparent)' }}
-          >
-            <div
-              className="h-full rounded-capsule bg-accent transition-[width] duration-[var(--duration-slow)]"
-              style={{ width: `${phase === 'download' || !phase ? pct : 100}%` }}
-            />
-          </div>
-          <span className="shrink-0 tabular-nums text-ink-300">
-            {phase === 'download' || !phase ? `${pct.toFixed(0)}%` : ''}
-          </span>
-        </>
-      )}
-
-      {error && (
-        <>
-          <span className="min-w-0 flex-1 truncate text-danger" title={error}>
-            {t('update.failed', { error })}
-          </span>
-          <Button size="sm" variant="subtle" onClick={openNotes}>
-            {t('update.notes')}
-          </Button>
-          <Button size="sm" variant="primary" onClick={() => void upgrade()}>
-            {t('update.retry')}
-          </Button>
-        </>
-      )}
+    <div className="am-update animate-rise-in" data-error={!!error}>
+      <div className="am-update-message" role={error ? 'alert' : 'status'}>
+        <Icon size={18} />
+        <span>{busy ? description : error ? t('update.failed', { error }) : available}</span>
+      </div>
+      {busy ? <div className="am-update-progress">
+        <progress max={100} value={downloading ? pct : 100} aria-label={description} />
+        {downloading && <span>{pct.toFixed(0)}%</span>}
+      </div> : <div className="am-update-actions">
+        {canOpenNotes &&
+          <Button size="sm" variant="subtle" onClick={openNotes}>{t('update.notes')}</Button>}
+        <Button size="sm" variant="subtle" onClick={() => {
+          setError('')
+          setDismissed(info.latestVersion)
+        }}>{t('update.later')}</Button>
+        <Button size="sm" variant="primary" onClick={() => void upgrade()}>
+          {t(error ? 'update.retry' : 'update.upgrade')}
+        </Button>
+      </div>}
     </div>
   )
 }

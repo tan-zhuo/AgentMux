@@ -4,12 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
+	"agentmux/internal/agentkit"
 	"agentmux/internal/sshx"
 	"agentmux/internal/store"
 	"agentmux/internal/tmuxx"
@@ -203,6 +206,10 @@ func (a *AgentService) Start(agentID string) (StartResult, error) {
 	}
 	res := StartResult{AgentID: agentID, Session: ag.TmuxSession}
 
+	if err := validateWorkspaceShell(ws); err != nil {
+		res.Error = err.Error()
+		return res, err
+	}
 	if info := a.core.Tmux.Available(ws.ServerID); !info.Available {
 		err := fmt.Errorf("tmux is not available on this server: %s", info.Error)
 		res.Error = err.Error()
@@ -222,6 +229,7 @@ func (a *AgentService) Start(agentID string) (StartResult, error) {
 		res.Created = true
 	}
 
+	cmd := a.launchCommand(ws, ag.Command)
 	panes, err := a.core.Tmux.ListPanes(ws.ServerID)
 	if err != nil {
 		res.Error = err.Error()
@@ -247,7 +255,6 @@ func (a *AgentService) Start(agentID string) (StartResult, error) {
 		return res, nil
 	}
 
-	cmd := a.launchCommand(ws, ag.Command)
 	if err := a.core.Tmux.SendText(ws.ServerID, target, cmd, true); err != nil {
 		res.Error = err.Error()
 		return res, err
@@ -277,7 +284,52 @@ func (a *AgentService) launchCommand(ws store.Workspace, command string) string 
 	if a.core.IsWinHost(ws.ServerID) {
 		return buildLaunchCommandWin(ws, command)
 	}
+	if _, explicit := ws.Env["PATH"]; !explicit {
+		command = a.paneSearchPath(ws.ServerID, command) + command
+	}
 	return buildLaunchCommand(ws, command)
+}
+
+var bareExecutable = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.+-]*$`)
+
+// A long-lived tmux server can predate the install, and login shells in
+// new panes may reset PATH again. Resolve a plain CLI on the same host as
+// the toolkit. Send only its directory and (for npm shims) the node runtime
+// directory, never the host's entire environment or a multiline script.
+// Leave shell expressions and user-specified workspace PATHs alone.
+func (a *AgentService) paneSearchPath(serverID, command string) string {
+	parts := strings.Fields(command)
+	if a.core.Run == nil || len(parts) == 0 || !bareExecutable.MatchString(parts[0]) {
+		return ""
+	}
+	binary := parts[0]
+	probe := agentkit.PathPrelude() + `
+p=$(command -v ` + sshx.ShellQuote(binary) + ` 2>/dev/null) && [ -x "$p" ] || exit 1
+case "$p" in /usr/bin/*|/bin/*) exit 1 ;; esac
+printf 'agentmux:dir=%s\n' "${p%/*}"
+if p=$(command -v node 2>/dev/null) && [ -x "$p" ]; then
+  printf 'agentmux:dir=%s\n' "${p%/*}"
+fi`
+	res, err := a.core.Run.Exec(serverID, probe)
+	if err != nil || res.Code != 0 {
+		return ""
+	}
+	var dirs []string
+	for _, line := range strings.Split(res.Stdout, "\n") {
+		dir, ok := strings.CutPrefix(strings.TrimSuffix(line, "\r"), "agentmux:dir=")
+		if !ok || !path.IsAbs(dir) || dir == "/usr/bin" || dir == "/bin" ||
+			strings.Contains(dir, ":") || strings.IndexFunc(dir, unicode.IsControl) >= 0 {
+			continue
+		}
+		if len(dirs) == 0 || dirs[0] != dir {
+			dirs = append(dirs, dir)
+		}
+	}
+	if len(dirs) == 0 {
+		return ""
+	}
+	// Scope the adjustment to this process, even on repeated launches.
+	return "PATH=" + sshx.ShellQuote(strings.Join(dirs, ":")) + `:"$PATH" `
 }
 
 // buildLaunchCommand prefixes the agent command with its workspace environment
@@ -290,7 +342,7 @@ func buildLaunchCommand(ws store.Workspace, command string) string {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		b.WriteString("export " + k + "=" + sshx.ShellQuote(ws.Env[k]) + "; ")
+		b.WriteString("export " + sshx.ShellQuote(k+"="+ws.Env[k]) + "; ")
 	}
 	if ws.RemotePath != "" {
 		b.WriteString("cd " + sshx.ShellQuote(ws.RemotePath) + " && ")
@@ -514,6 +566,9 @@ func (a *AgentService) LaunchInDirRequest(serverID, dir, command, requestID stri
 	if serverID == "" || dir == "" {
 		return QuickLaunch{}, errors.New("a server and a directory are required")
 	}
+	if err := validateWorkspaceShell(store.Workspace{RemotePath: dir}); err != nil {
+		return QuickLaunch{}, err
+	}
 	if command == "" {
 		return QuickLaunch{}, errors.New("pick a command to run")
 	}
@@ -573,6 +628,7 @@ func (a *AgentService) LaunchInDirRequest(serverID, dir, command, requestID stri
 	if err := a.core.Store.MarkQuickLaunchCreated(requestID); err != nil {
 		return fail(err)
 	}
+	full := a.launchCommand(store.Workspace{ServerID: serverID, RemotePath: dir}, command)
 	panes, err := a.core.Tmux.ListPanes(serverID)
 	if err != nil {
 		return fail(err)
@@ -606,10 +662,6 @@ func (a *AgentService) LaunchInDirRequest(serverID, dir, command, requestID stri
 		rec.Error = "The session is already occupied; connect to inspect it."
 		_ = a.core.Store.FinishQuickLaunch(requestID, errors.New(rec.Error))
 		return result(rec), nil
-	}
-	full := "cd " + sshx.ShellQuote(dir) + " && " + command
-	if a.core.IsWinHost(serverID) {
-		full = "Set-Location " + psQuote(dir) + "; " + command
 	}
 	sendErr := a.core.Tmux.SendText(serverID, pane.PaneID, full, true)
 	if err := a.core.Store.FinishQuickLaunch(requestID, sendErr); err != nil {

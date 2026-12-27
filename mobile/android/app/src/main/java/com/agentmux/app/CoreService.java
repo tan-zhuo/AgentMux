@@ -115,7 +115,8 @@ public class CoreService extends Service {
         ProcessBuilder pb = new ProcessBuilder(bin, "--addr", "127.0.0.1:" + PORT)
                 .redirectErrorStream(true);
         Map<String, String> env = pb.environment();
-        env.put("AGENTMUX_TOKEN", token(this));
+        String accessToken = token(this);
+        env.put("AGENTMUX_TOKEN", accessToken);
         env.put("AGENTMUX_DATA_DIR", data.getAbsolutePath());
         env.put("HOME", getFilesDir().getAbsolutePath());
         env.put("TMPDIR", getCacheDir().getAbsolutePath());
@@ -135,6 +136,8 @@ public class CoreService extends Service {
                     new java.io.InputStreamReader(p.getInputStream()))) {
                 String line;
                 while ((line = r.readLine()) != null) {
+                    // Startup logs are visible in the launcher's diagnostics.
+                    line = line.replace(accessToken, "[redacted]");
                     remember(line);
                     Log.i(TAG, line);
                 }

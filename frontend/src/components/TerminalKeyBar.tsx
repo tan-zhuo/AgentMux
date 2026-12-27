@@ -49,7 +49,7 @@ export function TerminalKeyBar() {
           e.preventDefault()
           setHidden(false)
         }}
-        className="flex h-4 shrink-0 items-center justify-center border-t hairline bg-ink-850 text-ink-500"
+        className="flex h-7 shrink-0 items-center justify-center border-t hairline bg-ink-850 text-ink-500"
       >
         <ChevronUp size={12} />
       </button>
@@ -57,9 +57,9 @@ export function TerminalKeyBar() {
   }
 
   return (
-    <div className="shrink-0 border-t hairline bg-ink-850">
+    <div className="am-keyboard">
       {expanded && (
-        <div className="max-h-[32vh] overflow-y-auto border-b hairline px-1.5 py-1.5">
+        <div className="max-h-[min(32dvh,200px)] overflow-y-auto border-b hairline px-1.5 py-1.5">
           <div className="flex flex-wrap gap-1">
             {EXTRA_KEYS.map((cap) => (
               <Cap key={cap.id} cap={cap} />
@@ -71,7 +71,7 @@ export function TerminalKeyBar() {
               e.preventDefault()
               setHidden(true)
             }}
-            className="mt-1.5 h-7 w-full rounded-control text-[11px] text-ink-400 active:bg-ink-800"
+            className="mt-1.5 h-10 w-full rounded-control text-[13px] text-ink-400 active:bg-ink-800"
           >
             {t('keys.hide')}
           </button>
@@ -79,7 +79,7 @@ export function TerminalKeyBar() {
       )}
 
       <div
-        className="flex items-stretch gap-[2px] px-1.5 py-1.5"
+        className="flex items-stretch gap-1 px-1.5 py-1.5"
         style={{ paddingBottom: 'max(0.375rem, env(safe-area-inset-bottom))' }}
       >
         {/* The keys themselves scroll; the two controls stay put, because a
@@ -89,8 +89,8 @@ export function TerminalKeyBar() {
             for. A strip over the terminal would have been simpler and would
             have covered the top line of the very output being copied. */}
         {selecting ? (
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 pl-1">
-            <span className="min-w-0 flex-1 truncate text-[11px] text-ink-400">
+          <div className="flex min-w-0 flex-1 items-center gap-1 pl-1 overflow-x-auto">
+            <span className="min-w-0 flex-1 truncate text-[13px] text-ink-300">
               {t('term.select.hint')}
             </span>
             {/* The way out of select mode's finger-as-mouse: the same text in
@@ -100,7 +100,7 @@ export function TerminalKeyBar() {
             <TextButton label={t('term.copy')} onPress={copyTerminalSelection} primary />
           </div>
         ) : (
-          <div className="no-scrollbar flex flex-1 gap-[2px] overflow-x-auto">
+          <div className="no-scrollbar flex flex-1 gap-1 overflow-x-auto">
             {PRIMARY_KEYS.map((cap) => (
               <Cap key={cap.id} cap={cap} />
             ))}
@@ -251,7 +251,7 @@ function KeyButton({
       // Touch scrolling of the row must not be mistaken for a key press, and a
       // key press must not become a text selection or a magnifier.
       className={clsx(
-        'h-9 shrink-0 rounded-control font-mono text-[12.5px] leading-none select-none',
+        'am-key shrink-0 font-mono text-sm leading-none select-none',
         'touch-manipulation transition-[background-color] duration-[var(--duration-quick)]',
         cap.wide
           ? 'min-w-[2.625rem] px-1'
@@ -260,7 +260,7 @@ function KeyButton({
             : 'min-w-[1.875rem] px-1',
         state === 'off'
           ? 'bg-ink-750 text-ink-200 active:bg-ink-700'
-          : 'bg-accent text-white',
+          : 'bg-(--am-primary) text-white',
         // Locked reads as "still on after this key" — a ring, because a second
         // colour for a second degree of the same thing is one colour too many.
         state === 'lock' && 'ring-2 ring-accent/45 ring-offset-1 ring-offset-ink-850',
@@ -290,8 +290,8 @@ function TextButton({
     <button
       type="button"
       className={clsx(
-        'h-9 shrink-0 rounded-control px-2.5 text-[12px] leading-none select-none touch-manipulation',
-        primary ? 'bg-accent text-white' : 'bg-ink-750 text-ink-200 active:bg-ink-700',
+        'am-key shrink-0 px-2 text-[13px] leading-none select-none touch-manipulation',
+        primary ? 'bg-(--am-primary) text-white' : 'bg-ink-750 text-ink-200 active:bg-ink-700',
       )}
       onPointerDown={(e) => e.preventDefault()}
       onPointerUp={(e) => {
@@ -326,10 +326,11 @@ function Control({
       type="button"
       title={title}
       aria-label={title}
+      aria-pressed={active}
       className={clsx(
-        'flex h-9 w-7 shrink-0 items-center justify-center rounded-control',
+        'am-key flex w-10 shrink-0 items-center justify-center',
         'touch-manipulation select-none',
-        active ? 'bg-ink-700 text-ink-100' : 'bg-ink-800 text-ink-400 active:bg-ink-700',
+        active ? 'bg-(--am-tint) text-accent' : 'bg-ink-800 text-ink-300 active:bg-ink-700',
       )}
       onPointerDown={immediate ? act : (e) => e.preventDefault()}
       onPointerUp={immediate ? undefined : act}

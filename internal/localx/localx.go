@@ -25,6 +25,7 @@ import (
 	"sync"
 	"time"
 
+	"agentmux/internal/posixenv"
 	"agentmux/internal/sshx"
 )
 
@@ -126,10 +127,7 @@ func (r *Runner) Probe() sshx.Probe {
 	if res, err := r.Exec("", "uptime"); err == nil {
 		p.Uptime = strings.TrimSpace(res.Stdout)
 	}
-	if res, err := r.Exec("", "tmux -V"); err == nil && res.Code == 0 {
-		p.HasTmux = true
-		p.TmuxVer = strings.TrimSpace(res.Stdout)
-	}
+	p.SetTmux(r.Exec("", posixenv.TmuxProbe))
 	p.LatencyMS = time.Since(start).Milliseconds()
 	return p
 }

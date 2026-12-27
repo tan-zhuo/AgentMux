@@ -4,8 +4,8 @@
   "description": "Multi-server AI agent and SSH cluster control plane",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#080a0f",
-  "theme_color": "#0b0d12",
+  "background_color": "#101319",
+  "theme_color": "#101319",
   "icons": [
     {
       "src": "/icon-512.png",

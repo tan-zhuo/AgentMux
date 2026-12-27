@@ -1,11 +1,11 @@
-import clsx from 'clsx'
-import { Activity, RefreshCw, Table2 } from 'lucide-react'
+import { LoadingButton, ToolEmpty } from './PanelParts'
+import { Activity, Table2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { errText, metrics as metricsApi } from '../../lib/api'
 import type { TFunc } from '../../lib/i18n'
 import type { HardwareInfo, MemModule, MetricSample } from '../../lib/types'
 import { useFmt, useT } from '../../store/useI18n'
-import { Button, Empty } from '../ui'
+import { Button } from '../ui'
 
 const POLL_MS = 3000
 const HISTORY = 40
@@ -19,9 +19,9 @@ function severity(pct: number): 'ok' | 'warn' | 'danger' {
 }
 
 const severityVar: Record<'ok' | 'warn' | 'danger', string> = {
-  ok: 'var(--color-accent)',
-  warn: 'var(--color-warn)',
-  danger: 'var(--color-danger)',
+  ok: 'var(--am-accent)',
+  warn: 'var(--am-warn)',
+  danger: 'var(--am-danger)',
 }
 
 function bytes(n: number): string {
@@ -60,7 +60,14 @@ function memModuleLine(mods: MemModule[]): string {
 function memModuleDetail(mods: MemModule[]): string {
   return mods
     .map((m) =>
-      [m.slot, bytes(m.sizeBytes), m.type, m.speedMts > 0 ? `${m.speedMts} MT/s` : '', m.manufacturer, m.partNumber]
+      [
+        m.slot,
+        bytes(m.sizeBytes),
+        m.type,
+        m.speedMts > 0 ? `${m.speedMts} MT/s` : '',
+        m.manufacturer,
+        m.partNumber,
+      ]
         .filter(Boolean)
         .join(' · '),
     )
@@ -102,7 +109,7 @@ function Sparkline({
 
   if (values.length < 2) {
     return (
-      <div style={{ height }} className="flex items-end text-[10px] text-ink-600">
+      <div style={{ height }} className="flex items-end am-note am-faint">
         {label}
       </div>
     )
@@ -112,7 +119,8 @@ function Sparkline({
   // thing between refreshes; a self-scaling axis would make 2% look alarming.
   const max = 100
   const step = w / (values.length - 1)
-  const pt = (v: number, i: number) => [i * step, h - (Math.min(v, max) / max) * (h - 3) - 1.5] as const
+  const pt = (v: number, i: number) =>
+    [i * step, h - (Math.min(v, max) / max) * (h - 3) - 1.5] as const
   const line = values.map((v, i) => pt(v, i).join(',')).join(' ')
   const area = `0,${h} ${line} ${w},${h}`
   const last = values[values.length - 1]
@@ -161,11 +169,18 @@ function Sparkline({
           />
         )}
         {/* End marker: 2px ring in the surface colour keeps it legible over the line. */}
-        <circle cx={lx} cy={ly} r={2.6} fill={color} stroke="var(--color-ink-850)" strokeWidth={2}
-          vectorEffect="non-scaling-stroke" />
+        <circle
+          cx={lx}
+          cy={ly}
+          r={2.6}
+          fill={color}
+          stroke="var(--color-ink-850)"
+          strokeWidth={2}
+          vectorEffect="non-scaling-stroke"
+        />
       </svg>
       {hover !== null && (
-        <span className="pointer-events-none absolute -top-1 right-0 rounded-control bg-ink-800 px-1.5 py-0.5 text-[10px] text-ink-200 tabular-nums">
+        <span className="pointer-events-none absolute -top-1 right-0 rounded-control bg-ink-800 px-1.5 py-1.5 am-note text-ink-200 tabular-nums">
           {values[hover].toFixed(0)}%
         </span>
       )}
@@ -203,10 +218,10 @@ function Tile({
   children?: React.ReactNode
 }) {
   return (
-    <div className="rounded-card border hairline bg-ink-850 px-2.5 py-2">
-      <p className="text-[10px] font-medium text-ink-500">{label}</p>
-      <p className="mt-0.5 text-lg leading-none font-semibold text-ink-100">{value}</p>
-      {sub && <p className="mt-1 text-[10.5px] text-ink-500">{sub}</p>}
+    <div className="am-surface">
+      <p className="am-note font-medium am-faint">{label}</p>
+      <p className="am-metric">{value}</p>
+      {sub && <p className="mt-1 am-note am-faint">{sub}</p>}
       {children}
     </div>
   )
@@ -298,45 +313,152 @@ export function MetricsPanel({ serverId }: { serverId: string }) {
   }, [poll])
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between border-b hairline px-3 py-2">
-        <span className="flex items-center gap-1.5 text-[11px] font-semibold text-ink-300">
-          <Activity size={11} /> {t('metrics.title')}
-        </span>
-        <div className="flex gap-1">
+    <div className="am-stack">
+      <div className="am-toolbar">
+        {sample && (
+          <p className="am-note am-faint font-mono">
+            {[sample.distro, sample.kernel, sample.arch].filter(Boolean).join(' · ')}
+          </p>
+        )}
+        <div className="am-actions">
           <Button
-            size="sm"
-            variant="subtle"
+            variant={showTable ? 'primary' : 'subtle'}
             onClick={() => setShowTable((v) => !v)}
-            title={t('metrics.tableView')}
           >
-            <Table2 size={11} />
+            <Table2 size={16} /> {t('metrics.tableView')}
           </Button>
-          <Button size="sm" variant="subtle" onClick={() => void poll()} disabled={busy} title={t('status.refreshNow')}>
-            <RefreshCw size={11} className={busy ? 'animate-spin' : undefined} />
-          </Button>
+          <LoadingButton loading={busy} load={poll} title={t('status.refreshNow')} />
         </div>
       </div>
-
-      {error && (
-        <p className="border-b hairline px-3 py-2 text-[11px] leading-relaxed text-danger">{error}</p>
-      )}
+      {error && <p className="am-surface text-danger">{error}</p>}
 
       {!sample && !error ? (
-        <Empty title={t('metrics.reading')} hint={t('metrics.reading.hint')} />
+        <ToolEmpty icon={Activity} title={t('metrics.reading')} hint={t('metrics.reading.hint')} />
       ) : (
         sample && (
-          <div className={clsx('min-h-0 flex-1 overflow-y-auto px-3 py-2.5', busy && 'opacity-95')}>
-            {(sample.distro || sample.kernel) && (
-              <p className="mb-2 truncate font-mono text-[10.5px] text-ink-500">
-                {[sample.distro, sample.kernel, sample.arch].filter(Boolean).join(' · ')}
-              </p>
+          <div className="am-stack">
+            {showTable && (
+              <div className="am-surface max-h-72 overflow-auto">
+                <Section title={t('metrics.recentSamples')} />
+                <table className="w-full am-note tabular-nums">
+                  <thead>
+                    <tr className="am-faint">
+                      <th className="py-1.5 text-left font-medium">{t('metrics.col.time')}</th>
+                      <th className="py-1.5 text-right font-medium">{t('metrics.cpu')}</th>
+                      <th className="py-1.5 text-right font-medium">{t('metrics.memory')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="text-ink-300">
+                    {[...rows].reverse().map((r, i) => (
+                      <tr key={`${r.at}-${i}`}>
+                        <td className="py-1.5">{fmt.time(r.at)}</td>
+                        <td className="py-1.5 text-right">{r.cpu.toFixed(1)}%</td>
+                        <td className="py-1.5 text-right">{r.mem.toFixed(1)}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div className="am-tiles">
+              <Tile
+                label={t('metrics.cpu')}
+                value={`${sample.cpuPercent.toFixed(0)}%`}
+                sub={t(sample.cpuSteal >= 1 ? 'metrics.cpu.subSteal' : 'metrics.cpu.sub', {
+                  usr: sample.cpuUser.toFixed(0),
+                  sys: sample.cpuSystem.toFixed(0),
+                  io: sample.cpuIowait.toFixed(0),
+                  steal: sample.cpuSteal.toFixed(0),
+                })}
+              >
+                <div className="mt-1.5">
+                  <Sparkline
+                    values={cpuHistory}
+                    color={severityVar[severity(sample.cpuPercent)]}
+                    label={t('metrics.collecting')}
+                  />
+                </div>
+              </Tile>
+              <Tile
+                label={t('metrics.memory')}
+                value={`${sample.memPercent.toFixed(0)}%`}
+                sub={t('metrics.usedOf', {
+                  used: bytes(sample.memUsedBytes),
+                  total: bytes(sample.memTotalBytes),
+                })}
+              >
+                <div className="mt-1.5">
+                  <Sparkline
+                    values={memHistory}
+                    color={severityVar[severity(sample.memPercent)]}
+                    label={t('metrics.collecting')}
+                  />
+                </div>
+              </Tile>
+            </div>
+
+            {/* Per-core utilisation. Height carries the value; a single hue
+                keeps it from double-encoding what the bars already show. */}
+            {sample.perCore.length > 1 && (
+              <div className="am-surface">
+                <div className="flex items-baseline justify-between">
+                  <span className="am-note font-medium am-faint">
+                    {t('metrics.perCore', { n: sample.perCore.length })}
+                  </span>
+                  <span className="am-note tabular-nums am-faint">
+                    {t('metrics.busiest', { pct: Math.max(...sample.perCore).toFixed(0) })}
+                  </span>
+                </div>
+                {/* A hairline baseline so an idle machine reads as bars at zero
+                    rather than a row of floating dashes. */}
+                <div className="mt-2 flex h-8 items-end gap-[2px] border-b hairline">
+                  {sample.perCore.map((v, i) => (
+                    <span
+                      key={i}
+                      title={t('metrics.core', { i, pct: v.toFixed(0) })}
+                      className="min-w-0 flex-1 rounded-t-[2px] bg-accent"
+                      style={{ height: `${Math.max(3, v)}%` }}
+                    />
+                  ))}
+                </div>
+              </div>
             )}
 
+            <div className="am-tiles am-tiles-extra">
+              <Tile
+                label={t('metrics.uptime')}
+                value={duration(t, sample.uptimeSeconds)}
+                sub={t('metrics.processes', { n: sample.processes })}
+              />
+              <Tile
+                label={t('metrics.network')}
+                value={rate(sample.nets.reduce((a, n) => a + n.rxps, 0))}
+                sub={t('metrics.upRate', {
+                  rate: rate(sample.nets.reduce((a, n) => a + n.txps, 0)),
+                })}
+              />
+              <Tile
+                label={t('metrics.diskIo')}
+                value={rate(sample.blockIo.reduce((a, d) => a + d.readps, 0))}
+                sub={t('metrics.writeRate', {
+                  rate: rate(sample.blockIo.reduce((a, d) => a + d.writeps, 0)),
+                })}
+              />
+              <Tile
+                label={t('metrics.load')}
+                value={sample.load1.toFixed(2)}
+                sub={t('metrics.load.sub', {
+                  l5: sample.load5.toFixed(2),
+                  l15: sample.load15.toFixed(2),
+                  perCore: sample.loadPerCore.toFixed(2),
+                })}
+              />
+            </div>
+
             {hw && (
-              <div className="mb-2 rounded-card border hairline bg-ink-850 px-2.5 py-2">
-                <p className="text-[10px] font-medium text-ink-500">{t('metrics.hardware')}</p>
-                <dl className="mt-1.5 space-y-1.5">
+              <details className="am-surface">
+                <summary className="font-semibold">{t('metrics.hardware')}</summary>
+                <dl className="am-library mt-3">
                   {(hw.vendor || hw.product) && (
                     <HwRow
                       k={t('metrics.hw.machine')}
@@ -385,110 +507,12 @@ export function MetricsPanel({ serverId }: { serverId: string }) {
                     />
                   ))}
                 </dl>
-              </div>
+              </details>
             )}
-
-            <div className="grid grid-cols-2 gap-2">
-              <Tile
-                label={t('metrics.cpu')}
-                value={`${sample.cpuPercent.toFixed(0)}%`}
-                sub={t(
-                  sample.cpuSteal >= 1 ? 'metrics.cpu.subSteal' : 'metrics.cpu.sub',
-                  {
-                    usr: sample.cpuUser.toFixed(0),
-                    sys: sample.cpuSystem.toFixed(0),
-                    io: sample.cpuIowait.toFixed(0),
-                    steal: sample.cpuSteal.toFixed(0),
-                  },
-                )}
-              >
-                <div className="mt-1.5">
-                  <Sparkline
-                    values={cpuHistory}
-                    color={severityVar[severity(sample.cpuPercent)]}
-                    label={t('metrics.collecting')}
-                  />
-                </div>
-              </Tile>
-              <Tile
-                label={t('metrics.memory')}
-                value={`${sample.memPercent.toFixed(0)}%`}
-                sub={t('metrics.usedOf', {
-                  used: bytes(sample.memUsedBytes),
-                  total: bytes(sample.memTotalBytes),
-                })}
-              >
-                <div className="mt-1.5">
-                  <Sparkline
-                    values={memHistory}
-                    color={severityVar[severity(sample.memPercent)]}
-                    label={t('metrics.collecting')}
-                  />
-                </div>
-              </Tile>
-            </div>
-
-            {/* Per-core utilisation. Height carries the value; a single hue
-                keeps it from double-encoding what the bars already show. */}
-            {sample.perCore.length > 1 && (
-              <div className="mt-2 rounded-card border hairline bg-ink-850 px-2.5 py-2">
-                <div className="flex items-baseline justify-between">
-                  <span className="text-[10px] font-medium text-ink-500">
-                    {t('metrics.perCore', { n: sample.perCore.length })}
-                  </span>
-                  <span className="text-[10.5px] tabular-nums text-ink-500">
-                    {t('metrics.busiest', { pct: Math.max(...sample.perCore).toFixed(0) })}
-                  </span>
-                </div>
-                {/* A hairline baseline so an idle machine reads as bars at zero
-                    rather than a row of floating dashes. */}
-                <div className="mt-2 flex h-8 items-end gap-[2px] border-b hairline">
-                  {sample.perCore.map((v, i) => (
-                    <span
-                      key={i}
-                      title={t('metrics.core', { i, pct: v.toFixed(0) })}
-                      className="min-w-0 flex-1 rounded-t-[2px] bg-accent"
-                      style={{ height: `${Math.max(3, v)}%` }}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="mt-2 grid grid-cols-2 gap-2">
-              <Tile
-                label={t('metrics.uptime')}
-                value={duration(t, sample.uptimeSeconds)}
-                sub={t('metrics.processes', { n: sample.processes })}
-              />
-              <Tile
-                label={t('metrics.network')}
-                value={rate(sample.nets.reduce((a, n) => a + n.rxps, 0))}
-                sub={t('metrics.upRate', {
-                  rate: rate(sample.nets.reduce((a, n) => a + n.txps, 0)),
-                })}
-              />
-              <Tile
-                label={t('metrics.diskIo')}
-                value={rate(sample.blockIo.reduce((a, d) => a + d.readps, 0))}
-                sub={t('metrics.writeRate', {
-                  rate: rate(sample.blockIo.reduce((a, d) => a + d.writeps, 0)),
-                })}
-              />
-              <Tile
-                label={t('metrics.load')}
-                value={sample.load1.toFixed(2)}
-                sub={t('metrics.load.sub', {
-                  l5: sample.load5.toFixed(2),
-                  l15: sample.load15.toFixed(2),
-                  perCore: sample.loadPerCore.toFixed(2),
-                })}
-              />
-            </div>
 
             {/* Facts that are one number each, so they belong in a row rather
                 than in tiles of their own. */}
-            <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 rounded-card border hairline bg-ink-850 px-2.5 py-2 text-[11px]">
+            <dl className="am-facts am-surface">
               <Fact
                 k={t('metrics.runBlock')}
                 v={`${sample.procsRunning} / ${sample.procsBlocked}`}
@@ -526,10 +550,10 @@ export function MetricsPanel({ serverId }: { serverId: string }) {
             </dl>
 
             {sample.swapTotalBytes > 0 && (
-              <div className="mt-2 rounded-card border hairline bg-ink-850 px-2.5 py-2">
+              <div className="am-surface">
                 <div className="flex items-baseline justify-between">
-                  <span className="text-[10px] font-medium text-ink-500">{t('metrics.swap')}</span>
-                  <span className="text-[11px] tabular-nums text-ink-300">
+                  <span className="am-note font-medium am-faint">{t('metrics.swap')}</span>
+                  <span className="am-copy tabular-nums text-ink-300">
                     {bytes(sample.swapUsedBytes)} / {bytes(sample.swapTotalBytes)}
                   </span>
                 </div>
@@ -540,94 +564,100 @@ export function MetricsPanel({ serverId }: { serverId: string }) {
             )}
 
             <Section title={t('metrics.disks', { n: sample.disks.length })} />
-            {sample.disks.map((d) => (
-              <div key={d.mount} className="mb-2 rounded-card border hairline bg-ink-850 px-2.5 py-2">
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="min-w-0 truncate font-mono text-[11px] text-ink-200">{d.mount}</span>
-                  <span className="shrink-0 text-[11px] tabular-nums text-ink-300">
-                    {d.usePercent.toFixed(0)}%
-                  </span>
+            <div className="am-library">
+              {sample.disks.map((d) => (
+                <div key={d.mount} className="am-surface">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="min-w-0 truncate font-mono am-copy text-ink-200">
+                      {d.mount}
+                    </span>
+                    <span className="shrink-0 am-copy tabular-nums text-ink-300">
+                      {d.usePercent.toFixed(0)}%
+                    </span>
+                  </div>
+                  <div className="mt-1.5">
+                    <Meter pct={d.usePercent} />
+                  </div>
+                  <p className="mt-1 am-note am-faint">
+                    {t('metrics.disk.sub', {
+                      used: bytes(d.usedBytes),
+                      total: bytes(d.totalBytes),
+                      type: d.type,
+                    })}
+                    {d.inodePercent > 0 &&
+                      ` · ${t('metrics.disk.inodes', { pct: d.inodePercent.toFixed(0) })}`}
+                  </p>
                 </div>
-                <div className="mt-1.5">
-                  <Meter pct={d.usePercent} />
-                </div>
-                <p className="mt-1 text-[10px] text-ink-600">
-                  {t('metrics.disk.sub', {
-                    used: bytes(d.usedBytes),
-                    total: bytes(d.totalBytes),
-                    type: d.type,
-                  })}
-                  {d.inodePercent > 0 &&
-                    ` · ${t('metrics.disk.inodes', { pct: d.inodePercent.toFixed(0) })}`}
-                </p>
-              </div>
-            ))}
+              ))}
+            </div>
 
-            {sample.blockIo.length > 0 && (
-              <>
-                <Section title={t('metrics.diskActivity')} />
-                <ProcTable
-                  head={[t('metrics.col.device'), t('metrics.col.read'), t('metrics.col.write')]}
-                  rows={sample.blockIo.map((d) => [d.name, rate(d.readps), rate(d.writeps)])}
-                />
-              </>
-            )}
+            <div className="am-library">
+              {sample.blockIo.length > 0 && (
+                <section className="am-surface">
+                  <Section title={t('metrics.diskActivity')} />
+                  <ProcTable
+                    head={[t('metrics.col.device'), t('metrics.col.read'), t('metrics.col.write')]}
+                    rows={sample.blockIo.map((d) => [d.name, rate(d.readps), rate(d.writeps)])}
+                  />
+                </section>
+              )}
 
-            {sample.nets.length > 0 && (
-              <>
-                <Section title={t('metrics.interfaces')} />
-                <ProcTable
-                  head={[t('metrics.col.interface'), t('metrics.col.down'), t('metrics.col.up')]}
-                  rows={sample.nets.map((n) => [n.name, rate(n.rxps), rate(n.txps)])}
-                />
-              </>
-            )}
+              {sample.nets.length > 0 && (
+                <section className="am-surface">
+                  <Section title={t('metrics.interfaces')} />
+                  <ProcTable
+                    head={[t('metrics.col.interface'), t('metrics.col.down'), t('metrics.col.up')]}
+                    rows={sample.nets.map((n) => [n.name, rate(n.rxps), rate(n.txps)])}
+                  />
+                </section>
+              )}
 
-            {sample.topCpu.length > 0 && (
-              <>
-                <Section title={t('metrics.topCpu')} />
-                <ProcTable
-                  head={[t('metrics.col.process'), t('metrics.col.cpu'), t('metrics.col.mem')]}
-                  rows={sample.topCpu.map((p) => [
-                    `${p.command}  ${p.pid}`,
-                    `${p.cpu.toFixed(1)}%`,
-                    `${p.mem.toFixed(1)}%`,
-                  ])}
-                />
-              </>
-            )}
+              {sample.topCpu.length > 0 && (
+                <section className="am-surface">
+                  <Section title={t('metrics.topCpu')} />
+                  <ProcTable
+                    head={[t('metrics.col.process'), t('metrics.col.cpu'), t('metrics.col.mem')]}
+                    rows={sample.topCpu.map((p) => [
+                      `${p.command}  ${p.pid}`,
+                      `${p.cpu.toFixed(1)}%`,
+                      `${p.mem.toFixed(1)}%`,
+                    ])}
+                  />
+                </section>
+              )}
 
-            {sample.topMem.length > 0 && (
-              <>
-                <Section title={t('metrics.topMem')} />
-                <ProcTable
-                  head={[t('metrics.col.process'), t('metrics.col.cpu'), t('metrics.col.mem')]}
-                  rows={sample.topMem.map((p) => [
-                    `${p.command}  ${p.pid}`,
-                    `${p.cpu.toFixed(1)}%`,
-                    `${p.mem.toFixed(1)}%`,
-                  ])}
-                />
-              </>
-            )}
+              {sample.topMem.length > 0 && (
+                <section className="am-surface">
+                  <Section title={t('metrics.topMem')} />
+                  <ProcTable
+                    head={[t('metrics.col.process'), t('metrics.col.cpu'), t('metrics.col.mem')]}
+                    rows={sample.topMem.map((p) => [
+                      `${p.command}  ${p.pid}`,
+                      `${p.cpu.toFixed(1)}%`,
+                      `${p.mem.toFixed(1)}%`,
+                    ])}
+                  />
+                </section>
+              )}
+            </div>
 
             {sample.gpus.length > 0 && (
               <>
                 <Section title={t('metrics.gpus', { n: sample.gpus.length })} />
                 {sample.gpus.map((g) => (
-                  <div key={g.index} className="mb-2 rounded-card border hairline bg-ink-850 px-2.5 py-2">
+                  <div key={g.index} className="am-surface">
                     <div className="flex items-baseline justify-between gap-2">
-                      <span className="min-w-0 truncate text-[11px] text-ink-200">
+                      <span className="min-w-0 truncate am-copy text-ink-200">
                         {g.index}: {g.name}
                       </span>
-                      <span className="shrink-0 text-[11px] tabular-nums text-ink-300">
+                      <span className="shrink-0 am-copy tabular-nums text-ink-300">
                         {g.utilPercent.toFixed(0)}%
                       </span>
                     </div>
                     <div className="mt-1.5">
                       <Meter pct={g.utilPercent} />
                     </div>
-                    <p className="mt-1 text-[10px] text-ink-600">
+                    <p className="mt-1 am-note am-faint">
                       {t('metrics.gpu.sub', {
                         used: Math.round(g.memUsedMb),
                         total: Math.round(g.memTotalMb),
@@ -639,30 +669,6 @@ export function MetricsPanel({ serverId }: { serverId: string }) {
                 ))}
               </>
             )}
-
-            {showTable && (
-              <>
-                <Section title={t('metrics.recentSamples')} />
-                <table className="w-full text-[10.5px] tabular-nums">
-                  <thead>
-                    <tr className="text-ink-500">
-                      <th className="py-0.5 text-left font-medium">{t('metrics.col.time')}</th>
-                      <th className="py-0.5 text-right font-medium">{t('metrics.cpu')}</th>
-                      <th className="py-0.5 text-right font-medium">{t('metrics.memory')}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="text-ink-300">
-                    {[...rows].reverse().map((r, i) => (
-                      <tr key={`${r.at}-${i}`}>
-                        <td className="py-0.5">{fmt.time(r.at)}</td>
-                        <td className="py-0.5 text-right">{r.cpu.toFixed(1)}%</td>
-                        <td className="py-0.5 text-right">{r.mem.toFixed(1)}%</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </>
-            )}
           </div>
         )
       )}
@@ -671,11 +677,7 @@ export function MetricsPanel({ serverId }: { serverId: string }) {
 }
 
 function Section({ title }: { title: string }) {
-  return (
-    <p className="mt-3 mb-1.5 text-[11px] font-semibold text-ink-300">
-      {title}
-    </p>
-  )
+  return <p className="am-heading">{title}</p>
 }
 
 /** One inventory row: label above, model below, spec line under that. Model
@@ -683,11 +685,11 @@ function Section({ title }: { title: string }) {
 function HwRow({ k, v, sub, hint }: { k: string; v: string; sub?: string; hint?: string }) {
   return (
     <div className="min-w-0" title={hint}>
-      <dt className="text-[10px] text-ink-500">{k}</dt>
-      <dd className="truncate text-[11px] text-ink-200" title={v}>
+      <dt className="am-note am-faint">{k}</dt>
+      <dd className="am-copy text-ink-200" title={v}>
         {v}
       </dd>
-      {sub && <dd className="text-[10px] text-ink-600">{sub}</dd>}
+      {sub && <dd className="am-note am-faint">{sub}</dd>}
     </div>
   )
 }
@@ -695,7 +697,7 @@ function HwRow({ k, v, sub, hint }: { k: string; v: string; sub?: string; hint?:
 function Fact({ k, v }: { k: string; v: string }) {
   return (
     <div className="flex min-w-0 items-baseline justify-between gap-2">
-      <dt className="shrink-0 text-ink-500">{k}</dt>
+      <dt className="shrink-0 am-faint">{k}</dt>
       <dd className="min-w-0 truncate text-right tabular-nums text-ink-300">{v}</dd>
     </div>
   )
@@ -705,9 +707,9 @@ function Fact({ k, v }: { k: string; v: string }) {
  *  here even though the stat tiles use proportional ones. */
 function ProcTable({ head, rows }: { head: [string, string, string]; rows: string[][] }) {
   return (
-    <table className="w-full table-fixed text-[10.5px]">
+    <table className="w-full table-fixed am-note">
       <thead>
-        <tr className="text-ink-500">
+        <tr className="am-faint">
           <th className="w-1/2 pb-0.5 text-left font-medium">{head[0]}</th>
           <th className="pb-0.5 text-right font-medium">{head[1]}</th>
           <th className="pb-0.5 text-right font-medium">{head[2]}</th>
@@ -716,11 +718,11 @@ function ProcTable({ head, rows }: { head: [string, string, string]; rows: strin
       <tbody className="text-ink-300">
         {rows.map((r, i) => (
           <tr key={`${r[0]}-${i}`}>
-            <td className="truncate py-0.5 pr-1 font-mono" title={r[0]}>
+            <td className="truncate py-1.5 pr-1 font-mono" title={r[0]}>
               {r[0]}
             </td>
-            <td className="py-0.5 text-right tabular-nums">{r[1]}</td>
-            <td className="py-0.5 text-right tabular-nums">{r[2]}</td>
+            <td className="py-1.5 text-right tabular-nums">{r[1]}</td>
+            <td className="py-1.5 text-right tabular-nums">{r[2]}</td>
           </tr>
         ))}
       </tbody>

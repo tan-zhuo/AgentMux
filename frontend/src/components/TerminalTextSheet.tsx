@@ -2,12 +2,12 @@ import clsx from 'clsx'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { errText, isDesktop } from '../lib/api'
 import { copyText } from '../lib/clipboard'
-import { usePresence } from '../lib/motion'
+import { ExitingContext, usePresence } from '../lib/motion'
 import { HISTORY_LINES, MAX_HISTORY_LINES, type TextScope } from '../lib/termText'
 import { useAppStore } from '../store/useAppStore'
 import { useT } from '../store/useI18n'
 import { useTermKeys, type TextSource } from '../store/useTermKeys'
-import { Segmented } from './ui'
+import { Modal, Segmented } from './ui'
 
 /**
  * The terminal's text, as text.
@@ -83,17 +83,6 @@ export function TerminalTextSheet() {
     if (source && !exiting) textRef.current?.focus({ preventScroll: true })
   }, [source, exiting])
 
-  useEffect(() => {
-    if (!source || exiting) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.preventDefault()
-      close()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [source, exiting, close])
-
   // Called directly from the click: on a plain-http
   // address the clipboard is execCommand, which only works inside the gesture
   // that asked for it. Keep the sheet open to copy additional excerpts.
@@ -133,36 +122,19 @@ export function TerminalTextSheet() {
   if (!source) return null
 
   return (
-    <div
-      role="presentation"
-      className={clsx(
-        'fixed inset-0 z-60 flex flex-col items-center justify-end bg-black/35 backdrop-blur-[3px]',
-        // Inert while it fades, so the first tap after a dismissal lands on
-        // the terminal and not on a scrim that is still leaving.
-        exiting ? 'animate-fade-out pointer-events-none' : 'animate-fade-in',
-      )}
-      // Dismissed by a press that lands on the scrim itself — not by a click,
-      // which would also fire when a selection dragged out of the text was
-      // let go over the scrim. That is a selection, not a dismissal.
-      onPointerDown={(e) => {
-        if (e.target === e.currentTarget && !exiting) close()
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('term.textView')}
-        className={clsx(
-          // Most of the screen, but not all of it: the strip of terminal left
-          // showing above is what says this is a sheet over the terminal and
-          // not a page that replaced it. On a wide window it floats instead,
-          // capped at a readable width and clear of the bottom edge.
-          'material flex h-[80dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-sheet shadow-sheet',
-          'sm:mb-6 sm:rounded-sheet',
-          exiting ? 'animate-drawer-out-bottom pointer-events-none' : 'animate-drawer-in-bottom',
-        )}
-      >
-        <header className="flex h-12 shrink-0 items-center justify-center border-b hairline px-4">
+    <ExitingContext.Provider value={exiting}>
+      <Modal title={t('term.textView')} wide onClose={close} footer={<>
+          <SheetButton label={t('term.text.exportLoaded')} onPress={exportText} disabled={!text} />
+          {canShare && <SheetButton label={t('term.text.share')} onPress={share} disabled={!text} />}
+          <SheetButton label={t('term.text.copyAll')} onPress={() => copy(text)} disabled={!text} />
+          <SheetButton
+            label={t('term.text.copySelection')}
+            onPress={() => copy(selectedText)}
+            primary
+            disabled={!selectedText}
+          />
+      </>}>
+        <div className="am-text-scope">
           <Segmented
             value={scope}
             onChange={pickScope}
@@ -171,9 +143,9 @@ export function TerminalTextSheet() {
               { value: 'history', label: t('term.text.recent') },
             ]}
           />
-        </header>
+        </div>
         {scope === 'history' && (
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 pt-2">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 pt-2">
             <p className="text-xs text-ink-500">{t('term.text.range', { n: lines })}</p>
             <SheetButton
               label={t('term.text.loadMore')}
@@ -183,12 +155,12 @@ export function TerminalTextSheet() {
           </div>
         )}
         {ready?.error && (
-          <div role="alert" className="flex shrink-0 items-center justify-between gap-2 px-4 pt-2 text-xs text-danger">
+          <div role="alert" className="flex shrink-0 items-center justify-between gap-2 pt-2 text-xs text-danger">
             <span>{t('term.text.loadFailed')}: {ready.error}</span>
             <SheetButton label={t('common.retry')} onPress={() => setAttempt((n) => n + 1)} />
           </div>
         )}
-        <p className="shrink-0 px-4 pt-2 text-xs text-ink-500">{t('term.text.selectHint')}</p>
+        <p className="shrink-0 pt-2 text-[13px] text-ink-300">{t('term.text.selectHint')}</p>
         <textarea
           ref={textRef}
           readOnly
@@ -203,28 +175,13 @@ export function TerminalTextSheet() {
           // Leave the native selection/copy menu available on desktop and touch.
           onContextMenu={(e) => e.stopPropagation()}
           className={clsx(
-            'min-h-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent px-4 py-3 outline-none select-text',
-            'font-mono text-[12.5px] leading-[1.45] whitespace-pre-wrap [overflow-wrap:anywhere] text-ink-200',
+            'am-input mt-3 min-h-0 flex-1 resize-none overflow-y-auto select-text',
+            'font-mono text-sm leading-[1.45] whitespace-pre-wrap [overflow-wrap:anywhere] text-ink-200',
           )}
           style={{ WebkitUserSelect: 'text' }}
         />
-        <footer
-          className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t hairline px-4 pt-3"
-          style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
-        >
-          <SheetButton label={t('common.close')} onPress={close} />
-          <SheetButton label={t('term.text.exportLoaded')} onPress={exportText} disabled={!text} />
-          {canShare && <SheetButton label={t('term.text.share')} onPress={share} disabled={!text} />}
-          <SheetButton label={t('term.text.copyAll')} onPress={() => copy(text)} disabled={!text} />
-          <SheetButton
-            label={t('term.text.copySelection')}
-            onPress={() => copy(selectedText)}
-            primary
-            disabled={!selectedText}
-          />
-        </footer>
-      </div>
-    </div>
+      </Modal>
+    </ExitingContext.Provider>
   )
 }
 
@@ -248,14 +205,8 @@ function SheetButton({
     <button
       type="button"
       disabled={disabled}
-      className={clsx(
-        'pressable h-9 shrink-0 rounded-control px-3.5 text-[12.5px] leading-none font-medium select-none touch-manipulation',
-        'disabled:pointer-events-none disabled:opacity-40',
-        primary
-          ? 'bg-accent text-white active:brightness-95 ' +
-              'shadow-[inset_0_1px_0_rgb(255_255_255/0.22),0_1px_2px_rgb(0_0_0/0.2)]'
-          : 'bg-ink-800 text-ink-200 active:bg-ink-700',
-      )}
+      data-variant={primary ? 'primary' : 'ghost'}
+      className="am-button select-none touch-manipulation"
       onPointerDown={(e) => e.preventDefault()}
       onClick={(e) => {
         e.preventDefault()

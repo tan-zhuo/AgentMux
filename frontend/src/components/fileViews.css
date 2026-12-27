@@ -1,0 +1,323 @@
+/* Measure each split independently. A pane beside a terminal can be narrower
+   than the same screen in a phone browser. */
+.fv-view {
+  --fv-pad: 16px;
+  --fv-hit: var(--am-hit);
+  --fv-text: 14px;
+  --fv-small: 12px;
+  container: fileview / inline-size;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--am-text);
+  background: var(--am-bg);
+  font-size: var(--fv-text);
+  line-height: 1.45;
+}
+.phone-root .fv-view {
+  --fv-pad: 12px;
+  --fv-text: 16px;
+  --fv-small: 13px;
+}
+.fv-view :is(.fv-icon, .fv-btn) {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: var(--fv-hit);
+  min-width: var(--fv-hit);
+  border-radius: var(--am-radius);
+  font-size: var(--fv-text);
+  font-weight: 500;
+  color: var(--am-text);
+}
+.fv-btn {
+  padding-inline: 11px;
+  background: var(--am-field);
+  border: 1px solid var(--am-line);
+}
+.fv-view :is(.fv-icon, .fv-btn):is(:hover:enabled, [aria-pressed=true]),
+.fv-crumbs button:hover, .fv-view .fv-folder {
+  color: var(--am-accent);
+  background: var(--am-tint);
+}
+.fv-view .fv-primary {
+  color: white;
+  background: var(--am-primary);
+  border-color: transparent;
+}
+.fv-view .fv-primary:enabled:hover { background: var(--am-primary); color: white; filter: brightness(1.09); }
+.fv-view :is(.fv-btn, .fv-icon, .fv-choices button):disabled { opacity: .5; cursor: default; }
+.fv-view :is(.fv-icon, .fv-btn, .fv-choices button, .fv-columns, .fv-hit, .fv-crumbs button):focus-visible {
+  outline: 2px solid var(--am-accent);
+  outline-offset: -2px;
+}
+.fv-view :is(.fv-inline, .fv-launch, .fv-connect) input {
+  width: 100%;
+  min-width: 0;
+  height: var(--fv-hit);
+  padding: 0 10px;
+  border: 1px solid var(--am-line);
+  border-radius: var(--am-radius);
+  color: var(--am-fg);
+  background: var(--am-field);
+  font-size: var(--fv-text);
+}
+.fv-view :is(.fv-inline, .fv-launch, .fv-connect) input:focus {
+  outline: 2px solid var(--am-accent);
+  outline-offset: -1px;
+}
+.fv-view strong { font-weight: 600; color: var(--am-fg); }
+.fv-view .fv-name { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 2px; color: var(--am-fg); }
+.fv-name small, .fv-note, .fv-error, .fv-view [data-status] { font-size: var(--fv-small); color: var(--am-muted); }
+.fv-note, .fv-error { line-height: 1.6; overflow-wrap: anywhere; }
+.fv-view .fv-warning, .fv-view [data-status=uncertain] { color: var(--am-warn); }
+.fv-view .fv-error, .fv-view [data-status=error] { color: var(--am-danger); }
+.fv-view :is([data-status=started], [data-status=done]) { color: var(--am-ok); }
+.fv-glyph {
+  display: inline-grid;
+  place-items: center;
+  height: 30px;
+  width: 30px;
+  flex: none;
+  color: var(--am-muted);
+  background: var(--am-field);
+  border-radius: 8px;
+}
+.fv-glyph[data-kind=folder] { color: var(--am-accent); background: var(--am-tint); }
+.fv-glyph[data-kind=source] { color: var(--am-ok); background: color-mix(in srgb, var(--am-ok) 10%, transparent); }
+
+/* Location and file actions. */
+.fv-toolbar, .fv-inline, .fv-titlebar {
+  background: var(--am-surface);
+  border-bottom: 1px solid var(--am-line);
+  padding: 10px var(--fv-pad);
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 9px;
+}
+.fv-location, .fv-buttons, .fv-crumbs, .fv-crumbs > span { display: flex; align-items: center; gap: 4px; }
+.fv-location, .fv-crumbs { min-width: 0; flex: 1; }
+.fv-crumbs {
+  overflow-x: auto;
+  white-space: nowrap;
+  padding-inline: 6px;
+  background: var(--am-field);
+  border: 1px solid var(--am-line);
+  border-radius: 8px;
+  scrollbar-width: none;
+  color: var(--am-muted);
+}
+.fv-crumbs::-webkit-scrollbar { display: none; }
+.fv-crumbs button { min-height: var(--fv-hit); color: var(--am-text); padding-inline: 5px; border-radius: 6px; }
+.fv-crumbs > span:last-child button { color: var(--am-accent); font-weight: 600; }
+.fv-buttons { gap: 6px; }
+.fv-buttons span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fv-buttons .fv-btn { max-width: 21ch; }
+.fv-buttons .fv-primary { max-width: 27ch; }
+.fv-buttons svg { flex: none; }
+.fv-inline { gap: 6px; }
+.fv-browser > .fv-error, .fv-list > .fv-note { padding: 10px var(--fv-pad); max-height: 30%; overflow: auto; }
+
+/* The row action column stays aligned with the sticky column labels. */
+.fv-list {
+  --fv-actions: calc(3 * var(--fv-hit));
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--am-surface);
+}
+.fv-head, .fv-row, .fv-hit {
+  padding-inline: var(--fv-pad);
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--am-line);
+}
+.fv-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-right: calc(var(--fv-pad) + var(--fv-actions));
+  min-height: 36px;
+  color: var(--am-muted);
+  font-size: var(--fv-small);
+  background: var(--am-bg);
+}
+.fv-heading { display: flex; align-items: center; gap: 8px; grid-column: 1 / 3; }
+.fv-heading b { color: var(--am-accent); background: var(--am-tint); border-radius: 6px; padding: 0 6px; font-weight: 600; }
+.fv-columns {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) 80px 165px 94px;
+  align-items: center;
+  gap: 10px;
+  text-align: start;
+  flex: 1;
+  min-width: 0;
+}
+.fv-row .fv-columns { min-height: 48px; padding-block: 7px; }
+.fv-row .fv-name { font-weight: 500; }
+.fv-hit { width: 100%; min-height: 58px; text-align: start; gap: 10px; padding-block: 6px; }
+.fv-size, .fv-date, .fv-mode {
+  color: var(--am-muted);
+  font-size: var(--fv-small);
+  font-variant-numeric: tabular-nums;
+}
+.fv-size { text-align: right; padding-right: 5px; }
+.fv-mode { font-family: ui-monospace, monospace; }
+.fv-summary { display: none; }
+.fv-actions { display: flex; align-items: center; color: var(--am-muted); }
+.fv-view .fv-actions .fv-icon { color: var(--am-muted); }
+.fv-view .fv-actions .fv-icon:hover { color: var(--am-accent); }
+.fv-view .fv-fast { opacity: 0; }
+.fv-row:is(:hover,:focus-within,[data-selected=true]) .fv-fast { opacity: 1; }
+.fv-row:is(:hover,:focus-within), .fv-hit:hover { background: var(--am-field); }
+.fv-row[data-selected=true], .fv-row.fv-inline { background: var(--am-tint); }
+.fv-transfers { background: var(--am-surface); border-top: 1px solid var(--am-line); overflow-y: auto; max-height: 35%; }
+.fv-transfer-heading, .fv-transfer > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.fv-transfer-heading, .fv-transfer { padding: 8px var(--fv-pad); }
+.fv-transfer { border-top: 1px solid var(--am-line); }
+.fv-transfer progress { width: 100%; height: 4px; accent-color: var(--am-accent); }
+.fv-amount { color: var(--am-muted); font-size: var(--fv-small); }
+
+/* The batch launcher uses the browser's modal layer, including in splits. */
+.fv-launch {
+  max-width: none;
+  max-height: none;
+  width: min(460px, 100% - 24px);
+  border: 1px solid var(--am-line);
+  border-radius: 15px;
+  margin: auto;
+  padding: 0;
+  background: var(--am-surface);
+  color: var(--am-text);
+  font-size: var(--fv-text);
+  outline: none;
+}
+.fv-launch::backdrop { background: rgb(4 9 19 / 56%); }
+.fv-launch-card { display: flex; flex-direction: column; max-height: min(82dvh, 720px); }
+.fv-launch-scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--fv-pad); }
+.fv-launch .fv-name strong, .fv-connect .fv-name strong { font-size: 17px; }
+.fv-launch .fv-glyph, .fv-connect .fv-glyph { width: 39px; height: 39px; border-radius: 10px; }
+.fv-quantity, .fv-custom, .fv-results div, .fv-choices button { display: flex; gap: 8px; align-items: center; }
+.fv-quantity { gap: 4px; margin-bottom: 6px; }
+.fv-quantity strong { flex: 1; }
+.fv-view .fv-quantity input { width: 62px; text-align: center; appearance: textfield; }
+.fv-quantity input::-webkit-inner-spin-button { appearance: none; }
+.fv-choices { display: grid; gap: 6px; margin-block: 14px; }
+.fv-choices button {
+  border-radius: 9px;
+  border: 1px solid var(--am-line);
+  padding: 9px;
+  text-align: start;
+  min-height: 46px;
+  color: var(--am-fg);
+  background: var(--am-field);
+}
+.fv-choices code { color: var(--am-muted); font-size: var(--fv-small); max-width: 43%; }
+.fv-choices button[data-selected=true] { background: var(--am-tint); border-color: var(--am-accent); }
+.fv-choices .d-mark { width: 26px; height: 26px; display: grid; place-items: center; color: var(--am-accent); }
+.fv-choices .d-mark svg { width: 20px; height: 20px; }
+.fv-choices .d-mark[data-cli=claude] { color: var(--am-warn); }
+.fv-launch .fv-custom { margin-block: 8px; }
+.fv-results { margin-top: 12px; }
+.fv-results section { border-top: 1px solid var(--am-line); margin-top: 10px; padding-top: 10px; }
+.phone-root .fv-launch { margin-bottom: 0; border-radius: 18px 18px 0 0; width: min(100%, 520px); }
+.phone-root .fv-launch-scroll { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+
+/* Editor and remote connection. */
+.fv-editor-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  padding: var(--fv-pad);
+  overflow: auto;
+}
+.fv-editor-placeholder section, .fv-editor-placeholder [role=alert] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+.fv-editor-placeholder section {
+  margin: auto;
+  width: min(100%, 420px);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.fv-editor-placeholder [role=status] svg { color: var(--am-accent); }
+.fv-editor-placeholder [role=alert] svg { color: var(--am-warn); }
+.fv-editor-placeholder p {
+  max-width: 100%;
+  max-height: 9em;
+  line-height: 1.5;
+  overflow: auto;
+  user-select: text;
+  color: var(--am-muted);
+  font-size: var(--fv-small);
+}
+.fv-editor-placeholder .fv-btn { min-width: 110px; }
+.fv-editor-info { display: flex; gap: 16px; align-items: center; padding: 7px var(--fv-pad); color: var(--am-muted);
+  font-size: var(--fv-small); border-top: 1px solid var(--am-line); background: var(--am-surface); }
+.fv-remote { position: relative; }
+.fv-connect-scroll { position: absolute; inset: 0; overflow: auto; display: flex; background: var(--am-bg); padding: var(--fv-pad); }
+.fv-connect {
+  width: min(100%, 430px);
+  margin: auto;
+  border: 1px solid var(--am-line);
+  background: var(--am-surface);
+  border-radius: 14px;
+  min-width: 0;
+}
+.fv-connect .fv-titlebar { background: transparent; padding: 18px 20px; }
+.fv-connect form { display: grid; gap: 14px; padding: 20px; }
+.fv-connect label { display: grid; gap: 6px; color: var(--am-fg); }
+.fv-connect .fv-error { padding: 14px 20px 0; }
+.fv-connect .fv-custom .fv-primary { flex: 1; }
+.phone-root .fv-connect-scroll { padding: 0; background: var(--am-surface); }
+.phone-root .fv-connect { margin-block: 0 auto; border: none; }
+.phone-root .fv-row .fv-columns { min-height: 61px; }
+.phone-root .fv-crumbs button { min-width: 44px; }
+.phone-root .fv-buttons .fv-btn { font-size: 15px; }
+
+@container fileview (max-width: 1060px) {
+  .fv-buttons .fv-btn:not(.fv-primary) span { display: none; }
+  .fv-buttons .fv-btn:not(.fv-primary) { padding: 0; }
+}
+@container fileview (max-width: 860px) {
+  .fv-columns { grid-template-columns: 30px minmax(0, 1fr) 80px 165px; }
+  .fv-mode { display: none; }
+}
+@container fileview (max-width: 720px) {
+  .fv-toolbar { align-items: stretch; flex-direction: column; gap: 6px; padding: 7px 10px 10px; }
+  .fv-buttons .fv-primary { margin-left: auto; }
+  .fv-list { --fv-actions: var(--fv-hit); }
+  .fv-view .fv-fast { display: none; }
+}
+@container fileview (max-width: 550px) {
+  .fv-columns { grid-template-columns: 30px minmax(0, 1fr); }
+  .fv-size, .fv-date, .fv-amount, .fv-reload span { display: none; }
+  .fv-summary { display: block; }
+  .fv-view .fv-reload { padding: 0; }
+  .fv-titlebar { padding: 10px; gap: 6px; }
+  .fv-buttons .fv-primary { min-width: var(--fv-hit); flex: 0 1 auto; }
+  .fv-row, .fv-hit { padding-inline: 12px 8px; }
+  .fv-inline { padding-inline: 9px; }
+}
+@container fileview (max-width: 340px) {
+  .fv-buttons { gap: 3px; }
+  .fv-editor-info code { display: none; }
+  .fv-connect form, .fv-connect .fv-titlebar { padding: 12px; }
+}
+@container fileview (max-width: 290px) {
+  .fv-buttons .fv-primary span { display: none; }
+  .fv-buttons .fv-primary { padding-inline: 0; }
+}

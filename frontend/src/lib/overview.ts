@@ -14,12 +14,27 @@ export interface Task {
 export interface Filters {
   query: string
   project: string
+  workspace?: string
   host: string
   cli: string
   state: TaskState | 'all'
 }
 
 export const allTasks: Filters = { query: '', project: '', host: '', cli: '', state: 'all' }
+
+// A removed host or project must not keep filtering the list behind a
+// picker that now reads "All". Keep valid filters and the user's search.
+export function validFilters(filters: Filters, snapshot: Snapshot, tasks: Task[]): Filters {
+  const project = filters.project && snapshot.projects.some(p => p.id === filters.project) ? filters.project : ''
+  const host = filters.host && snapshot.servers.some(s => s.id === filters.host) ? filters.host : ''
+  const cli = filters.cli && tasks.some(t => t.cli === filters.cli) ? filters.cli : ''
+  const workspace = filters.workspace && snapshot.workspaces.some(w => w.id === filters.workspace
+    && (!project || w.projectId === project) && (!host || w.serverId === host)) ? filters.workspace : undefined
+  if (workspace === filters.workspace && host === filters.host && project === filters.project && cli === filters.cli) return filters
+  const next = { ...filters, host, project, cli }
+  if (!workspace) delete next.workspace
+  return next
+}
 
 // 'input' attention is an unread flag. Acknowledging it does not answer the
 // question, and a stale flag after a disconnect isn't a live prompt either.
@@ -77,6 +92,7 @@ export function filterTasks(tasks: Task[], filters: Filters) {
     const { project, workspace, agent, host, state, cli } = task
     if (filters.project && filters.project !== project.id) continue
     if (filters.host && filters.host !== host.id) continue
+    if (filters.workspace && filters.workspace !== workspace.id) continue
     if (filters.cli && filters.cli !== cli) continue
     if (query && ![project.name, workspace.name, workspace.remotePath, agent.name,
       agent.tmuxSession, host.name, host.host, cli].some((s) => s?.toLowerCase().includes(query))) continue
@@ -92,4 +108,34 @@ export function filterTasks(tasks: Task[], filters: Filters) {
   }
   waiting.sort((a, b) => (a.agent.waitingSince ?? Infinity) - (b.agent.waitingSince ?? Infinity))
   return { counts, groups, waiting }
+}
+
+/** On phones the oldest prompts get a shortcut above the project list.
+ * Don't repeat those rows, drop any extra prompts or hide search behind a
+ * long inbox. A status filter always shows the complete grouped result. */
+export function phoneTasks(tasks: Task[], filters: Filters) {
+  const { counts, groups, waiting } = filterTasks(tasks, filters)
+  const queue = filters.state === 'all' ? waiting.slice(0, 3) : []
+  const remaining = new Map<string, Task[]>()
+  for (const [id, list] of groups) {
+    const rest = queue.length ? list.filter(task => !queue.includes(task)) : list
+    if (rest.length) remaining.set(id, rest)
+  }
+  return { counts, waiting, queue, remaining }
+}
+
+/** Desktop only lists each agent once. Keep the full reply queue ordered
+ * independently from project pinning or collapsing. */
+export function desktopTasks(tasks: Task[], filters: Filters, selection?: string) {
+  const { counts, groups, waiting } = filterTasks(tasks, filters)
+  const remaining = new Map<string, Task[]>()
+  for (const [id, list] of groups) {
+    const rest = list.filter(task => task.state !== 'waiting')
+    if (rest.length) remaining.set(id, rest)
+  }
+  // Before the user picks a task, prefer the oldest live prompt. The
+  // initial snapshot can arrive before the host connection states.
+  const selectedTask = selection ? tasks.find(task => task.agent.id === selection
+    && groups.get(task.project.id)?.includes(task)) : undefined
+  return { counts, waiting, remaining, selectedTask }
 }

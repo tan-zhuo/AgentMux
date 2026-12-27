@@ -1,6 +1,14 @@
 package app
 
-import "agentmux/internal/store"
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"unicode"
+
+	"agentmux/internal/store"
+)
 
 // TreeService owns the folder / project / workspace hierarchy.
 type TreeService struct{ core *Core }
@@ -62,8 +70,28 @@ func (t *TreeService) SaveProject(p store.Project) (store.Project, error) {
 // Remote tmux sessions are deliberately left running.
 func (t *TreeService) DeleteProject(id string) error { return t.core.Store.DeleteProject(id) }
 
+var workspaceEnvKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// An interactive launch is typed into a pane. A control byte would be a
+// keystroke even inside a shell-quoted argument. Check saved entries again
+// when launching, since a workspace may predate this validation.
+func validateWorkspaceShell(ws store.Workspace) error {
+	if strings.IndexFunc(ws.RemotePath, unicode.IsControl) >= 0 {
+		return errors.New("workspace directory cannot contain control characters")
+	}
+	for k, v := range ws.Env {
+		if !workspaceEnvKey.MatchString(k) || strings.IndexFunc(v, unicode.IsControl) >= 0 {
+			return fmt.Errorf("invalid workspace environment variable %q: use a shell variable name and a single-line value without control characters", k)
+		}
+	}
+	return nil
+}
+
 // SaveWorkspace creates or updates a workspace.
 func (t *TreeService) SaveWorkspace(w store.Workspace) (store.Workspace, error) {
+	if err := validateWorkspaceShell(w); err != nil {
+		return store.Workspace{}, err
+	}
 	return t.core.Store.SaveWorkspace(w)
 }
 

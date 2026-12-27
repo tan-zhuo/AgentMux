@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"agentmux/internal/posixenv"
+
 	"golang.org/x/crypto/ssh"
 )
 
@@ -486,14 +488,21 @@ func runOn(client *ssh.Client, cmd string) (ExecResult, error) {
 // Probe opens a connection, measures round-trip latency and collects a short
 // host summary for the server detail panel.
 type Probe struct {
-	OK        bool   `json:"ok"`
-	LatencyMS int64  `json:"latencyMs"`
-	OS        string `json:"os"`
-	Uptime    string `json:"uptime"`
-	Load      string `json:"load"`
-	HasTmux   bool   `json:"hasTmux"`
-	TmuxVer   string `json:"tmuxVersion"`
-	Error     string `json:"error"`
+	OK        bool               `json:"ok"`
+	LatencyMS int64              `json:"latencyMs"`
+	OS        string             `json:"os"`
+	Uptime    string             `json:"uptime"`
+	Load      string             `json:"load"`
+	HasTmux   bool               `json:"hasTmux"`
+	TmuxVer   string             `json:"tmuxVersion"`
+	Tmux      *posixenv.TmuxInfo `json:"tmux,omitempty"`
+	Error     string             `json:"error"`
+}
+
+// SetTmux keeps the original summary fields in sync with the diagnostics.
+func (p *Probe) SetTmux(result ExecResult, err error) {
+	info := posixenv.ParseTmux(result.Stdout, result.Stderr, result.Code, err)
+	p.Tmux, p.HasTmux, p.TmuxVer = &info, info.Available, info.Version
 }
 
 // TestConnection dials the server and reports basic facts about it.
@@ -516,10 +525,7 @@ func (p *Pool) TestConnection(serverID string) Probe {
 	if r, err := runOn(l.Client, `cat /proc/loadavg 2>/dev/null | cut -d' ' -f1-3 || echo ''`); err == nil {
 		pr.Load = trimLine(r.Stdout)
 	}
-	if r, err := runOn(l.Client, `tmux -V 2>/dev/null || echo ''`); err == nil {
-		pr.TmuxVer = trimLine(r.Stdout)
-		pr.HasTmux = pr.TmuxVer != ""
-	}
+	pr.SetTmux(runOn(l.Client, posixenv.TmuxProbe))
 	return pr
 }
 

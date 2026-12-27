@@ -1,26 +1,28 @@
-import clsx from 'clsx'
 import {
-  Activity,
   Bot,
-  Brain,
-  PanelRightClose,
+  ChevronDown,
+  ChevronRight,
+  Folder,
+  FolderOpen,
   Plus,
-  Radio,
-  Sparkles,
   TerminalSquare,
   Wand2,
   Workflow,
+  X,
 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { useSlidingPill } from '../lib/motion'
+import { useEffect, useMemo, useState } from 'react'
+import { collectTasks } from '../lib/overview'
+import { anchorBelow, openContextMenu, separator } from '../store/useContextMenu'
+import { SessionDetail } from './desktop/SessionDetail'
 import { on, orch as orchApi, skills as skillApi } from '../lib/api'
 import { agentActivityLabel } from '../lib/agentStatus'
-import type { MsgKey } from '../lib/i18n'
+import { useTools } from './useTools'
 import { DesktopHostPanel } from './panels/DesktopHostPanel'
 import { isDesktopKind } from '../lib/types'
 import { useAppStore, type RightPanel as PanelKind } from '../store/useAppStore'
 import { useDialogs } from '../store/useDialogs'
 import { useT } from '../store/useI18n'
+import './panels/tools.css'
 import { AgentDetail } from './panels/AgentDetail'
 import { BroadcastPanel } from './panels/BroadcastPanel'
 import { MemoryPanel } from './panels/MemoryPanel'
@@ -76,9 +78,9 @@ function ForServer({ render }: { render: (serverId: string) => React.ReactNode }
   // plain fact that this host was added for its screen.
   const server = servers.find((s) => s.id === serverId)
   if (server && isDesktopKind(server.kind)) {
-    return <DesktopHostPanel server={server} />
+    return <DesktopHostPanel key={server.id} server={server} />
   }
-  return <>{render(serverId)}</>
+  return <div key={serverId}>{render(serverId)}</div>
 }
 
 export function RightPanel() {
@@ -93,17 +95,25 @@ export function RightPanel() {
     s.snapshot.agents.reduce((n, a) => n + (a.attention ? 1 : 0), 0),
   )
 
-  const stripRef = useRef<HTMLDivElement | null>(null)
-  const activeRef = useRef<HTMLButtonElement | null>(null)
-  const pill = useSlidingPill(stripRef, panel)
-  const [overflow, setOverflow] = useState({ left: false, right: false })
+  // A tree selection can intentionally point at a different resource from
+  // the focused terminal. Keep its controls accessible without calling it
+  // the current session or changing the terminal underneath it.
+  const snapshot = useAppStore(s => s.snapshot)
+  const connections = useAppStore(s => s.connections)
+  const selection = useAppStore(s => s.selection)
+  const activeAgent = useAppStore(s => {
+    const tab = s.tabs.find(tab => tab.id === s.activeTabId)
+    return tab?.kind === 'agent' ? tab.agentId : ''
+  })
+  const tasks = useMemo(() => collectTasks(snapshot, connections), [snapshot, connections])
+  const task = tasks.find(task => task.agent.id === activeAgent)
+  const selected = !!task && selection.kind === 'agent' && selection.id === activeAgent
+  const [manage, setManage] = useState('')
   const [drafts, setDrafts] = useState(0)
   const [pending, setPending] = useState(0)
 
-  // A review queue nobody can see is a review queue nobody works through, so
-  // the count rides on the tab. Re-read on every panel change rather than on a
-  // timer: it is one local query, and the moment that matters is coming back
-  // from having approved something.
+  // Counts also appear in the panel menu. Refresh skill drafts on return
+  // from review, and listen for approvals while another panel is open.
   useEffect(() => {
     let alive = true
     void skillApi
@@ -115,9 +125,6 @@ export function RightPanel() {
     }
   }, [panel])
 
-  // An approval nobody notices is a run that stalls for half an hour and then
-  // lapses, so the count is on the tab and it is pushed, not polled: the
-  // request happens while you are looking at something else.
   useEffect(() => {
     let alive = true
     const load = () =>
@@ -135,152 +142,93 @@ export function RightPanel() {
     }
   }, [])
 
-  const syncOverflow = useCallback(() => {
-    const el = stripRef.current
-    if (!el) return
-    setOverflow({
-      left: el.scrollLeft > 2,
-      right: el.scrollLeft + el.clientWidth < el.scrollWidth - 2,
-    })
-  }, [])
+  const counts: Partial<Record<PanelKind, number>> = {
+    detail: attention, broadcast: targets.length, skills: drafts, orchestrator: pending,
+  }
+  const panels = useTools().flatMap(group => group.entries).map(item => ({
+    ...item,
+    label: item.id === 'detail' && selected ? t('terminal.manage') : item.label,
+    badge: counts[item.id],
+  }))
+  const session = panel === 'detail' && selected && manage !== activeAgent
+  const current = panels.find(item => item.id === panel)
+  const title = session ? t('terminal.session') : current?.label ?? t('tools.detail')
 
-  useEffect(() => {
-    const el = stripRef.current
-    if (!el) return
-    syncOverflow()
-
-    // A vertical wheel does not move a strip that only scrolls horizontally,
-    // so the gesture people actually make over a row of tabs is translated
-    // here. Registered non-passive because it has to preventDefault, otherwise
-    // the wheel keeps bubbling and scrolls something else.
-    const onWheel = (e: WheelEvent) => {
-      if (el.scrollWidth <= el.clientWidth) return
-      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY
-      if (delta === 0) return
-      e.preventDefault()
-      el.scrollLeft += delta
-    }
-
-    el.addEventListener('scroll', syncOverflow, { passive: true })
-    el.addEventListener('wheel', onWheel, { passive: false })
-    return () => {
-      el.removeEventListener('scroll', syncOverflow)
-      el.removeEventListener('wheel', onWheel)
-    }
-  }, [syncOverflow])
-
-  // Re-check whenever the strip or anything in it changes size: the panel
-  // resized, a badge landing on a tab, a language with longer labels, a phone
-  // turned on its side. As a drawer on a phone the strip's width is not the
-  // panel-width setting, so the width itself is watched rather than the setting.
-  useEffect(() => {
-    const el = stripRef.current
-    if (!el) return
-    const ro = new ResizeObserver(syncOverflow)
-    ro.observe(el)
-    for (const child of Array.from(el.children)) ro.observe(child)
-    return () => ro.disconnect()
-  }, [syncOverflow])
-
-  // Selecting a tab that is scrolled out of view should bring it into view.
-  useEffect(() => {
-    activeRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    syncOverflow()
-  }, [panel, syncOverflow])
-
-  const tabs: Array<{ id: PanelKind; label: MsgKey; icon: typeof Bot; badge?: number }> = [
-    { id: 'detail', label: 'panel.detail', icon: Bot, badge: attention },
-    { id: 'broadcast', label: 'panel.broadcast', icon: Radio, badge: targets.length },
-    { id: 'metrics', label: 'panel.metrics', icon: Activity },
-    { id: 'tmux', label: 'panel.tmux', icon: TerminalSquare },
-    { id: 'toolkit', label: 'panel.install', icon: Sparkles },
-    { id: 'memory', label: 'panel.memory', icon: Brain },
-    { id: 'skills', label: 'panel.skills', icon: Wand2, badge: drafts },
-    { id: 'orchestrator', label: 'panel.run', icon: Workflow, badge: pending },
-  ]
+  function choosePanel(anchor: HTMLButtonElement) {
+    openContextMenu(anchorBelow(anchor), [
+      ...(task ? [{
+        label: t('terminal.session'), icon: TerminalSquare,
+        onSelect: () => {
+          setManage('')
+          useAppStore.getState().select({ kind: 'agent', id: task.agent.id })
+          setPanel('detail')
+        },
+      }, separator] : []),
+      ...panels.map(item => ({
+        label: item.label, icon: item.icon,
+        hint: item.badge ? String(item.badge) : undefined,
+        onSelect: () => {
+          setManage(item.id === 'detail' && selected ? activeAgent : '')
+          setPanel(item.id)
+        },
+      })),
+    ])
+  }
 
   return (
-    <div className="flex h-full w-full flex-col border-l hairline bg-ink-900">
-      {/* 44px on touch, which with the tabs' 4px margins makes them 36. */}
-      <div className="flex h-9 shrink-0 items-stretch border-b hairline px-1 touch:h-11">
-        {/* The strip scrolls rather than squeezing: five tabs do not fit a
-            narrow panel, and shrinking them to fit makes every label unreadable
-            instead of just the ones off-screen. touch-pan-x: a finger dragged
-            along it scrolls it, and nothing behind it. */}
-        <div className="relative min-w-0 flex-1">
-          <div
-            ref={stripRef}
-            className="no-scrollbar relative flex h-full touch-pan-x items-stretch gap-0.5 overflow-x-auto"
-          >
-            {/* A raised pill rather than an underline. Underlined tabs are a
-                web convention; on Apple's platforms selection in a strip like
-                this is shown by lifting the chosen one — and the lift slides
-                to the new tab rather than reappearing there. */}
-            <span
-              aria-hidden
-              style={pill.style}
-              className={clsx(
-                'pointer-events-none absolute top-0 left-0 rounded-control bg-raised shadow-sm',
-                'inset-shadow-[0_1px_0_rgb(255_255_255/0.08)]',
-                pill.ready &&
-                  'transition-[transform,width] duration-[var(--duration-base)] ease-[var(--ease-spring)]',
-              )}
-            />
-            {tabs.map((tab) => {
-              const Icon = tab.icon
-              const active = panel === tab.id
-              return (
-                <button
-                  key={tab.id}
-                  ref={active ? activeRef : undefined}
-                  data-pill-key={tab.id}
-                  onClick={() => setPanel(tab.id)}
-                  className={clsx(
-                    'relative z-10 my-[5px] flex shrink-0 items-center gap-1.5 rounded-control px-2.5',
-                    'touch:my-1 touch:px-3 touch:text-xs',
-                    'text-[11px] font-medium whitespace-nowrap transition-colors duration-[var(--duration-quick)]',
-                    'active:scale-[0.97]',
-                    active ? 'text-ink-100' : 'text-ink-400 hover:bg-ink-800/70 hover:text-ink-200',
-                  )}
-                >
-                  <Icon size={12} />
-                  {t(tab.label)}
-                  {!!tab.badge && <Badge tone="accent">{tab.badge}</Badge>}
-                </button>
-              )
-            })}
-          </div>
-          {/* Fades hint that the strip continues. They are opaque for the first
-              half so a clipped tab dissolves instead of looking sliced off. */}
-          {overflow.left && (
-            <span className="pointer-events-none absolute inset-y-0 left-0 w-9 bg-gradient-to-r from-ink-900 via-ink-900/80 to-transparent" />
-          )}
-          {overflow.right && (
-            <span className="pointer-events-none absolute inset-y-0 right-0 w-9 bg-gradient-to-l from-ink-900 via-ink-900/80 to-transparent" />
-          )}
-        </div>
+    <div className="dterm-panel">
+      <div className="dterm-panel-bar">
         <button
-          onClick={toggleRight}
-          title={t('panel.collapse')}
-          className="shrink-0 border-l hairline px-2 text-ink-500 transition-colors duration-[var(--duration-quick)] hover:text-ink-100 touch:px-3"
+          type="button"
+          className="dterm-panel-picker"
+          aria-haspopup="menu"
+          title={t('terminal.selectPanel')}
+          onClick={e => choosePanel(e.currentTarget)}
         >
-          <PanelRightClose size={14} />
+          <span className="truncate">{title}</span>
+          <ChevronDown size={15} />
+        </button>
+        {pending > 0 && (
+          <button className="dterm-count" title={t('panel.run')} onClick={() => setPanel('orchestrator')}>
+            <Workflow size={13} />{pending}
+          </button>
+        )}
+        {drafts > 0 && (
+          <button className="dterm-count" title={t('panel.skills')} onClick={() => setPanel('skills')}>
+            <Wand2 size={13} />{drafts}
+          </button>
+        )}
+        <button
+          type="button"
+          className="d-icon ml-auto"
+          onClick={toggleRight}
+          aria-label={t('panel.collapse')}
+          title={t('panel.collapse')}
+        >
+          <X size={16} />
         </button>
       </div>
-
-      {/* Keyed on the panel so a switch remounts the body with a short rise,
-          which is the cue that the content changed and not just the tab. */}
-      <div key={panel} className="min-h-0 flex-1 animate-rise-in">
-        {panel === 'broadcast' && <BroadcastPanel />}
-        {panel === 'metrics' && <ForServer render={(id) => <MetricsPanel serverId={id} />} />}
-        {panel === 'tmux' && <ForServer render={(id) => <TmuxPanel serverId={id} />} />}
-        {panel === 'toolkit' && <ForServer render={(id) => <ToolkitPanel serverId={id} />} />}
-        {/* Memory is not server-scoped: what is remembered spans the fleet. */}
-        {panel === 'memory' && <MemoryPanel />}
-        {panel === 'skills' && <SkillPanel />}
-        {panel === 'orchestrator' && <OrchestratorPanel />}
-        {panel === 'detail' && <DetailRouter />}
+      <div key={panel} className="min-h-0 min-w-0 flex-1 animate-rise-in">
+        {session && task
+          ? <SessionDetail key={task.agent.id} task={task} tasks={tasks} />
+          : <PanelContent panel={panel} />}
       </div>
+    </div>
+  )
+}
+
+export function PanelContent({ panel }: { panel: PanelKind }) {
+  return (
+    <div className="am-pane" data-tool={panel}>
+      {panel === 'broadcast' && <BroadcastPanel />}
+      {panel === 'metrics' && <ForServer render={(id) => <MetricsPanel serverId={id} />} />}
+      {panel === 'tmux' && <ForServer render={(id) => <TmuxPanel serverId={id} />} />}
+      {panel === 'toolkit' && <ForServer render={(id) => <ToolkitPanel serverId={id} />} />}
+      {/* Memory is not server-scoped: what is remembered spans the fleet. */}
+      {panel === 'memory' && <MemoryPanel />}
+      {panel === 'skills' && <SkillPanel />}
+      {panel === 'orchestrator' && <OrchestratorPanel />}
+      {panel === 'detail' && <DetailRouter />}
     </div>
   )
 }
@@ -295,14 +243,15 @@ function DetailRouter() {
   if (selection.kind === 'server') {
     const server = snapshot.servers.find((s) => s.id === selection.id)
     if (!server) return <Empty title={t('panel.serverNotFound')} />
-    return <ServerDetail server={server} />
+    if (isDesktopKind(server.kind)) return <DesktopHostPanel key={server.id} server={server} />
+    return <ServerDetail key={server.id} server={server} />
   }
 
   if (selection.kind === 'agent') {
     const agent = snapshot.agents.find((a) => a.id === selection.id)
     const workspace = snapshot.workspaces.find((w) => w.id === agent?.workspaceId)
     if (!agent || !workspace) return <Empty title={t('panel.agentNotFound')} />
-    return <AgentDetail agent={agent} workspace={workspace} />
+    return <AgentDetail key={agent.id} agent={agent} workspace={workspace} />
   }
 
   if (selection.kind === 'workspace') {
@@ -311,16 +260,15 @@ function DetailRouter() {
     const server = snapshot.servers.find((s) => s.id === ws.serverId)
     const wsAgents = snapshot.agents.filter((a) => a.workspaceId === ws.id)
     return (
-      <div className="flex h-full flex-col">
-        <div className="border-b hairline px-3 py-3">
-          <h3 className="truncate text-sm font-semibold text-ink-100">{ws.name}</h3>
-          <p className="truncate font-mono text-[11px] text-ink-400">{ws.remotePath}</p>
-          <p className="mt-1 text-[11px] text-ink-500">
+      <div className="am-columns">
+        <div className="am-surface am-summary">
+          <h3 className="am-name"><FolderOpen size={19} />{ws.name}</h3>
+          <p className="font-mono am-note am-faint">{ws.remotePath}</p>
+          <p className="mt-1 am-note am-faint">
             {t('panel.onServer', { name: server?.name ?? t('tree.missingServer') })}
           </p>
-          <div className="mt-2.5 flex flex-wrap gap-1.5">
+          <div className="mt-4 am-actions">
             <Button
-              size="sm"
               variant="primary"
               onClick={() =>
                 openTab({
@@ -333,34 +281,34 @@ function DetailRouter() {
                 })
               }
             >
-              <TerminalSquare size={11} /> {t('tree.openShell')}
+              <TerminalSquare size={16} /> {t('tree.openShell')}
             </Button>
-            <Button size="sm" onClick={() => openDialog({ kind: 'agent', workspaceId: ws.id })}>
-              <Plus size={11} /> {t('tree.addAgent')}
+            <Button onClick={() => openDialog({ kind: 'agent', workspaceId: ws.id })}>
+              <Plus size={16} /> {t('tree.addAgent')}
             </Button>
           </div>
           {Object.keys(ws.env).length > 0 && (
-            <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 font-mono text-[11px]">
+            <dl className="mt-3 grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-x-3 gap-y-0.5 font-mono am-note">
               {Object.entries(ws.env).map(([k, v]) => (
                 <div key={k} className="contents">
-                  <dt className="text-ink-500">{k}</dt>
+                  <dt className="am-faint">{k}</dt>
                   <dd className="truncate text-ink-300">{v}</dd>
                 </div>
               ))}
             </dl>
           )}
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <p className="px-3 py-1.5 text-[11px] font-semibold text-ink-300">
+        <div className="am-surface am-resources">
+          <p className="am-heading">
             {t('panel.agentsCount', { n: wsAgents.length })}
           </p>
           {wsAgents.map((a) => (
             <button
               key={a.id}
               onClick={() => useAppStore.getState().select({ kind: 'agent', id: a.id })}
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11px] hover:bg-ink-850 touch:py-3 touch:text-xs"
+              className="am-link"
             >
-              <Bot size={12} className="text-ink-500" />
+              <Bot size={17} className="am-faint" />
               <span className="min-w-0 flex-1 truncate text-ink-200">{a.name}</span>
               {a.attention && (
                 <AttentionDot
@@ -383,10 +331,11 @@ function DetailRouter() {
               >
                 {agentActivityLabel(t, a)}
               </Badge>
+              <ChevronRight size={16} />
             </button>
           ))}
           {!wsAgents.length && (
-            <p className="px-3 py-2 text-[11px] text-ink-600">{t('panel.noAgentsHere')}</p>
+            <p className="px-3 py-2 am-note am-faint">{t('panel.noAgentsHere')}</p>
           )}
         </div>
       </div>
@@ -398,22 +347,22 @@ function DetailRouter() {
     if (!project) return <Empty title={t('panel.projectNotFound')} />
     const wss = snapshot.workspaces.filter((w) => w.projectId === project.id)
     return (
-      <div className="flex h-full flex-col">
-        <div className="border-b hairline px-3 py-3">
-          <h3 className="truncate text-sm font-semibold text-ink-100">{project.name}</h3>
+      <div className="am-columns">
+        <div className="am-surface am-summary">
+          <h3 className="am-name"><Folder size={19} />{project.name}</h3>
           {project.description && (
-            <p className="mt-1 text-[11px] leading-relaxed text-ink-400">{project.description}</p>
+            <p className="mt-1 am-note leading-relaxed text-ink-400">{project.description}</p>
           )}
           <Button
-            size="sm"
-            className="mt-2.5"
+            variant="primary"
+            className="mt-4"
             onClick={() => openDialog({ kind: 'workspace', projectId: project.id })}
           >
-            <Plus size={11} /> {t('tree.addWorkspace')}
+            <Plus size={16} /> {t('tree.addWorkspace')}
           </Button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <p className="px-3 py-1.5 text-[11px] font-semibold text-ink-300">
+        <div className="am-surface am-resources">
+          <p className="am-heading">
             {t('panel.workspacesCount', { n: wss.length })}
           </p>
           {wss.map((w) => {
@@ -422,10 +371,12 @@ function DetailRouter() {
               <button
                 key={w.id}
                 onClick={() => useAppStore.getState().select({ kind: 'workspace', id: w.id })}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[11px] hover:bg-ink-850 touch:py-3 touch:text-xs"
+                className="am-link"
               >
+                <FolderOpen size={17} className="am-faint" />
                 <span className="min-w-0 flex-1 truncate text-ink-200">{w.name}</span>
-                <span className="truncate text-ink-600">{server?.name ?? t('common.none')}</span>
+                <span className="am-note max-w-[40%] truncate am-faint">{server?.name ?? t('common.none')}</span>
+                <ChevronRight size={16} />
               </button>
             )
           })}

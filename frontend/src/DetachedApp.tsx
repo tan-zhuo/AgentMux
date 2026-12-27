@@ -1,7 +1,9 @@
 import { Window } from '@wailsio/runtime'
 import clsx from 'clsx'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { ConfirmDialog } from './components/ConfirmDialog'
 import { ContextMenu } from './components/ContextMenu'
+import { DesktopPane } from './components/DesktopPane'
 import { EditorPane } from './components/EditorPane'
 import { FileBrowser } from './components/FileBrowser'
 import { TerminalPane } from './components/TerminalPane'
@@ -11,6 +13,7 @@ import { Empty } from './components/ui'
 import { errText, on, terminal as termApi, windows } from './lib/api'
 import type { Agent, DetachedTab } from './lib/types'
 import { useAppStore, type Tab } from './store/useAppStore'
+import { confirmAction } from './store/useConfirm'
 import { useI18n, useT } from './store/useI18n'
 import { useTheme } from './store/useTheme'
 
@@ -31,12 +34,13 @@ export function DetachedApp({ token }: { token: string }) {
   const initTheme = useTheme((s) => s.init)
   const initI18n = useI18n((s) => s.init)
   const t = useT()
-  const [tab, setTab] = useState<Tab | null>(null)
+  const tab = useAppStore(s => s.tabs[0])
+  const claim = useRef<Promise<DetachedTab> | null>(null)
   const [error, setError] = useState('')
   const [focused, setFocused] = useState(true)
 
   useEffect(() => {
-    useAppStore.setState({ detached: true })
+    useAppStore.setState({ detached: true, overview: false })
     void initTheme()
     void initI18n()
   }, [initTheme, initI18n])
@@ -64,11 +68,12 @@ export function DetachedApp({ token }: { token: string }) {
 
   useEffect(() => {
     let cancelled = false
-    windows
-      .claim(token)
+    // Claim tokens are single-use, even when StrictMode replays this effect.
+    claim.current ??= windows.claim(token)
+    claim.current
       .then((d: DetachedTab) => {
         if (cancelled) return
-        setTab({
+        const adopted: Tab = {
           id: `detached-${token}`,
           title: d.title || 'Terminal',
           kind: d.kind,
@@ -79,7 +84,9 @@ export function DetachedApp({ token }: { token: string }) {
           command: d.command,
           adoptShellId: d.shellId || undefined,
           status: 'pending',
-        })
+        }
+        useAppStore.setState({ tabs: [adopted], activeTabId: adopted.id, paneIds: [adopted.id] })
+        void useAppStore.getState().refreshSnapshot().catch(e => useAppStore.getState().toast('error', errText(e)))
       })
       .catch((e) => !cancelled && setError(errText(e)))
     return () => {
@@ -116,35 +123,35 @@ export function DetachedApp({ token }: { token: string }) {
     })
   }, [tab?.id, tab?.agentId])
 
-  // The pane reports its state through the shared store, so mirror it back.
-  const stored = useAppStore((s) => s.tabs.find((t) => t.id === tab?.id))
-  useEffect(() => {
-    if (!tab) return
-    const exists = useAppStore.getState().tabs.some((t) => t.id === tab.id)
-    if (!exists) {
-      useAppStore.setState((s) => ({ tabs: [...s.tabs, tab], activeTabId: tab.id }))
-    }
-  }, [tab])
-
-  const live = stored ?? tab
+  const live = tab
+  async function closeWindow() {
+    if (live?.dirty && !(await confirmAction({
+      title: t('tab.closeUnsaved.title', { name: live.title.replace(/ •$/, '') }),
+      message: t('tab.closeUnsaved.message'),
+      tone: 'warning',
+      confirmLabel: t('tab.closeUnsaved.discard'),
+      cancelLabel: t('tab.closeUnsaved.keepEditing'),
+    }))) return
+    await Window.Close()
+  }
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden bg-ink-900">
-      <header className="drag-region material-bar flex h-[38px] shrink-0 items-center gap-3 border-b hairline pr-2 pl-3 select-none">
+    <div className="desk flex h-full w-full flex-col overflow-hidden">
+      <header className="drag-region am-detached-header">
         <div className="no-drag-region flex items-center gap-2">
-          <TrafficLight kind="close" focused={focused} onClick={() => void Window.Close()} />
+          <TrafficLight kind="close" focused={focused} onClick={() => void closeWindow()} />
           <TrafficLight kind="minimise" focused={focused} onClick={() => void Window.Minimise()} />
           <TrafficLight kind="zoom" focused={focused} onClick={() => void Window.ToggleMaximise()} />
         </div>
         <span
           className={clsx(
-            'ml-2 truncate text-xs font-medium',
+            'ml-2 truncate text-sm font-medium',
             focused ? 'text-ink-100' : 'text-ink-500',
           )}
         >
           {live?.title ?? 'AgentMux'}
         </span>
-        <span className="ml-auto text-[10px] text-ink-600">{t('detached.badge')}</span>
+        <span className="ml-auto text-xs text-ink-300">{t('detached.badge')}</span>
       </header>
 
       <div className="relative min-h-0 flex-1">
@@ -154,6 +161,8 @@ export function DetachedApp({ token }: { token: string }) {
           <Empty title={t('detached.opening')} hint={t('detached.opening.hint')} />
         ) : live.kind === 'files' ? (
           <FileBrowser tab={live} />
+        ) : live.kind === 'desktop' ? (
+          <DesktopPane tab={live} />
         ) : live.kind === 'editor' ? (
           <EditorPane tab={live} active />
         ) : (
@@ -163,6 +172,7 @@ export function DetachedApp({ token }: { token: string }) {
 
       <TerminalTextSheet />
       <ContextMenu />
+      <ConfirmDialog />
       <Toasts />
     </div>
   )

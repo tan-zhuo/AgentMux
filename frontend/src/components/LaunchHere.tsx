@@ -1,13 +1,12 @@
-import clsx from 'clsx'
-import { Bot, Rocket, X } from 'lucide-react'
+import { Minus, Plus, Rocket, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { agents as agentApi, errText, toolkit } from '../lib/api'
 import type { AgentChoice, QuickLaunch } from '../lib/types'
 import { useAppStore } from '../store/useAppStore'
 import { useT } from '../store/useI18n'
-import { Button, iconButtonClass, inputClass } from './ui'
+import { CliMark } from './desktop/CliMark'
+import './fileViews.css'
 
-const PANEL_W = 360
 const MAX_BATCH = 50
 interface Attempt { id: string; command: string; result?: QuickLaunch; error?: string }
 
@@ -29,11 +28,9 @@ function loadAttempts(key: string): Attempt[] {
 }
 
 /** Batch creation stays beside the folder; opening a terminal is a separate action. */
-export function AgentPicker({ serverId, dir, x, y, onClose, onLaunched }: {
+export function AgentPicker({ serverId, dir, onClose, onLaunched }: {
   serverId: string
   dir: string
-  x: number
-  y: number
   onClose: () => void
   onLaunched: (result: QuickLaunch) => void
 }) {
@@ -46,8 +43,7 @@ export function AgentPicker({ serverId, dir, x, y, onClose, onLaunched }: {
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
   const [cursor, setCursor] = useState(0)
-  const boxRef = useRef<HTMLDivElement | null>(null)
-  const [pos, setPos] = useState({ left: x, top: y })
+  const boxRef = useRef<HTMLDialogElement | null>(null)
   const key = `agentmux.launches:${JSON.stringify([serverId, dir])}`
   const [attempts, setAttempts] = useState<Attempt[]>(() => loadAttempts(key))
   const attemptsRef = useRef(attempts)
@@ -67,13 +63,11 @@ export function AgentPicker({ serverId, dir, x, y, onClose, onLaunched }: {
   }, [])
 
   useLayoutEffect(() => {
-    const el = boxRef.current
-    const pad = 8
-    setPos({
-      left: Math.max(pad, Math.min(x, window.innerWidth - (el?.offsetWidth ?? PANEL_W) - pad)),
-      top: Math.max(pad, Math.min(y, window.innerHeight - (el?.offsetHeight ?? 260) - pad)),
-    })
-  }, [x, y, choices, attempts])
+    const el = boxRef.current!
+    el.showModal()
+    el.focus()
+    return () => el.close()
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -82,27 +76,6 @@ export function AgentPicker({ serverId, dir, x, y, onClose, onLaunched }: {
       .catch(() => !cancelled && setChoices([]))
     return () => { cancelled = true }
   }, [serverId])
-
-  useEffect(() => {
-    const before = document.activeElement as HTMLElement | null
-    boxRef.current?.focus()
-    return () => { if (before && document.contains(before)) before.focus() }
-  }, [])
-
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      if (!busyRef.current && boxRef.current && !boxRef.current.contains(e.target as Node)) onClose()
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busyRef.current) onClose()
-    }
-    document.addEventListener('mousedown', onDown)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onDown)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [onClose])
 
   async function run(items: Attempt[]) {
     if (busyRef.current) return
@@ -147,86 +120,79 @@ export function AgentPicker({ serverId, dir, x, y, onClose, onLaunched }: {
   const list = choices ?? []
   const retryable = attempts.filter((a) => !a.result || a.result.state === 'pending')
   return (
-    <div ref={boxRef} role="dialog" aria-label={t('launch.title', { folder })}
-      style={{ left: pos.left, top: pos.top, width: PANEL_W, maxWidth: 'calc(100vw - 16px)', maxHeight: 'calc(100dvh - 16px)' }}
-      onKeyDown={(e) => {
-        if (e.target !== e.currentTarget) return
-        if (e.key === 'ArrowDown') { e.preventDefault(); setCursor((c) => Math.min(c + 1, list.length - 1)) }
-        else if (e.key === 'ArrowUp') { e.preventDefault(); setCursor((c) => Math.max(c - 1, 0)) }
-        else if (e.key === 'Enter') { e.preventDefault(); if (list[cursor]) launch(list[cursor].command) }
-      }} tabIndex={-1}
-      className="fixed z-50 flex flex-col overflow-hidden rounded-card border hairline bg-ink-850 shadow-2xl outline-none">
-      <div className="flex shrink-0 items-start justify-between gap-2 border-b hairline px-3 py-2">
-        <div className="min-w-0">
-          <p className="text-xs font-semibold text-ink-100">{t('launch.title', { folder })}</p>
-          <p className="mt-0.5 truncate font-mono text-[10.5px] text-ink-500" title={dir}>{dir}</p>
-          <p className="mt-1 text-[10.5px] text-ink-500">{t('launch.backgroundHint')}</p>
-        </div>
-        <button disabled={busy} onClick={onClose} aria-label={t('common.close')}
-          className={clsx(iconButtonClass, 'text-ink-500 hover:bg-ink-800 disabled:opacity-40')}><X size={12} /></button>
-      </div>
-      <div className="min-h-0 overflow-y-auto">
-        <label className="flex items-center gap-2 border-b hairline px-3 py-2 text-xs text-ink-300">
-          {t('launch.quantity')}
-          <input aria-label={t('launch.quantity')} type="number" min={1} max={MAX_BATCH} value={count} disabled={busy}
-            onChange={(e) => setCount(Math.max(1, Math.min(MAX_BATCH, Number(e.target.value) || 1)))}
-            className={clsx(inputClass, 'w-20')} />
-        </label>
-        <div className="py-1">
-          {choices === null && <p className="px-3 py-2 text-[11px] text-ink-500">{t('launch.detecting')}</p>}
-          {choices?.length === 0 && <p className="px-3 py-2 text-[11px] text-ink-500">{t('launch.none')}</p>}
-          {list.map((c, i) => (
-            <button key={c.id} disabled={busy} onMouseEnter={() => setCursor(i)} onClick={() => launch(c.command)}
-              className={clsx('flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs disabled:opacity-50', i === cursor ? 'bg-accent text-white' : 'text-ink-200 hover:bg-ink-800')}>
-              <Bot size={13} className="shrink-0" /><span className="min-w-0 flex-1 truncate">{c.name}</span>
-              <span className="font-mono text-[10.5px] opacity-70">{c.command}</span>
-            </button>
-          ))}
-        </div>
-        <div className="border-t hairline px-3 py-2">
-          <label className="mb-1 block text-[10.5px] text-ink-500">{t('launch.other')}</label>
-          <div className="flex gap-1.5">
-            <input value={custom} disabled={busy} onChange={(e) => setCustom(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') launch(custom) }} placeholder="claude" className={clsx(inputClass, 'font-mono')} />
-            <Button size="sm" variant="primary" disabled={busy || !custom.trim()} onClick={() => launch(custom)}>{t('launch.run')}</Button>
+    <dialog className="fv-launch" ref={boxRef} aria-label={t('launch.title', { folder })}
+      onCancel={e => { e.preventDefault(); if (!busy) onClose() }}
+      onClose={e => {
+        if (e.currentTarget.open) return
+        // Android Back calls close() directly, bypassing the cancel event.
+        if (busyRef.current) e.currentTarget.showModal()
+        else onClose()
+      }}
+      onClick={e => { if (!busy && e.target === e.currentTarget) onClose() }}
+      onKeyDown={e => {
+        if (e.target !== e.currentTarget || !list.length || busy) return
+        if (e.key === 'ArrowDown') { e.preventDefault(); setCursor(c => Math.min(c + 1, list.length - 1)) }
+        if (e.key === 'ArrowUp') { e.preventDefault(); setCursor(c => Math.max(c - 1, 0)) }
+        if (e.key === 'Enter' && list[cursor]) { e.preventDefault(); launch(list[cursor].command) }
+      }}>
+      <div className="fv-launch-card">
+        <header className="fv-titlebar">
+          <span className="fv-glyph" data-kind="folder"><Rocket size={19} /></span>
+          <div className="fv-name">
+            <strong className="truncate">{t('launch.title', { folder })}</strong>
+            <small className="truncate" title={dir}>{dir}</small>
           </div>
-          {lastCommand && <Button size="sm" disabled={busy} onClick={() => launch(lastCommand)} className="mt-2">{t('launch.repeat')}</Button>}
-        </div>
-        {!!attempts.length && <div className="border-t hairline px-3 py-2" aria-live="polite">
-          <div className="mb-2 flex items-center justify-between gap-2 text-xs text-ink-300">
-            <span>{busy ? t('launch.creating') : t('launch.results')}</span>
-            {!!retryable.length && <Button size="sm" disabled={busy} onClick={() => void run(retryable)}>{t('launch.retry')}</Button>}
+          <button className="fv-icon" disabled={busy} onClick={onClose} aria-label={t('common.close')}><X size={18} /></button>
+        </header>
+        <div className="fv-launch-scroll">
+          <div className="fv-quantity">
+            <strong>{t('launch.quantity')}</strong>
+            <button className="fv-icon" disabled={busy || count <= 1} aria-label={t('launch.quantity') + ' −'}
+              onClick={() => setCount(count - 1)}><Minus size={17} /></button>
+            <input aria-label={t('launch.quantity')} type="number" min={1} max={MAX_BATCH} value={count} disabled={busy}
+              onChange={e => setCount(Math.min(MAX_BATCH, Math.max(1, Math.trunc(Number(e.target.value)) || 1)))} />
+            <button className="fv-icon" disabled={busy || count >= MAX_BATCH} aria-label={t('launch.quantity') + ' +'}
+              onClick={() => setCount(count + 1)}><Plus size={17} /></button>
           </div>
-          {attempts.slice().reverse().map((a) => <div key={a.id} className="border-t hairline py-2 text-xs">
-            <div className="flex items-center gap-2">
-              <span className="min-w-0 flex-1 truncate text-ink-200" title={a.result?.name ?? a.command}>{a.result?.name || a.command}</span>
-              <span className="text-[10px] text-ink-500">{t(a.result?.state === 'started' ? 'launch.state.started' : a.result?.state === 'uncertain' ? 'launch.state.uncertain' : 'launch.state.pending')}</span>
-              {a.result && (a.result.createdSession || a.result.state !== 'pending') && <Button size="sm" disabled={busy} onClick={() => { onClose(); onLaunched(a.result!) }}>{t('launch.open')}</Button>}
+          <p className="fv-note">{t('launch.backgroundHint')}</p>
+          <div className="fv-choices">
+            {choices === null && <p className="fv-note">{t('launch.detecting')}</p>}
+            {choices?.length === 0 && <p className="fv-note">{t('launch.none')}</p>}
+            {list.map((c, i) => (
+              <button key={c.id} disabled={busy} data-selected={i === cursor}
+                onMouseEnter={() => setCursor(i)} onFocus={() => setCursor(i)} onClick={() => launch(c.command)}>
+                <CliMark cli={c.command} />
+                <span className="min-w-0 flex-1 truncate">{c.name}</span>
+                <code className="truncate">{c.command}</code>
+                <Rocket size={16} />
+              </button>
+            ))}
+          </div>
+          <strong>{t('launch.other')}</strong>
+          <div className="fv-custom">
+            <input value={custom} aria-label={t('launch.other')} disabled={busy} onChange={e => setCustom(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) launch(custom) }} placeholder="claude" />
+            <button className="fv-btn fv-primary" disabled={busy || !custom.trim()} onClick={() => launch(custom)}>{t('launch.run')}</button>
+          </div>
+          {lastCommand && <button className="fv-btn" disabled={busy} onClick={() => launch(lastCommand)}>{t('launch.repeat')}</button>}
+          {!!attempts.length && <div className="fv-results" aria-live="polite">
+            <div>
+              <strong className="flex-1">{busy ? t('launch.creating') : t('launch.results')}</strong>
+              {!!retryable.length && <button className="fv-btn" disabled={busy} onClick={() => void run(retryable)}>{t('launch.retry')}</button>}
             </div>
-            {a.error && <p className="mt-1 break-words text-danger">{a.error}</p>}
-            {a.result?.state === 'uncertain' && <p className="mt-1 text-ink-400">{t('launch.uncertainHint')}</p>}
-          </div>)}
-        </div>}
+            {attempts.slice().reverse().map(a => <section key={a.id}>
+              <div>
+                <span className="min-w-0 flex-1 truncate" title={a.result?.name ?? a.command}>{a.result?.name || a.command}</span>
+                <span data-status={a.result?.state ?? 'pending'}>{t(a.result?.state === 'started' ? 'launch.state.started' : a.result?.state === 'uncertain' ? 'launch.state.uncertain' : 'launch.state.pending')}</span>
+                {a.result && (a.result.createdSession || a.result.state !== 'pending') &&
+                  <button className="fv-btn" disabled={busy} onClick={() => { onClose(); onLaunched(a.result!) }}>{t('launch.open')}</button>}
+              </div>
+              {a.error && <p className="fv-error">{a.error}</p>}
+              {a.result?.state === 'uncertain' && <p className="fv-note">{t('launch.uncertainHint')}</p>}
+            </section>)}
+          </div>}
+        </div>
       </div>
-    </div>
+    </dialog>
   )
-}
-
-export function LaunchHere({ serverId, dir, onLaunched }: {
-  serverId: string; dir: string; onLaunched: (result: QuickLaunch) => void
-}) {
-  const t = useT()
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null)
-  const anchorRef = useRef<HTMLSpanElement | null>(null)
-  const folder = dir.replaceAll('\\', '/').split('/').filter(Boolean).pop() || dir
-  return <>
-    <span ref={anchorRef} onMouseDown={(e) => e.stopPropagation()}>
-      <Button size="sm" variant="primary" onClick={() => {
-        if (at) { setAt(null); return }
-        const r = anchorRef.current?.getBoundingClientRect()
-        setAt({ x: (r?.right ?? PANEL_W) - PANEL_W, y: (r?.bottom ?? 0) + 4 })
-      }} title={t('launch.here.title', { folder })}><Rocket size={11} /> {t('launch.here')}</Button>
-    </span>
-    {at && <AgentPicker key={`${serverId}:${dir}`} serverId={serverId} dir={dir} x={at.x} y={at.y} onClose={() => setAt(null)} onLaunched={onLaunched} />}
-  </>
 }

@@ -1,11 +1,11 @@
-import { Bot, RefreshCw, Server, Settings, ShieldAlert } from 'lucide-react'
+import { Bot, Command, RefreshCw, Server, Settings, ShieldAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { agents as agentApi, errText } from '../lib/api'
 import { isDesktopKind } from '../lib/types'
 import { useAppStore } from '../store/useAppStore'
-import { useDialogs } from '../store/useDialogs'
 import { useT } from '../store/useI18n'
-import { Tooltip } from './Tooltip'
+import { openSettings, useDesktopNav } from './desktop/navigation'
+import './desktop/resources.css'
 
 export function StatusBar() {
   const t = useT()
@@ -16,7 +16,7 @@ export function StatusBar() {
   const refreshConnections = useAppStore((s) => s.refreshConnections)
   const toast = useAppStore((s) => s.toast)
   const setPaletteOpen = useAppStore((s) => s.setPaletteOpen)
-  const openDialog = useDialogs((s) => s.open)
+  const focus = useDesktopNav(s => s.focus)
 
   const [lastRefresh, setLastRefresh] = useState(Date.now())
   const [ago, setAgo] = useState(0)
@@ -27,10 +27,10 @@ export function StatusBar() {
     return () => window.clearInterval(t)
   }, [lastRefresh])
 
-  const connected = Object.values(connections).filter((c) => c.connected).length
   // Desktop hosts are not counted: nothing is held open to one between
   // sessions, so counting them would mean the tally never reads full.
-  const reachable = snapshot.servers.filter((s) => !isDesktopKind(s.kind)).length
+  const reachable = snapshot.servers.filter(s => !isDesktopKind(s.kind))
+  const connected = reachable.filter(s => connections[s.id]?.connected).length
   const running = snapshot.agents.filter((a) => a.status === 'running').length
 
   async function refresh() {
@@ -47,58 +47,39 @@ export function StatusBar() {
     }
   }
 
+  const connectionText = t('status.connected', { n: connected, total: reachable.length })
+  const runningText = t('status.running', { n: running, total: snapshot.agents.length })
+
   return (
-    <footer className="material-bar flex h-7 shrink-0 items-center gap-3 border-t hairline px-2.5 text-[11px] text-ink-400">
-      <span className="flex items-center gap-1.5">
-        <Server size={12} className="opacity-60" />
-        {t('status.connected', { n: connected, total: reachable })}
+    <footer className="dr-status">
+      <span title={connectionText}>
+        <Server size={14} data-active={connected > 0} />
+        <span>{connectionText}</span>
       </span>
-      <span className="flex items-center gap-1.5">
-        <Bot size={12} className="opacity-60" />
-        {t('status.running', { n: running, total: snapshot.agents.length })}
+      <span title={runningText}>
+        <Bot size={14} data-active={running > 0} />
+        <span>{runningText}</span>
       </span>
-
-      <span className="flex-1" />
-
-      {diagnostics && !diagnostics.keyLocationOk && (
-        <Tooltip label={t('status.keyInFile.title')}>
-          <button
-            onClick={() => openDialog({ kind: 'settings' })}
-            className="flex items-center gap-1.5 text-warn hover:underline"
-          >
-            <ShieldAlert size={12} /> {t('status.keyInFile')}
+      <div className="dr-utilities">
+        {diagnostics && !diagnostics.keyLocationOk && (
+          <button className="dr-warning" onClick={() => openSettings()}
+            title={t('status.keyInFile.title')} aria-label={t('status.keyInFile.title')}>
+            <ShieldAlert size={14} /><span>{t('status.keyInFile')}</span>
           </button>
-        </Tooltip>
-      )}
-
-      <span className="hidden text-ink-600 sm:inline">{t('status.refreshedAgo', { n: ago })}</span>
-      <Tooltip label={t('status.refreshNow')}>
-        <button
-          onClick={refresh}
-          disabled={busy}
-          className="pressable rounded-control p-1 hover:bg-ink-800 hover:text-ink-100 active:bg-ink-750 touch:relative touch:before:absolute touch:before:-inset-2"
-        >
-          <RefreshCw size={12} className={busy ? 'animate-spin' : undefined} />
+        )}
+        <span className="dr-age">{t('status.refreshedAgo', { n: ago })}</span>
+        <button onClick={refresh} disabled={busy} title={t('status.refreshNow')} aria-label={t('status.refreshNow')}>
+          <RefreshCw size={14} className={busy ? 'animate-spin' : undefined} />
         </button>
-      </Tooltip>
-      <Tooltip label={t('settings.title')}>
-        <button
-          onClick={() => openDialog({ kind: 'settings' })}
-          className="pressable rounded-control p-1 hover:bg-ink-800 hover:text-ink-100 active:bg-ink-750 touch:relative touch:before:absolute touch:before:-inset-2"
-        >
-          <Settings size={12} />
-        </button>
-      </Tooltip>
-      {/* A keyboard hint means nothing where there is no keyboard. */}
-      <Tooltip label={t('nav.palette')}>
-        <button
-          type="button"
-          onClick={() => setPaletteOpen(true)}
-          className="pressable hidden rounded-control px-1 py-0.5 text-ink-600 hover:bg-ink-800 hover:text-ink-300 active:bg-ink-750 sm:inline-flex touch:relative touch:before:absolute touch:before:-inset-x-1 touch:before:-inset-y-2"
-        >
-          ⌘K
-        </button>
-      </Tooltip>
+        {focus && <>
+          <button onClick={() => openSettings()} title={t('settings.title')} aria-label={t('settings.title')}>
+            <Settings size={14} />
+          </button>
+          <button onClick={() => setPaletteOpen(true)} title={t('nav.palette')} aria-label={t('nav.palette')}>
+            <Command size={14} />
+          </button>
+        </>}
+      </div>
     </footer>
   )
 }

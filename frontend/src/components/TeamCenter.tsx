@@ -1,25 +1,27 @@
 import clsx from 'clsx'
 import {
-  ArrowDown, ArrowRight, ArrowUp, Check, CheckCircle2, ChevronDown, CircleAlert,
-  CodeXml, Copy, Download, GitBranch, History, Layers, ListChecks, LoaderCircle, Menu, Network,
-  Play, Plus, RotateCcw, Server, ShieldCheck, Sparkle, Sparkles, Square,
-  Terminal, Users, Waypoints, X,
+  ArrowLeft, ArrowRight, Check, CheckCircle2, ChevronRight, CircleAlert, Copy, Download,
+  History, LoaderCircle, Play, Plus, RotateCcw, ShieldCheck, Sparkles, Square, X,
+  Clock, FileDiff, FileText, GitBranch, LockKeyhole, Pencil,
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { errText, on, orch, teams } from '../lib/api'
-import type { Task } from '../lib/overview'
+import type { OrchConfig } from '../lib/types'
+import { ORCH_CONFIG_CHANGED, changeOrchestration, confirmExecution, confirmStop } from '../lib/teamControl'
+import { cliName, type Task } from '../lib/overview'
 import {
-  assignment, canPlan, eligible, reuseTeam,
-  type Assignment, type TaskStatus, type TeamInfo, type TeamMember, type TeamRequest,
-  type TeamRun, type TeamStatus, type TeamTask,
+  assignmentsFor, canPlan, eligible, hasReview, initialTeam, reuseTeam,
+  type Assignment, type AssignmentDrafts, type TaskStatus, type TeamInfo, type TeamRequest,
+  type TeamRun, type TeamStatus,
 } from '../lib/team'
 import { useFmt, useT } from '../store/useI18n'
-
-const workflows = [
-  ['review', 'reviewMode', 'reviewHint', Network],
-  ['parallel', 'parallel', 'parallelHint', Layers],
-  ['pipeline', 'pipeline', 'pipelineHint', Waypoints],
-] as const
+import { Button, textareaClass } from './ui'
+import { CliMark } from './desktop/CliMark'
+import { TeamPower, RunNotice } from './desktop/TeamControls'
+import { TeamFlow } from './desktop/TeamFlow'
+import { TeamSetup } from './desktop/TeamSetup'
+import { PhoneTeam } from './phone/PhoneTeam'
+import './desktop/team.css'
 
 function Status({ status }: { status: TeamStatus | TaskStatus }) {
   const t = useT()
@@ -39,162 +41,27 @@ function Status({ status }: { status: TeamStatus | TaskStatus }) {
   )
 }
 
-function AgentIcon({ cli }: { cli?: string }) {
-  const Icon = cli === 'codex' ? CodeXml : cli === 'gemini' ? Sparkle : Terminal
-  return (
-    <span className={clsx('grid size-9 shrink-0 place-items-center rounded-[10px] border border-current/15 bg-current/10',
-      cli === 'claude' ? 'text-warn' : cli === 'gemini' ? 'text-ok' : 'text-accent')}>
-      <Icon size={20} />
-    </span>
-  )
-}
-
-function blank(choices: Task[]): TeamRequest {
-  const project = choices[0]?.project.id
-  const same = choices.filter((a) => a.project.id === project)
-  // Never silently include a different project in the initial selection.
-  const members = (same.length <= 3 ? same : []).map((a) => ({ agentId: a.agent.id, role: '' }))
-  while (members.length < 2) members.push({ agentId: '', role: '' })
-  return { goal: '', mode: 'review', planner: members[0].agentId || 'manual', git: false, members }
-}
-
-interface SetupProps {
-  choices: Task[]
-  request: TeamRequest
-  update: (request: TeamRequest) => void
-  prepare: () => void
-  busy: boolean
-  enabled: boolean
-  create: () => void
-  createLabel: string
-}
-
-function Setup({ choices, request, update, prepare, enabled, busy, create, createLabel }: SetupProps) {
-  const t = useT()
-  const { members, goal, mode, git, planner } = request
-  const selected = members.map((m) => choices.find((a) => a.agent.id === m.agentId))
-  const duplicate = selected.some((a, i) => a && selected.slice(0, i).some((b) =>
-    b?.host.id === a.host.id && a.workspace.remotePath === b.workspace.remotePath))
-  function setMembers(next: TeamMember[]) {
-    const valid = ['manual', 'ollama'].includes(planner) || next.some((m) => m.agentId === planner)
-    update({ ...request, members: next, planner: valid ? planner : next[0].agentId || 'manual' })
-  }
-  function move(index: number, delta: number) {
-    const next = [...members]
-    next.splice(index + delta, 0, ...next.splice(index, 1))
-    setMembers(next)
-  }
-  return (
-    <div className="team-layout">
-      <div className="min-w-0 space-y-4">
-        <section className="team-panel">
-          <label className="team-heading" htmlFor="team-goal"><ListChecks size={20} />{t('team.goal')}</label>
-          <textarea className="team-input mt-3 min-h-28" id="team-goal" maxLength={4000}
-            value={goal} onChange={(e) => update({ ...request, goal: e.target.value })} placeholder={t('team.placeholder')} />
-          <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-            <label htmlFor="team-planner" className="flex items-center gap-2 font-medium"><Sparkles size={18} className="text-accent" />{t('team.coordinator')}</label>
-            <select id="team-planner" className="team-input min-w-0 flex-1 basis-44" value={planner}
-              onChange={(e) => update({ ...request, planner: e.target.value })}>
-              {selected.map((a) => a && <option key={a.agent.id} value={a.agent.id}>{a.agent.name} · {a.host.name}</option>)}
-              <option value="ollama">Ollama</option>
-              <option value="manual">{t('team.manual')}</option>
-            </select>
-          </div>
-          {planner !== 'manual' && <p className="team-note mt-3">{t('team.planHint')}</p>}
-        </section>
-        <section className="team-panel">
-          <div className="flex items-center justify-between gap-1">
-            <h2 className="team-heading"><Users size={20} />{t('team.members')} <span className="overview-count">{selected.filter(Boolean).length}</span></h2>
-            <button className="team-link" disabled={members.length >= Math.min(choices.length, 12)}
-              onClick={() => setMembers([...members, { agentId: '', role: '' }])}><Plus size={16} />{t('team.add')}</button>
-          </div>
-          <div className="divide-y divide-ink-100/10">
-            {members.map((m, i) => {
-              const a = selected[i]
-              const change = (patch: Partial<TeamMember>) => setMembers(members.map((item, j) => j === i ? { ...item, ...patch } : item))
-              return (
-                <div className="flex items-start gap-2 py-3.5 md:gap-3" key={i}>
-                  <div className="hidden pt-1 sm:block"><AgentIcon cli={a?.agent.command.trim()} /></div>
-                  <div className="min-w-0 flex-1">
-                    <div className="grid gap-2 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-                      <select aria-label={t('team.select') + ' ' + (i + 1)} className="team-input" value={a?.agent.id ?? ''}
-                        onChange={(e) => change({ agentId: e.target.value })}>
-                        <option value="">{t('team.select')}</option>
-                        {choices.map(({ agent, cli, host }) =>
-                          <option key={agent.id} value={agent.id} disabled={members.some((other) => other !== m && other.agentId === agent.id)}>
-                            {agent.name} · {agent.name.toLowerCase().includes(agent.command.trim()) ? host.name : cli + ' · ' + host.name}
-                          </option>)}
-                      </select>
-                      <input aria-label={t('team.role') + ' ' + (i + 1)} className="team-input" maxLength={120}
-                        placeholder={t('team.roleHint')} value={m.role} onChange={(e) => change({ role: e.target.value })} />
-                    </div>
-                    {a && <div className="team-note mt-2 flex min-w-0 items-center gap-1.5">
-                      <Server size={13} className="shrink-0" /><span className="truncate" title={a.workspace.remotePath}>{a.project.name} · {a.cli} · {a.workspace.remotePath}</span>
-                    </div>}
-                  </div>
-                  <div className="flex flex-col items-center sm:w-16">
-                    {members.length > 2 && <button className="team-icon" aria-label={t('team.remove') + ' ' + (i + 1)} onClick={() => setMembers(members.filter((_, j) => j !== i))}><X size={17} /></button>}
-                    <div className="flex max-sm:flex-col">
-                      {i > 0 && <button className="team-icon" aria-label={t('team.moveUp') + ' ' + (i + 1)} onClick={() => move(i, -1)}><ArrowUp size={15} /></button>}
-                      {i < members.length - 1 && <button className="team-icon" aria-label={t('team.moveDown') + ' ' + (i + 1)} onClick={() => move(i, 1)}><ArrowDown size={15} /></button>}
-                    </div>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-          <p className="team-note">{t('team.eligible')}</p>
-          {choices.length < 2 && <button className="team-link mt-1" onClick={create}><Plus size={16} />{createLabel}</button>}
-        </section>
-      </div>
-      <section className="team-panel min-w-0 space-y-4">
-        <h2 className="team-heading"><Network size={20} />{t('team.mode')}</h2>
-        <div className="space-y-2">
-          {workflows.map(([key, label, hint, Icon]) => (
-            <button key={key} className="team-mode" aria-pressed={mode === key} onClick={() => update({ ...request, mode: key })}>
-              <Icon size={20} className="mt-0.5 shrink-0 text-accent" />
-              <span className="flex-1">
-                <span className="block font-semibold">{t(`team.${label}`)}</span>
-                <span className="team-note mt-1 block">{t(`team.${hint}`)}</span>
-              </span>
-              {mode === key && <CheckCircle2 size={17} className="shrink-0 text-accent" />}
-            </button>
-          ))}
-        </div>
-        <div className="border-t border-ink-100/10 pt-4">
-          <label className="flex cursor-pointer items-center gap-2 font-semibold">
-            <GitBranch size={18} className="text-accent" />{t('team.git')}
-            <input className="ml-auto size-5 accent-accent" type="checkbox" checked={git} onChange={(e) => update({ ...request, git: e.target.checked })} />
-          </label>
-          <p className="team-note mt-2">{t(git ? 'team.gitHint' : 'team.directHint')}</p>
-          {!git && duplicate && <p className="mt-2 text-sm text-warn">{t('team.parallelConflict')}</p>}
-        </div>
-        {selected.filter(Boolean).length < 2 && <p className="text-sm text-warn">{t('team.selectTwo')}</p>}
-        <button className="team-primary w-full" disabled={busy || !enabled || !canPlan(request, choices)} onClick={prepare}>
-          {busy ? <LoaderCircle className="animate-spin" size={17} /> : <Sparkles size={17} />}
-          {t(busy ? 'team.planning' : planner === 'manual' ? 'team.prepare' : 'team.generate')}
-          {!busy && <ArrowRight size={16} />}
-        </button>
-      </section>
-    </div>
-  )
-}
-
-type Action = (job: () => Promise<TeamRun>, planning?: boolean) => void
+type Action = (job: () => Promise<TeamRun>, planner?: string) => void
 
 function Patch({ run, number }: { run: TeamRun; number: number }) {
   const t = useT()
-  const [diff, setDiff] = useState('')
+  const [diff, setDiff] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   async function load() {
+    if (loading) return
+    setLoading(true)
     setError('')
     try {
       setDiff(await teams.patch(run, number))
     } catch (e) {
       setError(errText(e))
+    } finally {
+      setLoading(false)
     }
   }
   function download() {
+    if (!diff) return
     const url = URL.createObjectURL(new Blob([diff], { type: 'text/plain;charset=utf-8' }))
     const link = document.createElement('a')
     link.href = url
@@ -205,215 +72,322 @@ function Patch({ run, number }: { run: TeamRun; number: number }) {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
   return (
-    <details className="mt-2" onToggle={(e) => { if (e.currentTarget.open && !diff) void load() }}>
-      <summary className="cursor-pointer text-sm font-medium text-accent">
-        {t('team.patch')} · {run.tasks[number - 1].patchBytes} B
+    <details className="tm-fold" onToggle={e => { if (e.currentTarget.open && diff == null) void load() }}>
+      <summary>
+        <FileDiff size={17} />{t('team.patch')}
+        <small>{run.tasks[number - 1].patchBytes} B</small><ChevronRight size={17} />
       </summary>
-      {error ? <p role="alert" className="text-danger">{error}</p> : diff ? <>
-        <pre className="mt-2 max-h-80 overflow-auto rounded-control bg-ink-900/80 p-3 text-[13px] select-text">{diff}</pre>
-        <button className="team-link" onClick={download}><Download size={15} />{t('files.menu.download')}</button>
-      </> : t('common.loading')}
+      {error ? <div role="alert" className="tm-failure">
+        <p>{error}</p>
+        <Button onClick={load}><RotateCcw size={16} />{t('common.retry')}</Button>
+      </div> : diff != null ? <>
+        <pre className="tm-diff" tabIndex={0} aria-label={t('team.patch')}>{diff}</pre>
+        <Button disabled={!diff} onClick={download}><Download size={16} />{t('files.menu.download')}</Button>
+      </> : <p className="team-note">{t('common.loading')}</p>}
     </details>
   )
 }
 
-
-function Report({ task, retry, busy }: { task: TeamTask; retry?: (feedback: string) => void; busy: boolean }) {
+function TaskReport({ run, index, act, busy }: { run: TeamRun; index: number; act: Action; busy: boolean }) {
   const t = useT()
   const fmt = useFmt()
-  const [feedback, setFeedback] = useState('')
+  const task = run.tasks[index]
+  const canRetry = ['review', 'failed', 'cancelled'].includes(run.status) && task.status !== 'blocked'
+  const Permission = task.readOnly ? LockKeyhole : Pencil
   return (
-    <>
-      <div className="team-note mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span>{t(task.readOnly ? 'team.readOnly' : 'team.write')}</span>
-        <span>{task.dependsOn.length ? t('team.depends') + ' ' + task.dependsOn.map((d) => '#' + d).join(', ') : t('team.independent')}</span>
+    <div className="tm-report">
+      <div className="tm-meta">
+        <span><Permission size={14} />{t(task.readOnly ? 'team.readOnly' : 'team.write')}</span>
+        <span><GitBranch size={14} />{task.dependsOn.length
+          ? t('team.depends') + ' ' + task.dependsOn.map(d => '#' + d).join(', ')
+          : t('team.independent')}</span>
         {!!task.attempt && <span>{t('team.attempt', { n: task.attempt })}</span>}
-        {!!task.startedAt && <span>{fmt.time(task.startedAt)}{task.endedAt ? ' – ' + fmt.time(task.endedAt) : ''}</span>}
+        {!!task.startedAt && <span><Clock size={14} />{fmt.time(task.startedAt)}{task.endedAt ? ' – ' + fmt.time(task.endedAt) : ''}</span>}
       </div>
-      <p className="mt-2 whitespace-pre-wrap text-ink-200">{task.instruction}</p>
-      {task.feedback && <p className="mt-1 whitespace-pre-wrap text-accent">{task.feedback}</p>}
-      {task.result && <div className="mt-3 rounded-control bg-ink-100/5 p-3">
-        <h4 className="mb-1 text-xs font-semibold text-ink-300">{t('team.result')}</h4>
-        <p className="max-h-80 overflow-auto whitespace-pre-wrap leading-relaxed select-text">{task.result}</p>
+      <div className="tm-brief">
+        <h4>{t('team.instruction')}</h4>
+        <p>{task.instruction}</p>
+        {task.feedback && <><h4>{t('team.feedback')}</h4><p>{task.feedback}</p></>}
+      </div>
+      {task.result && <section className="tm-output">
+        <h4><FileText size={17} />{t('team.result')}</h4>
+        <p>{task.result}</p>
+      </section>}
+      {task.error && <p role="alert" className="tm-failure">{task.error}</p>}
+      {task.status === 'blocked' && <p className="tm-failure">{t('flow.blocked', {
+        tasks: task.dependsOn.filter(n => run.tasks[n - 1]?.status !== 'done').map(n => '#' + n).join(', '),
+      })}</p>}
+      {task.worktree && <div className="tm-worktree">
+        <GitBranch size={15} />{t('team.worktree')}<code>{task.worktree}</code>
       </div>}
-      {task.error && <p className="mt-2 text-danger select-text">{task.error}</p>}
-      {task.worktree && <p className="team-note mt-3">{t('team.worktree')} · <code className="select-all">{task.worktree}</code></p>}
+      {task.patchBytes > 0 && <Patch key={'patch-' + task.attempt} run={run} number={index + 1} />}
       {task.previous?.map((a, i) => (
-        <details key={i} className="team-note mt-2">
-          <summary className="cursor-pointer">{t('team.attempt', { n: i + 1 })}</summary>
-          <p className="whitespace-pre-wrap select-text">{a.result || a.error}</p>
-          <code className="select-all">{a.worktree}</code>
+        <details key={i} className="tm-fold">
+          <summary><History size={17} />{t('team.attempt', { n: i + 1 })}<ChevronRight size={17} /></summary>
+          {a.result && <p>{a.result}</p>}
+          {a.error && <p className="tm-failure">{a.error}</p>}
+          {a.worktree && <code>{a.worktree}</code>}
         </details>
       ))}
-      {retry && (
-        <details className="mt-3">
-          <summary className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-accent">
-            <RotateCcw size={14} />{t('team.retry')}
-          </summary>
-          <textarea className="team-input mt-2" rows={2} maxLength={4000} value={feedback} onChange={(e) => setFeedback(e.target.value)}
-            aria-label={t('team.feedback')} placeholder={t('team.feedback')} />
-          <p className="team-note my-2">{t('team.retryHint')} {task.worktree && t('team.fresh')}</p>
-          <button className="team-primary" disabled={busy} onClick={() => retry(feedback)}>{t('team.retry')}</button>
-        </details>
-      )}
-    </>
-  )
-}
-
-function Detail({ run, act, busy, enabled, copy }: {
-  run: TeamRun; act: Action; busy: boolean; enabled: boolean; copy: () => void
-}) {
-  const t = useT()
-  const [assignments, setAssignments] = useState(() => run.tasks.map(assignment))
-  const draft = run.status === 'draft'
-  const done = run.tasks.filter((a) => a.status === 'done').length
-  const canRetry = ['review', 'failed', 'cancelled'].includes(run.status)
-  const final = run.mode === 'review' ? run.tasks.at(-1) : undefined
-  const coordinator = run.tasks.find((a) => a.agentId === run.planner)
-  return (
-    <div className="team-layout">
-      <section className="team-panel min-w-0 xl:col-span-2">
-        <div className="flex flex-wrap items-center gap-3">
-          <h2 className="team-heading"><ListChecks size={20} />{t('team.goal')}</h2>
-          <Status status={run.status} />
-          <button className="team-link ml-auto" disabled={busy} onClick={copy}><Copy size={15} />{t(draft ? 'team.edit' : 'team.copyTeam')}</button>
-        </div>
-        <p className="mt-2 whitespace-pre-wrap select-text">{run.goal}</p>
-        <div className="team-note mt-3 flex flex-wrap gap-x-5 gap-y-1">
-          <span>{t('team.coordinator')} · {coordinator?.agentName ?? (run.planner === 'manual' ? t('team.manual') : 'Ollama')}</span>
-          <span>{t(run.mode === 'review' ? 'team.reviewMode' : `team.${run.mode}`)}</span>
-          {run.git && <span title={run.base}>{t('team.base')} · <code>{run.base.slice(0, 10)}</code></span>}
-        </div>
-        {!draft && <div className="mt-3 flex items-center gap-4">
-          <div className="flex flex-1 gap-1.5">{run.tasks.map((a) =>
-            <div key={a.agentId} className={clsx('h-1.5 flex-1 rounded-full',
-              a.status === 'done' ? 'bg-ok' : a.status === 'running' ? 'bg-accent' : a.status === 'failed' ? 'bg-danger' : 'bg-ink-100/10')} />)}
-          </div>
-          <span className="text-sm text-ink-200 tabular-nums">{t('team.progress', { done, total: run.tasks.length })}</span>
-        </div>}
-      </section>
-      <div className="min-w-0 space-y-3">
-        {run.tasks.map((task, i) => {
-          const edit = assignments[i]
-          const update = (patch: Partial<Assignment>) => setAssignments(assignments.map((a, j) => i === j ? { ...a, ...patch } : a))
-          return (
-            <article className="team-panel" key={task.agentId}>
-              <div className="flex items-center gap-3">
-                <AgentIcon cli={task.cli} />
-                <div className="min-w-0 flex-1">
-                  <h3 className="font-semibold"><span className="mr-2 text-accent">#{i + 1}</span>{task.agentName}</h3>
-                  <p className="team-note">{[task.cli, task.role, task.hostName].filter(Boolean).join(' · ')}</p>
-                </div>
-                {!draft && <Status status={task.status} />}
-              </div>
-              <p className="team-note mt-2 select-text">{task.path}</p>
-              {draft ? <>
-                <textarea rows={3} maxLength={4000} className="team-input mt-3" value={edit.instruction}
-                  aria-label={t('team.instruction') + ' ' + (i + 1)} placeholder={t('team.instruction')} onChange={(e) => update({ instruction: e.target.value })} />
-                <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-                  {i > 0 ? <>
-                    <span className="text-ink-300">{t('team.depends')}</span>
-                    {run.tasks.slice(0, i).map((dep, j) => {
-                      const on = edit.dependsOn.includes(j + 1)
-                      return (
-                        <button key={dep.agentId} className="team-dep" title={dep.agentName} aria-pressed={on}
-                          onClick={() => update({ dependsOn: on ? edit.dependsOn.filter((v) => v !== j + 1) : [...edit.dependsOn, j + 1] })}>
-                          {on && <Check size={13} />}#{j + 1}
-                        </button>
-                      )
-                    })}
-                  </> : <span className="text-ink-300">{t('team.independent')}</span>}
-                  <select className="overview-control ml-auto px-3" aria-label={t('team.permission') + ' ' + (i + 1)}
-                    value={edit.readOnly ? 'read' : 'edit'} onChange={(e) => update({ readOnly: e.target.value === 'read' })}>
-                    <option value="edit">{t('team.write')}</option>
-                    <option value="read">{t('team.readOnly')}</option>
-                  </select>
-                </div>
-              </> : <Report key={task.attempt} task={task} busy={busy || !enabled}
-                retry={canRetry && task.status !== 'blocked' ? (feedback) => act(() => teams.retry(run, i + 1, feedback)) : undefined} />}
-              {task.patchBytes > 0 && <Patch key={task.attempt + '-patch'} run={run} number={i + 1} />}
-            </article>
-          )
-        })}
-      </div>
-      <section className="team-panel min-w-0 space-y-3 xl:sticky xl:top-4">
-        <h2 className="team-heading"><ShieldCheck size={20} />{t(draft ? 'team.preview' : 'team.summary')}</h2>
-        {draft && <p className="text-ink-200">{t('team.approveHint')}</p>}
-        {final?.result && final.status === 'done' && (
-          <div className="rounded-control border border-accent/25 bg-accent/10 p-3">
-            <p className="mb-1 text-sm font-semibold text-accent">{final.agentName}</p>
-            <p className="max-h-56 overflow-auto whitespace-pre-wrap leading-relaxed select-text">{final.result}</p>
-          </div>
-        )}
-        {run.status === 'review' && <p className="text-ink-200">{t('team.reviewHintDone')}</p>}
-        {run.tasks.map((a, i) =>
-          <div className="flex items-center gap-2" key={a.agentId}>
-            <span className="text-accent">#{i + 1}</span><span className="flex-1 truncate">{a.agentName}</span>
-            {draft ? <span className="text-sm text-ink-200">{t(assignments[i].readOnly ? 'team.readOnly' : 'team.write')}</span> : <Status status={a.status} />}
-          </div>)}
-        {draft && <p className="team-note border-t border-ink-100/10 pt-3">{t(run.git ? 'team.gitHint' : 'team.directHint')}</p>}
-        {draft && run.git && <p className="team-note">{t('team.transfer')}</p>}
-        {draft && <button className="team-primary w-full" disabled={!enabled || busy || assignments.some((a) => !a.instruction.trim())}
-          onClick={() => act(() => teams.start(run, assignments))}><Play size={16} />{t('team.dispatch')}</button>}
-        {run.status === 'running' && <>
-          <p className="team-note">{t('team.cancelHint')}</p>
-          <button className="team-primary w-full bg-danger!" disabled={busy} onClick={() => act(async () => {
-            await teams.cancel(run.id)
-            return teams.get(run.id)
-          })}><Square size={14} />{t('team.stop')}</button>
-        </>}
-        {run.status === 'review' && <button className="team-primary w-full" disabled={busy} onClick={() => act(() => teams.accept(run))}>
-          <Check size={17} />{t('team.accept')}
-        </button>}
-      </section>
+      {canRetry && <Retry key={task.attempt} isolated={run.git} busy={busy}
+        submit={feedback => void confirmExecution(run, run.tasks, act, { number: index + 1, feedback })} />}
     </div>
   )
 }
 
+function Retry({ busy, submit, isolated }: { busy: boolean; isolated: boolean; submit: (feedback: string) => void }) {
+  const t = useT()
+  const [feedback, setFeedback] = useState('')
+  return (
+    <details className="tm-fold">
+      <summary><RotateCcw size={17} />{t('team.retry')}<ChevronRight size={17} /></summary>
+      <textarea className={textareaClass} rows={3} maxLength={4000} value={feedback} onChange={e => setFeedback(e.target.value)}
+        aria-label={t('team.feedback')} placeholder={t('team.feedback')} />
+      <p className="team-note">{t('team.retryHint')} {isolated && t('team.fresh')}</p>
+      <Button variant="primary" disabled={busy} onClick={() => submit(feedback)}>
+        <RotateCcw size={16} />{t('team.retry')}
+      </Button>
+    </details>
+  )
+}
 
-interface Props {
+function Steps({ current, edit }: { current: number; edit?: () => void }) {
+  const t = useT()
+  const steps = [t('team.desktopSetup'), t('team.preview'), t('team.desktopProgress'), t('flow.review')]
+  return (
+    <ol className="dt-steps">
+      {steps.map((label, i) => <li key={label} aria-current={i === current ? 'step' : undefined}>
+        {i > 0 && <ChevronRight size={16} />}
+        <button disabled={i !== 0 || !edit} onClick={edit}>
+          <b>{i < current ? <Check size={14} /> : i + 1}</b>{label}
+        </button>
+      </li>)}
+    </ol>
+  )
+}
+
+function Actions({ hint, children }: { hint: string; children: ReactNode }) {
+  return (
+    <footer className="dt-actions">
+      <span><ShieldCheck size={16} />{hint}</span>
+      {children}
+    </footer>
+  )
+}
+
+function Detail({ run, act, busy, enabled, copy, enable, scroll, assignments, setAssignments }: {
+  run: TeamRun; act: Action; busy: boolean; enabled: boolean; copy: () => void; enable: () => void
+  scroll: Ref<HTMLDivElement>
+  assignments: Assignment[]; setAssignments: (next: Assignment[]) => void
+}) {
+  const t = useT()
+  const rows = useRef<(HTMLElement | null)[]>([])
+  const draft = run.status === 'draft'
+  const incomplete = draft && assignments.some((a) => !a.instruction.trim())
+  const done = run.tasks.filter((a) => a.status === 'done').length
+  const final = hasReview(run.mode, run.tasks) ? run.tasks.at(-1) : undefined
+  const coordinator = run.tasks.find((a) => a.agentId === run.planner)
+  const hint = draft ? t(!enabled ? 'team.disabled' : incomplete ? 'team.desktopInstructions' : 'team.desktopCheck')
+    : run.status === 'running' ? t('team.cancelHint') : run.status === 'review' ? t('team.reviewHintDone') : t(`team.${run.status}`)
+  return (
+    <>
+      <div ref={scroll} className="dt-scroll dt-results">
+        <Steps current={draft ? 1 : ['review', 'accepted'].includes(run.status) ? 3 : 2} edit={draft && !busy ? copy : undefined} />
+        <div className="dt-grid">
+          <div className="dt-left">
+            <div className="dt-line">
+              <h2>{t('team.goal')}</h2>
+              <Status status={run.status} />
+            </div>
+            <p className="dt-request">{run.goal}</p>
+            <div className="dt-line">
+              <h2>{t('team.members')}<small>{run.tasks.length}</small></h2>
+              {!draft && <small>{t('team.progress', { done, total: run.tasks.length })}</small>}
+            </div>
+            {run.tasks.map((task, i) => {
+              const edit = assignments[i]
+              const update = (patch: Partial<Assignment>) => setAssignments(assignments.map((a, j) => i === j ? { ...a, ...patch } : a))
+              return (
+                <article className="dt-task" key={task.agentId} tabIndex={-1} ref={el => { rows.current[i] = el }}>
+                  <div className="flex items-center gap-3">
+                    <CliMark cli={task.cli} />
+                    <div className="min-w-0 flex-1">
+                      <h3 className="font-semibold"><span className="mr-2 text-accent">#{i + 1}</span>{task.agentName}</h3>
+                      <p className="team-note">{[cliName(task.cli), task.role, task.hostName].filter(Boolean).join(' · ')}</p>
+                    </div>
+                    {!draft && <Status status={task.status} />}
+                  </div>
+                  <p className="team-note mt-2 select-text">{task.path}</p>
+                  {draft ? <fieldset disabled={busy} className="min-w-0">
+                    <textarea rows={3} maxLength={4000} className="dt-input mt-3" value={edit.instruction}
+                      aria-label={t('team.instruction') + ' ' + (i + 1)} placeholder={t('team.instruction')} onChange={(e) => update({ instruction: e.target.value })} />
+                    <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+                      {i > 0 ? <>
+                        <small>{t('team.depends')}</small>
+                        {run.tasks.slice(0, i).map((dep, j) => {
+                          const on = edit.dependsOn.includes(j + 1)
+                          return (
+                            <button key={dep.agentId} className="team-dep" title={dep.agentName} aria-pressed={on}
+                              onClick={() => update({ dependsOn: on ? edit.dependsOn.filter((v) => v !== j + 1) : [...edit.dependsOn, j + 1] })}>
+                              {on && <Check size={13} />}#{j + 1}
+                            </button>
+                          )
+                        })}
+                      </> : <small>{t('team.independent')}</small>}
+                      <select className="dt-permission" aria-label={t('team.permission') + ' ' + (i + 1)}
+                        value={edit.readOnly ? 'read' : 'edit'} onChange={(e) => update({ readOnly: e.target.value === 'read' })}>
+                        <option value="edit">{t('team.write')}</option>
+                        <option value="read">{t('team.readOnly')}</option>
+                      </select>
+                    </div>
+                  </fieldset> : <TaskReport run={run} index={i} act={act} busy={busy || !enabled} />}
+                </article>
+              )
+            })}
+          </div>
+          <section className="dt-card dt-summary-panel">
+            <TeamFlow mode={run.mode} members={run.tasks.map((a) => ({ cli: cliName(a.cli), name: a.agentName, role: a.role }))}
+              dependencies={(draft ? assignments : run.tasks).map((a) => a.dependsOn)} />
+            <p>{t('team.coordinator')} · {coordinator?.agentName ?? (run.planner === 'manual' ? t('team.manual') : 'Ollama')}</p>
+            {run.git && <p>{t('team.base')} · <code title={run.base} className="select-all">{run.base.slice(0, 10)}</code></p>}
+            <hr />
+            <h2>{t(draft ? 'team.preview' : 'team.summary')}</h2>
+            {draft && <p>{t('team.approveHint')}</p>}
+            {run.tasks.map((a, i) =>
+              <button className="dt-progress" key={a.agentId} onClick={() => {
+                const row = rows.current[i]
+                if (!row) return
+                row.scrollIntoView({ block: 'start' })
+                const target = draft ? row.querySelector('textarea') ?? row : row
+                target.focus({ preventScroll: true })
+              }}>
+                <span className="text-accent">#{i + 1}</span><span className="flex-1 truncate">{a.agentName}</span>
+                {draft ? <small>{t(assignments[i].readOnly ? 'team.readOnly' : 'team.write')}</small> : <Status status={a.status} />}
+                <ChevronRight size={15} />
+              </button>)}
+            <RunNotice run={run} />
+            {final?.result && final.status === 'done' && <div className="dt-summary">
+              <strong>{final.agentName}</strong>
+              <p className="whitespace-pre-wrap select-text">{final.result}</p>
+            </div>}
+            {!draft && !enabled && !['running', 'accepted'].includes(run.status) && <button className="d-btn mt-3" disabled={busy} onClick={enable}>
+              <ShieldCheck size={15} />{t('team.enable')}
+            </button>}
+          </section>
+        </div>
+      </div>
+      <Actions hint={hint}>
+        <button className="d-btn" disabled={busy} onClick={copy}><Copy size={15} />{t(draft ? 'team.edit' : 'team.copyTeam')}</button>
+        {draft && (!enabled ?
+          <button className="d-btn d-primary" disabled={busy} onClick={enable}><ShieldCheck size={16} />{t('team.enable')}</button> :
+          <button className="d-btn d-primary" disabled={busy || incomplete}
+            onClick={() => void confirmExecution(run, assignments, act)}><Play size={16} />{t('team.dispatch')}</button>)}
+        {run.status === 'running' && <button className="d-btn dt-stop" disabled={busy} onClick={() => void confirmStop(run, act)}><Square size={14} />{t('team.stop')}</button>}
+        {run.status === 'review' && <button className="d-btn d-primary" disabled={busy} onClick={() => act(() => teams.accept(run))}>
+          <Check size={17} />{t('team.accept')}
+        </button>}
+      </Actions>
+    </>
+  )
+}
+
+type Props = {
   tasks: Task[]
+  projectId?: string
+  agentId?: string
   active: boolean
   create: () => void
   createLabel: string
-  menu: () => void
-  top: () => void
+} & (
+  | { phone: true; onProject?: never }
+  | { phone?: false; onProject: (id: string) => void }
+)
+
+interface ProjectTeam {
+  request?: TeamRequest
+  run?: TeamRun
+  busy?: boolean
+  error?: string
 }
 
-export function TeamCenter({ tasks, active, menu, top, create, createLabel }: Props) {
+export function TeamCenter({ tasks, projectId, agentId, onProject, active, create, createLabel, phone }: Props) {
   const t = useT()
   const fmt = useFmt()
+  const scroll = useRef<HTMLDivElement>(null)
   const choices = tasks.filter(eligible)
-  const [request, setRequest] = useState(() => blank(choices))
+  // Switching projects from the rail can also happen during planning or
+  // approval. Keep async responses and unsubmitted edits with their project.
+  const entry = JSON.stringify([projectId, agentId])
+  const [projects, setProjects] = useState(() => new Map<string, ProjectTeam>())
+  // History can show several drafts for the same project. Keep edits in
+  // memory only, without writing unapproved instructions to storage.
+  const [drafts, setDrafts] = useState<AssignmentDrafts>(() => new Map())
+  const selection = projects.get(entry)
+  const missingEntry = !!agentId && !choices.some(task => task.agent.id === agentId && (!projectId || task.project.id === projectId))
+  const newRequest = () => initialTeam(choices, projectId || (phone && !agentId ? choices[0]?.project.id : undefined), agentId)
+  const request = selection?.request ?? newRequest()
+  const run = selection?.run ?? null
+  const change = useCallback((update: (s: ProjectTeam) => ProjectTeam) => {
+    setProjects((prev) => {
+      const current = prev.get(entry) ?? {}
+      const next = update(current)
+      return next === current ? prev : new Map(prev).set(entry, next)
+    })
+  }, [entry])
+  function setRequest(next: TeamRequest) {
+    initializing.current = false
+    change((s) => ({ ...s, request: next }))
+  }
   const [history, setHistory] = useState<TeamInfo[]>([])
-  const [run, setRun] = useState<TeamRun | null>(null)
-  const [enabled, setEnabled] = useState<boolean>()
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [config, setConfig] = useState<OrchConfig>()
+  const [changing, setChanging] = useState(false)
+  const [reload, setReload] = useState(0)
+  const enabled = config?.enabled
+  const error = selection?.error ?? ''
+  const busy = !!selection?.busy || changing
+  const setError = useCallback((message: string) => change((s) => ({ ...s, error: message })), [change])
+  const setBusy = (value: boolean) => change((s) => ({ ...s, busy: value }))
   const initializing = useRef(true)
   const current = run?.id
   const status = run?.status
 
+  useLayoutEffect(() => { scroll.current?.scrollTo(0, 0) }, [current, status, error, entry])
+
   useEffect(() => {
     if (!active) return
     let live = true
-    let seq = 0
+    // One read at a time. Discarding every response older than a timer
+    // tick starves a slow host forever when a read takes more than 3.5 s.
+    let reading = false
+    let queued = false
     async function refresh() {
-      const ticket = ++seq
+      if (reading) {
+        queued = true
+        return
+      }
+      reading = true
       try {
-        const [list, config] = await Promise.all([teams.list(), orch.config()])
-        if (!live || seq !== ticket) return
+        const config = await orch.config()
+        if (!live) return
+        setConfig(config)
+        const list = await teams.list()
+        if (!live) return
         setHistory(list)
-        setEnabled(config.enabled)
-        const id = current ?? (initializing.current ? list.find((r) => r.status === 'running')?.id : undefined)
+        const id = current ?? (!phone && !agentId && !projectId && initializing.current ? list.find((r) => r.status === 'running')?.id : undefined)
         if (id) {
           const updated = await teams.get(id)
-          if (!live || seq !== ticket) return
-          setRun((prev) => prev && (prev.id !== id || prev.revision >= updated.revision) ? prev : updated)
+          if (!live || (!current && !initializing.current)) return
+          change((s) => s.run && (s.run.id !== id || s.run.revision >= updated.revision) ? s : { ...s, run: updated })
         }
         initializing.current = false
       } catch (e) {
         if (live) setError(errText(e))
+      } finally {
+        reading = false
+        if (live && queued) {
+          queued = false
+          void refresh()
+        }
       }
     }
     void refresh()
@@ -422,62 +396,91 @@ export function TeamCenter({ tasks, active, menu, top, create, createLabel }: Pr
     // Also recover missed events when a phone wakes from sleep.
     const timer = window.setInterval(refresh, status === 'running' ? 3500 : 30000)
     window.addEventListener('focus', refresh)
+    window.addEventListener(ORCH_CONFIG_CHANGED, refresh)
     return () => {
       live = false
       stop()
       stopError()
       window.clearInterval(timer)
       window.removeEventListener('focus', refresh)
+      window.removeEventListener(ORCH_CONFIG_CHANGED, refresh)
     }
-  }, [active, current, status])
+  }, [active, current, status, phone, projectId, agentId, change, setError, reload])
 
   function reset(next: TeamRequest) {
     initializing.current = false
-    setRequest(next)
-    setRun(null)
-    setError('')
-    top()
+    change(() => ({ request: next }))
   }
 
-  const act: Action = async (job, planning = false) => {
+  const act: Action = async (job, planner) => {
     if (busy) return
+    initializing.current = false
     setBusy(true)
     setError('')
     try {
       const result = await job()
-      initializing.current = false
-      setRun((prev) => prev?.id === result.id && prev.revision > result.revision ? prev : result)
-      top()
+      // A successful plan replaces the setup form. Reading a history item
+      // must leave an unfinished setup available on return.
+      change((s) => s.run?.id === result.id && s.run.revision >= result.revision ? s
+        : { ...s, run: result, request: planner ? undefined : s.request })
     } catch (e) {
-      setError((planning ? t('team.plannerError') + ' ' : '') + errText(e))
-      top()
+      setError((planner && planner !== 'manual' ? t('team.plannerError') + ' ' : '') + errText(e))
     } finally {
       setBusy(false)
     }
   }
 
-  async function enable() {
-    setBusy(true)
+  async function toggle(next: boolean) {
+    if (busy) return
+    setChanging(true)
     try {
-      const cfg = await orch.config()
-      setEnabled((await orch.saveConfig({ ...cfg, enabled: true })).enabled)
+      setConfig(await changeOrchestration(next))
       setError('')
     } catch (e) {
       setError(errText(e))
     } finally {
-      setBusy(false)
+      setChanging(false)
+      setReload(n => n + 1)
     }
   }
 
+  const power = <TeamPower config={config} busy={busy} toggle={() => void toggle(!enabled)} />
+  const enable = () => void toggle(true)
+  const retryLoad = () => { setError(''); setReload(n => n + 1) }
+
+  const assignments = run ? assignmentsFor(run, drafts) : []
+  const setAssignments = (next: Assignment[]) => {
+    if (run?.status !== 'draft') return
+    setDrafts(prev => new Map(prev).set(run.id, { revision: run.revision, assignments: next }))
+  }
+
+  if (phone) return (
+    <PhoneTeam key={entry} active={active} power={power} retryLoad={retryLoad}
+      hasSetup={!!selection?.request} fromAgent={!!agentId} missingEntry={missingEntry} choices={choices} request={request} update={setRequest}
+      history={history} run={run} assignments={assignments} setAssignments={setAssignments} act={act} enabled={enabled} enable={enable} busy={busy}
+      error={error} dismiss={() => setError('')} create={create} createLabel={createLabel}
+      reset={(mode) => {
+        if (!mode) change(s => ({ request: s.request }))
+        else if (mode === 'copy') { if (run) reset(reuseTeam(run)) }
+        else reset({ ...newRequest(), mode })
+      }}
+      renderReport={(index) => run && <TaskReport run={run} index={index} act={act} busy={busy || !enabled} />} />
+  )
+
+  const ready = canPlan(request, choices)
+  const invite = choices.length < 2
+  const missing = request.members.findIndex((m) => !choices.some((a) => a.agent.id === m.agentId))
+  const hint = invite ? t('team.selectTwo') : enabled === false ? t('team.disabled')
+    : !request.goal.trim() ? t('team.desktopGoal') : ready ? t('team.desktopCheck')
+    : missing >= 0 ? `${t('team.select')} #${missing + 1}` : t('team.selectTwo')
   return (
-    <div className="mx-auto max-w-[1380px] px-3 pt-2 pb-10 text-sm [overflow-wrap:anywhere] md:px-5 md:pt-6 md:text-[15px] lg:px-8">
-      <header className="mb-3 flex flex-wrap items-center gap-2 md:mb-5">
-        <button className="overview-icon md:hidden" aria-label={t('overview.menu')} onClick={menu}><Menu size={22} /></button>
-        <h1 className="mr-auto text-xl font-bold tracking-tight md:text-[30px]">{t('team.title')}</h1>
-        <label className="overview-control relative inline-flex focus-within:ring-2 focus-within:ring-accent items-center justify-center gap-2 px-3 hover:bg-ink-700">
-          <History size={17} /><span className="hidden sm:inline">{t('team.history')}</span>
-          <span className="overview-count">{history.length}</span><ChevronDown size={14} className="hidden sm:block" />
-          <select aria-label={t('team.history')} className="absolute inset-0 size-full opacity-0" value="" disabled={busy}
+    <div className="dt-team">
+      <header className="d-header">
+        <h1>{t('team.title')}</h1>
+        {power}
+        <label className="d-btn dt-picker dt-history">
+          <History size={16} /><span>{t('team.history')}</span>
+          <select aria-label={t('team.history')} value="" disabled={busy}
             onChange={(e) => { const id = e.target.value; if (id) act(() => teams.get(id)) }}>
             <option disabled value="">{t(history.length ? 'team.history' : 'team.empty')}</option>
             {history.map((r) => (
@@ -485,23 +488,37 @@ export function TeamCenter({ tasks, active, menu, top, create, createLabel }: Pr
             ))}
           </select>
         </label>
-        <button className="overview-create pressable" aria-label={t('team.new')} disabled={busy} onClick={() => reset(blank(choices))}>
-          <Plus size={20} /><span className="hidden md:inline">{t('team.new')}</span>
-        </button>
+        {run && <button className="d-btn" aria-label={t(selection?.request ? 'flow.resume' : 'team.new')}
+          disabled={busy} onClick={() => change(s => ({ request: s.request }))}>
+          {selection?.request ? <ArrowLeft size={16} /> : <Plus size={16} />}
+          <span>{t(selection?.request ? 'flow.resume' : 'team.new')}</span>
+        </button>}
       </header>
-      {error && <div role="alert" className="mb-4 flex items-center gap-2 rounded-control border border-danger/30 bg-danger/10 p-3 text-danger">
-        <CircleAlert size={18} className="shrink-0" /><span className="flex-1 select-text">{error}</span>
-        <button className="team-icon" aria-label={t('common.close')} onClick={() => setError('')}><X size={16} /></button>
+      {error && <div role="alert" className="dt-error">
+        <CircleAlert size={18} /><span className="flex-1 select-text">{error}</span>
+        {!config && <button className="d-btn" onClick={retryLoad}>{t('common.retry')}</button>}
+        <button className="d-icon" aria-label={t('common.close')} onClick={() => setError('')}><X size={16} /></button>
       </div>}
-      {enabled === false && <div className="mb-4 flex flex-wrap items-center gap-3 rounded-card border border-accent/25 bg-accent/10 px-4 py-3">
-        <ShieldCheck size={20} className="text-accent" /><span className="flex-1 basis-48">{t('team.disabled')}</span>
-        <button className="team-link" disabled={busy} onClick={enable}>{t('team.enable')}<ArrowRight size={16} /></button>
-      </div>}
-      {run ? <Detail key={run.id} run={run} act={act} busy={busy} enabled={!!enabled} copy={() => reset(reuseTeam(run))} />
-        : <fieldset disabled={busy} className="min-w-0">
-          <Setup choices={choices} request={request} update={setRequest} create={create} createLabel={createLabel}
-            enabled={!!enabled} busy={busy} prepare={() => act(() => teams.plan(request), request.planner !== 'manual')} />
-        </fieldset>}
+      {run ? <Detail key={run.id} run={run} act={act} busy={busy} enabled={!!enabled} enable={enable}
+        assignments={assignments} setAssignments={setAssignments}
+        copy={() => reset(reuseTeam(run))} scroll={scroll} /> : <>
+        <div ref={scroll} className="dt-scroll" key={entry}>
+          <Steps current={0} />
+          <TeamSetup active={active} missingEntry={missingEntry} choices={choices} request={request} update={setRequest} create={create} createLabel={createLabel}
+            projectId={projectId} onProject={(id) => { setError(''); onProject(id) }} busy={busy} />
+        </div>
+        <Actions hint={hint}>
+          {invite ? <button className="d-btn d-primary" onClick={create} disabled={busy}><Plus size={17} />{createLabel}</button>
+            : enabled === false ? <button className="d-btn d-primary" disabled={busy} onClick={enable}>
+              <ShieldCheck size={17} />{t('team.enable')}<ArrowRight size={16} />
+            </button> : <button className="d-btn d-primary" disabled={!enabled || busy || !ready}
+              onClick={() => act(() => teams.plan(request), request.planner)}>
+              {busy ? <LoaderCircle className="animate-spin" size={17} /> : <Sparkles size={17} />}
+              {t(busy ? 'team.planning' : request.planner === 'manual' ? 'team.prepare' : 'team.generate')}
+              {!busy && <ArrowRight size={16} />}
+            </button>}
+        </Actions>
+      </>}
     </div>
   )
 }

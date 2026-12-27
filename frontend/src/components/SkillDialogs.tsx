@@ -1,5 +1,5 @@
-import clsx from 'clsx'
-import { GripVertical, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import './editorForms.css'
+import { AlertTriangle, Check, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { errText, skills as skillApi } from '../lib/api'
 import type { Skill, SkillScope, SkillStep, SkillVersion, ToolMeta } from '../lib/types'
@@ -39,6 +39,10 @@ export function SkillDialog({ held }: { held: NonNullable<Dialog> }) {
 
   const existing = dialog?.kind === 'skill' ? dialog.skill : undefined
   const [form, setForm] = useState<Partial<Skill>>(existing ?? blank)
+  // Keep separators while typing. Splitting on each keystroke discards a
+  // trailing comma or newline before the next item can be entered.
+  const [agentTypes, setAgentTypes] = useState((form.agentTypes ?? []).join(', '))
+  const [constraints, setConstraints] = useState((form.constraints ?? []).join('\n'))
   const [note, setNote] = useState('')
   const [tools, setTools] = useState<ToolMeta[]>([])
   const [saving, setSaving] = useState(false)
@@ -46,7 +50,7 @@ export function SkillDialog({ held }: { held: NonNullable<Dialog> }) {
   useEffect(() => {
     void skillApi
       .tools()
-      .then(setTools)
+      .then((list) => setTools(list ?? []))
       .catch(() => setTools([]))
   }, [])
 
@@ -73,14 +77,26 @@ export function SkillDialog({ held }: { held: NonNullable<Dialog> }) {
             onClick={async () => {
               setSaving(true)
               try {
+                const data = {
+                  ...form,
+                  agentTypes: agentTypes
+                    .split(/[,，]/)
+                    .map((value) => value.trim())
+                    .filter(Boolean),
+                  constraints: constraints
+                    .split('\n')
+                    .map((line) => line.trim())
+                    .filter(Boolean),
+                  steps: steps.map((step, i) => ({ ...step, order: i + 1 })),
+                }
                 if (existing) {
                   await skillApi.update(
-                    { ...existing, ...form } as Skill,
+                    { ...existing, ...data } as Skill,
                     note || t('skillDialog.edited'),
                   )
                   toast('ok', t('skillDialog.updated'))
                 } else {
-                  await skillApi.create(form)
+                  await skillApi.create(data)
                   toast('ok', t('skillDialog.created'))
                 }
                 close()
@@ -100,8 +116,8 @@ export function SkillDialog({ held }: { held: NonNullable<Dialog> }) {
         </>
       }
     >
-      <div className="space-y-3">
-        <div className="grid grid-cols-[2fr_1fr] gap-3">
+      <div className="am-editor">
+        <div className="am-edit-pair">
           <Field label={t('skillDialog.name')}>
             <input
               autoFocus
@@ -125,15 +141,16 @@ export function SkillDialog({ held }: { held: NonNullable<Dialog> }) {
         </div>
 
         {form.scope === 'project' && (
-          <Field label={t('skillDialog.projects')} hint={t('skillDialog.projects.hint')}>
-            <div className="flex flex-wrap gap-1.5">
+          <fieldset className="min-w-0">
+            <legend className="am-edit-title mb-2">{t('skillDialog.projects')}</legend>
+            <div className="am-edit-row">
               {projects.map((p) => {
                 const on = (form.projectIds ?? []).includes(p.id)
                 return (
-                  <Button
+                  <button
                     key={p.id}
-                    size="sm"
-                    variant={on ? 'primary' : 'ghost'}
+                    className="am-edit-tool"
+                    aria-pressed={on}
                     onClick={() =>
                       set(
                         'projectIds',
@@ -143,31 +160,25 @@ export function SkillDialog({ held }: { held: NonNullable<Dialog> }) {
                       )
                     }
                   >
+                    {on && <Check size={15} />}
                     {p.name}
-                  </Button>
+                  </button>
                 )
               })}
               {projects.length === 0 && (
-                <span className="text-[11px] text-ink-500">{t('skillDialog.noProjects')}</span>
+                <span className="am-edit-note">{t('skillDialog.noProjects')}</span>
               )}
             </div>
-          </Field>
+            <p className="am-edit-note mt-2">{t('skillDialog.projects.hint')}</p>
+          </fieldset>
         )}
 
         {form.scope === 'agent_type' && (
           <Field label={t('skillDialog.scope.agentType')} hint={t('skillDialog.agentTypes.hint')}>
             <input
               className={inputClass}
-              value={(form.agentTypes ?? []).join(', ')}
-              onChange={(e) =>
-                set(
-                  'agentTypes',
-                  e.target.value
-                    .split(',')
-                    .map((type) => type.trim())
-                    .filter(Boolean),
-                )
-              }
+              value={agentTypes}
+              onChange={(e) => setAgentTypes(e.target.value)}
             />
           </Field>
         )}
@@ -191,94 +202,94 @@ export function SkillDialog({ held }: { held: NonNullable<Dialog> }) {
         </Field>
 
         <div>
-          <div className="mb-1 flex items-center justify-between">
-            <span className="text-[11px] font-semibold text-ink-300">
-              {t('skillDialog.steps')}
-            </span>
-            <Button
-              size="sm"
-              variant="subtle"
-              onClick={() =>
-                set('steps', [
-                  ...steps,
-                  { order: steps.length + 1, description: '', recommendedTools: [], notes: '' },
-                ])
-              }
-            >
-              <Plus size={11} /> {t('skillDialog.addStep')}
-            </Button>
-          </div>
-          <div className="space-y-2">
+          <h3 className="am-edit-title">{t('skillDialog.steps')}</h3>
+          {tools.length > 0 && <p className="mt-1 am-edit-note">{t('skillDialog.toolsNote')}</p>}
+          <div className="space-y-3 mt-3">
             {steps.map((s, i) => (
-              <div key={i} className="rounded-control border hairline bg-ink-800 p-2">
-                <div className="flex items-center gap-1.5">
-                  <GripVertical size={12} className="shrink-0 text-ink-600" />
-                  <span className="shrink-0 text-[11px] text-ink-500">{i + 1}</span>
-                  <input
-                    className={inputClass}
-                    value={s.description}
-                    onChange={(e) => setStep(i, { description: e.target.value })}
-                    placeholder={t('skillDialog.step.placeholder')}
-                  />
+              <div key={i} className="am-edit-card am-edit-step">
+                <div className="am-edit-row">
+                  <span className="am-edit-title">
+                    {t('skillDialog.steps')} {i + 1}
+                  </span>
                   <Button
-                    size="sm"
+                    className="ml-auto"
                     variant="subtle"
-                    onClick={() => set('steps', steps.filter((_, j) => j !== i))}
+                    title={t('common.delete')}
+                    onClick={() =>
+                      set(
+                        'steps',
+                        steps.filter((_, j) => j !== i),
+                      )
+                    }
                   >
-                    <Trash2 size={11} />
+                    <Trash2 size={16} />
                   </Button>
                 </div>
-                <div className="mt-1.5 flex flex-wrap gap-1 pl-6">
-                  {tools.map((tool) => {
-                    const on = s.recommendedTools.includes(tool.name)
-                    return (
-                      <button
-                        key={tool.name}
-                        title={t('skillDialog.tool.title', {
-                          description: tool.description,
-                          risk: tool.risk,
-                        })}
-                        onClick={() =>
-                          setStep(i, {
-                            recommendedTools: on
-                              ? s.recommendedTools.filter((n) => n !== tool.name)
-                              : [...s.recommendedTools, tool.name],
-                          })
-                        }
-                        className={clsx(
-                          'rounded-control border px-1.5 py-0.5 font-mono text-[10px] transition-colors',
-                          on
-                            ? 'border-accent bg-accent/15 text-accent'
-                            : 'hairline bg-ink-850 text-ink-500 hover:text-ink-300',
-                          // Risk is shown even unselected: recommending a
-                          // destructive tool should never be a casual click.
-                          !on && tool.risk === 'destructive' && 'border-danger/30 text-danger/70',
-                        )}
-                      >
-                        {tool.name}
-                      </button>
-                    )
-                  })}
-                </div>
+                <textarea
+                  rows={2}
+                  className={textareaClass}
+                  aria-label={`${t('skillDialog.steps')} ${i + 1}`}
+                  value={s.description}
+                  onChange={(e) => setStep(i, { description: e.target.value })}
+                  placeholder={t('skillDialog.step.placeholder')}
+                />
+                {tools.length > 0 && (
+                  <details>
+                    <summary>
+                      {t('skillDialog.tools')} · {s.recommendedTools.length}
+                    </summary>
+                    <div className="am-edit-row">
+                      {tools.map((tool) => {
+                        const on = s.recommendedTools.includes(tool.name)
+                        return (
+                          <button
+                            key={tool.name}
+                            className="am-edit-tool font-mono"
+                            aria-pressed={on}
+                            data-risk={tool.risk}
+                            title={t('skillDialog.tool.title', {
+                              description: tool.description,
+                              risk: tool.risk,
+                            })}
+                            onClick={() =>
+                              setStep(i, {
+                                recommendedTools: on
+                                  ? s.recommendedTools.filter((n) => n !== tool.name)
+                                  : [...s.recommendedTools, tool.name],
+                              })
+                            }
+                          >
+                            {on && <Check size={15} />}
+                            {tool.risk === 'destructive' && <AlertTriangle size={15} />}
+                            {tool.name}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </details>
+                )}
               </div>
             ))}
           </div>
-          <p className="mt-1 text-[10.5px] leading-relaxed text-ink-500">
-            {t('skillDialog.toolsNote')}
-          </p>
+          <Button
+            className="mt-3"
+            onClick={() =>
+              set('steps', [
+                ...steps,
+                { order: steps.length + 1, description: '', recommendedTools: [], notes: '' },
+              ])
+            }
+          >
+            <Plus size={16} /> {t('skillDialog.addStep')}
+          </Button>
         </div>
 
         <Field label={t('skillDialog.constraints')} hint={t('skillDialog.constraints.hint')}>
           <textarea
             rows={2}
             className={textareaClass}
-            value={(form.constraints ?? []).join('\n')}
-            onChange={(e) =>
-              set(
-                'constraints',
-                e.target.value.split('\n').map((c) => c.trim()).filter(Boolean),
-              )
-            }
+            value={constraints}
+            onChange={(e) => setConstraints(e.target.value)}
             placeholder={t('skillDialog.constraints.placeholder')}
           />
         </Field>
@@ -329,21 +340,16 @@ export function SkillHistoryDialog({ held }: { held: NonNullable<Dialog> }) {
       wide
       footer={<Button onClick={close}>{t('common.close')}</Button>}
     >
-      <div className="space-y-2">
-        {versions.length === 0 && (
-          <p className="text-[11px] text-ink-500">{t('skillHistory.empty')}</p>
-        )}
+      <div className="am-editor">
+        {versions.length === 0 && <p className="am-edit-note">{t('skillHistory.empty')}</p>}
         {versions.map((v) => (
-          <div key={v.id} className="rounded-control border hairline bg-ink-800 p-2.5">
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-medium text-ink-100">v{v.version}</span>
+          <div key={v.id} className="am-edit-card">
+            <div className="am-edit-row">
+              <span className="font-medium text-ink-100">v{v.version}</span>
               <Badge>{v.changedBy}</Badge>
-              <span className="min-w-0 flex-1 truncate text-[11px] text-ink-400">{v.note}</span>
-              <span className="shrink-0 text-[10px] text-ink-600">
-                {fmt.dateTime(v.createdAt)}
-              </span>
+              <span className="shrink-0 am-edit-note">{fmt.dateTime(v.createdAt)}</span>
               <Button
-                size="sm"
+                className="ml-auto"
                 disabled={busy || v.version === skill.version}
                 title={
                   v.version === skill.version
@@ -363,20 +369,21 @@ export function SkillHistoryDialog({ held }: { held: NonNullable<Dialog> }) {
                   }
                 }}
               >
-                <RotateCcw size={11} /> {t('skillHistory.restore')}
+                <RotateCcw size={17} /> {t('skillHistory.restore')}
               </Button>
             </div>
-            <p className="mt-1 text-[11px] leading-relaxed text-ink-400">{v.snapshot.trigger}</p>
-            <ol className="mt-1 space-y-0.5">
+            {v.note && <p className="am-edit-title my-2">{v.note}</p>}
+            <p className="mt-2">{v.snapshot.trigger}</p>
+            <ol className="mt-3 space-y-2">
               {v.snapshot.steps.map((s) => (
-                <li key={s.order} className="text-[10.5px] text-ink-500">
+                <li key={s.order} className="am-edit-note">
                   {s.order}. {s.description}
                 </li>
               ))}
             </ol>
           </div>
         ))}
-        <p className="text-[10.5px] leading-relaxed text-ink-500">{t('skillHistory.note')}</p>
+        <p className="am-edit-note">{t('skillHistory.note')}</p>
       </div>
     </Modal>
   )

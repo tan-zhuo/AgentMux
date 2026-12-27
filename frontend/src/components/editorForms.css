@@ -1,0 +1,121 @@
+/* Split pane, desktop endpoint, transfer and skill workflows share the modal's
+   scroll area, controls and theme, including when the sheet is full screen. */
+.am-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  line-height: 1.5;
+  color: var(--am-text);
+  overflow-wrap: anywhere;
+  container: editor / inline-size;
+}
+.am-edit-pair, .am-edit-counts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.am-edit-counts { gap: 8px 20px; }
+.am-edit-counts dd { font-weight: 600; }
+.am-edit-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.am-edit-title { color: var(--am-fg); font-size: var(--am-size); font-weight: 600; }
+.am-edit-note { color: var(--am-muted); font-size: 13px; line-height: 1.5; }
+.am-edit-card, .am-edit-choice {
+  display: block;
+  width: 100%;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--am-bg);
+  border: 1px solid var(--am-line);
+  text-align: left;
+  min-width: 0;
+}
+.phone-root :is(.am-edit-choice, .am-edit-card) { background: var(--am-surface); }
+.am-editor .am-edit-choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+}
+.am-edit-choice > :is(input, svg) { flex: none; }
+.am-edit-choice:hover { border-color: var(--am-accent); }
+.am-editor .am-edit-choice:is([aria-pressed=true], :has(:checked)) {
+  border-color: var(--am-accent);
+  background: var(--am-tint);
+}
+.am-edit-choice input[type="checkbox"] {
+  accent-color: var(--am-accent);
+  width: 18px;
+  height: 18px;
+}
+.am-editor .am-edit-warning {
+  border-radius: 10px;
+  padding: 12px;
+  background: color-mix(in srgb, var(--am-warn) 9%, transparent);
+  color: var(--am-warn);
+}
+.am-edit-step > textarea { resize: vertical; min-height: 70px; }
+.am-edit-step .am-edit-row { margin-bottom: 8px; }
+.am-edit-step summary {
+  margin-top: 6px;
+  cursor: pointer;
+  line-height: var(--am-hit);
+  font-size: 13px;
+  font-weight: 550;
+}
+.am-edit-tool {
+  display: inline-flex;
+  min-height: var(--am-hit);
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  padding: 6px 10px;
+  border-radius: var(--am-radius);
+  border: 1px solid var(--am-line);
+  color: var(--am-text);
+  background: var(--am-surface);
+  cursor: pointer;
+}
+.am-edit-tool svg { flex: none; }
+.am-edit-tool:is(:hover, [aria-pressed=true]) {
+  background: var(--am-tint);
+  color: var(--am-accent);
+  border-color: currentColor;
+}
+.am-edit-tool[data-risk=destructive] { color: var(--am-danger); }
+.am-edit-tool[data-risk=destructive][aria-pressed=true] {
+  background: color-mix(in srgb, var(--am-danger) 9%, transparent);
+}
+.am-split-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.am-split-search svg { position: absolute; left: 12px; pointer-events: none; }
+.am-split-search .am-input { padding-inline-start: 38px; }
+.am-split-list { max-height: 50dvh; overflow-y: auto; overscroll-behavior: contain; }
+.am-split-list h3 { margin: 16px 10px 6px; font-weight: 550; }
+.am-split-list > div:first-child h3 { margin-top: 0; }
+.am-split-list button {
+  width: 100%;
+  min-height: var(--am-hit);
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-radius: var(--am-radius);
+  padding: 10px;
+}
+.am-split-list button[data-cursor=true] { color: var(--am-accent); background: var(--am-tint); }
+.am-split-list button > :first-child { flex: none; }
+.am-split-list button:focus-visible { outline: 2px solid var(--am-accent); outline-offset: -2px; }
+.am-edit-hint { font-size: 13px; color: var(--am-muted); }
+.phone-root .am-dialog:has(.am-split-search) .am-dialog-body { display: flex; flex-direction: column; }
+.phone-root .am-editor:has(.am-split-search) { flex: 1; min-height: 0; grid-template-rows: auto minmax(0, 1fr); }
+.phone-root .am-split-list { max-height: none; }
+.phone-root .am-edit-hint .am-shortcut { display: none; }
+@container editor (max-width: 430px) {
+  .am-edit-pair { grid-template-columns: minmax(0, 1fr); }
+  .am-edit-counts { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .am-edit-row { gap: 8px; }
+  .am-edit-choice, .am-edit-card { padding: 12px; }
+}

@@ -18,7 +18,7 @@ type MemoryService struct {
 	// reindexMu makes the rebuild single-flight. Two concurrent rebuilds would
 	// embed the same rows twice and race on the same table for no gain.
 	reindexMu sync.Mutex
-	reindexOn bool
+	reindex   ReindexStatus
 	cancel    context.CancelFunc
 }
 
@@ -59,7 +59,9 @@ func (m *MemoryService) Add(in store.Memory) (memory.PutResult, error) {
 	if in.Source == "" {
 		in.Source = "user"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	// A slow cold start can be retried by Reindex with its longer batch
+	// budget. Keep the manual save responsive if the endpoint is silent.
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	return m.core.Memory.Put(ctx, in)
 }
@@ -72,10 +74,19 @@ func (m *MemoryService) Stats() (memory.Stats, error) { return m.core.Memory.Sta
 
 // ReindexStatus is the state of a rebuild.
 type ReindexStatus struct {
-	Running bool   `json:"running"`
-	Done    int    `json:"done"`
-	Total   int    `json:"total"`
-	Error   string `json:"error"`
+	Running  bool   `json:"running"`
+	Canceled bool   `json:"canceled"`
+	Done     int    `json:"done"`
+	Total    int    `json:"total"`
+	Error    string `json:"error"`
+}
+
+// ReindexState lets a reopened panel recover the job state even if it
+// missed the final progress event while away.
+func (m *MemoryService) ReindexState() ReindexStatus {
+	m.reindexMu.Lock()
+	defer m.reindexMu.Unlock()
+	return m.reindex
 }
 
 // Reindex embeds every memory that has no vector for the current model.
@@ -85,30 +96,35 @@ type ReindexStatus struct {
 // minutes and a frozen window for the duration is not an option.
 func (m *MemoryService) Reindex() error {
 	m.reindexMu.Lock()
-	if m.reindexOn {
+	if m.reindex.Running {
 		m.reindexMu.Unlock()
 		return errors.New("a rebuild is already running")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	m.reindexOn = true
+	m.reindex = ReindexStatus{Running: true}
 	m.cancel = cancel
 	m.reindexMu.Unlock()
 
 	go func() {
 		defer cancel()
 		err := m.core.Memory.Reindex(ctx, func(done, total int) {
-			m.core.Emit("memory:reindex", ReindexStatus{Running: true, Done: done, Total: total})
+			status := ReindexStatus{Running: true, Done: done, Total: total}
+			m.reindexMu.Lock()
+			m.reindex = status
+			m.reindexMu.Unlock()
+			m.core.Emit("memory:reindex", status)
 		})
 
 		m.reindexMu.Lock()
-		m.reindexOn = false
-		m.cancel = nil
-		m.reindexMu.Unlock()
-
-		status := ReindexStatus{}
-		if err != nil && !errors.Is(err, context.Canceled) {
+		status := m.reindex
+		status.Running = false
+		status.Canceled = errors.Is(err, context.Canceled)
+		if err != nil && !status.Canceled {
 			status.Error = err.Error()
 		}
+		m.reindex = status
+		m.cancel = nil
+		m.reindexMu.Unlock()
 		m.core.Emit("memory:reindex", status)
 	}()
 	return nil

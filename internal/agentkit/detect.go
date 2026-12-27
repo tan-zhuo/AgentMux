@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"agentmux/internal/posixenv"
 	"agentmux/internal/sshx"
 )
 
@@ -14,35 +15,7 @@ type Runner interface {
 
 const fieldSep = "~@~"
 
-// pathPrelude puts the places agent CLIs actually install themselves onto PATH.
-//
-// An SSH exec channel runs a non-login, non-interactive shell, which reads
-// neither ~/.profile nor the part of ~/.bashrc that most distributions guard
-// behind an interactivity check. So the PATH we inherit is the bare system one,
-// and a perfectly working `claude` in ~/.local/bin is invisible — the tool
-// reports "not installed" for something the user runs by hand every day.
-//
-// Listing the locations explicitly is deliberate. Sourcing the user's profile
-// would be more general but runs arbitrary code in a shell it was not written
-// for, and one `exit` or a bash-ism in a POSIX sh would take the whole probe
-// down with it.
-const pathPrelude = `
-for d in "$HOME/.local/bin" "$HOME/bin" "$HOME/.claude/local" "$HOME/.grok/bin" \
-         "$HOME/.opencode/bin" \
-         "$HOME/.npm-global/bin" "$HOME/.node_modules/bin" "$HOME/.yarn/bin" \
-         "$HOME/.bun/bin" "$HOME/.deno/bin" "$HOME/.cargo/bin" "$HOME/go/bin" \
-         "$HOME/.volta/bin" "$HOME/.pyenv/shims" "$HOME/.rye/shims" \
-         "/opt/homebrew/bin" "/home/linuxbrew/.linuxbrew/bin" \
-         "/usr/local/bin" "/snap/bin"; do
-  [ -d "$d" ] && PATH="$d:$PATH"
-done
-for d in "$HOME/.nvm/versions/node"/*/bin \
-         "$HOME/.local/share/fnm/node-versions"/*/installation/bin \
-         "$HOME/.asdf/shims"; do
-  [ -d "$d" ] && PATH="$d:$PATH"
-done
-export PATH
-`
+const pathPrelude = posixenv.PathPrelude
 
 // PathPrelude exposes the search-path setup to callers that build their own
 // probe commands, so there is one list to keep current rather than several.
@@ -50,10 +23,11 @@ func PathPrelude() string { return pathPrelude }
 
 // Presence is what one probed binary looks like on a server.
 type Presence struct {
-	Binary    string `json:"binary"`
-	Installed bool   `json:"installed"`
-	Path      string `json:"path"`
-	Version   string `json:"version"`
+	Binary    string             `json:"binary"`
+	Installed bool               `json:"installed"`
+	Path      string             `json:"path"`
+	Version   string             `json:"version"`
+	Tmux      *posixenv.TmuxInfo `json:"tmux,omitempty"`
 }
 
 // ToolStatus pairs a catalogue entry with what was found on the server.
@@ -77,6 +51,7 @@ type Report struct {
 	Runtimes []ToolStatus        `json:"runtimes"`
 	Presence map[string]Presence `json:"presence"`
 	Error    string              `json:"error"`
+	Tmux     *posixenv.TmuxInfo  `json:"tmux,omitempty"`
 }
 
 // Detect probes every catalogue binary in a single round trip. Doing this as
@@ -90,6 +65,9 @@ func Detect(run Runner, serverID string) Report {
 	script.WriteString(`printf 'os` + fieldSep + `%s\n' "$(uname -sr 2>/dev/null || echo unknown)"; `)
 	script.WriteString(`printf 'shell` + fieldSep + `%s\n' "${SHELL:-unknown}"; `)
 	for _, b := range binaries {
+		if b == "tmux" {
+			continue
+		}
 		q := sshx.ShellQuote(b)
 		// One line per binary: bin<sep>name<sep>path. Version is read separately
 		// only for what is present, to keep this pass fast.
@@ -98,7 +76,12 @@ func Detect(run Runner, serverID string) Report {
 			q, q))
 	}
 
+	// Keep the tmux version check in this round trip. Preserve its exit
+	// status and diagnostics even when the rest of the toolkit is usable.
+	script.WriteString(posixenv.TmuxCheck)
 	res, err := run.Exec(serverID, script.String())
+	info := posixenv.ParseTmux(res.Stdout, res.Stderr, res.Code, err)
+	rep.Tmux = &info
 	if err != nil {
 		rep.Error = err.Error()
 		return rep
@@ -115,6 +98,7 @@ func Detect(run Runner, serverID string) Report {
 			rep.Presence[parts[1]] = Presence{Binary: parts[1], Installed: true, Path: parts[2]}
 		}
 	}
+	rep.Presence["tmux"] = TmuxPresence(info)
 	for _, b := range binaries {
 		if _, ok := rep.Presence[b]; !ok {
 			rep.Presence[b] = Presence{Binary: b}
@@ -123,6 +107,7 @@ func Detect(run Runner, serverID string) Report {
 
 	// Version strings for the installed tools, again in one round trip.
 	versions := versionsFor(run, serverID, rep.Presence)
+	versions["tmux"] = info.Version
 
 	for _, t := range All() {
 		st := ToolStatus{Tool: t}
@@ -147,12 +132,17 @@ func Detect(run Runner, serverID string) Report {
 	return rep
 }
 
+// TmuxPresence keeps "found a file" separate from "tmux -V succeeded".
+func TmuxPresence(info posixenv.TmuxInfo) Presence {
+	return Presence{Binary: "tmux", Installed: info.Path != "", Path: info.Path, Version: info.Version, Tmux: &info}
+}
+
 func versionsFor(run Runner, serverID string, presence map[string]Presence) map[string]string {
 	var script strings.Builder
 	script.WriteString(pathPrelude)
 	wanted := 0
 	for _, t := range All() {
-		if !presence[t.Binary].Installed || t.VersionArgs == "" {
+		if t.Binary == "tmux" || !presence[t.Binary].Installed || t.VersionArgs == "" {
 			continue
 		}
 		wanted++

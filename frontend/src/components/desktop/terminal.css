@@ -1,0 +1,334 @@
+/* Terminal tabs stay in one independently scrollable row. The toolbar
+   remains reachable even when there are many more tabs than panes. */
+.dterm-workspace {
+  container: terminal / inline-size;
+  min-height: 0;
+  --terminal-inset: var(--d-pad);
+  --terminal-bar: 50px;
+}
+
+.dterm-bar {
+  height: var(--terminal-bar);
+  color: var(--d-light);
+  background: var(--d-paper);
+  border-color: var(--d-line);
+}
+
+.dterm-tabs { padding-inline: 10px; }
+.dterm-pill {
+  background: color-mix(in srgb, var(--d-accent) 8%, transparent);
+  box-shadow: inset 0 -2px 0 var(--d-accent);
+}
+
+.dterm-tab {
+  gap: 8px;
+  max-width: 100%;
+  padding-inline: 14px;
+  font-size: 13px;
+  color: var(--d-light);
+  cursor: pointer;
+}
+
+.dterm-tab:hover,
+.dterm-tab[data-visible='true'] { color: var(--d-txt); background: var(--d-field); }
+.dterm-tab[data-current='true'] { color: var(--d-ink); background: transparent; }
+.dterm-tab .d-mark { width: 18px; height: 18px; background: none; }
+.dterm-tab .d-mark svg { width: 17px; height: 17px; }
+.dterm-label { max-width: 180px; min-width: 0; cursor: pointer; }
+.dterm-controls { padding-inline: 8px 14px; gap: 4px; }
+.dterm-controls button {
+  min-height: 32px;
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+  color: var(--d-light);
+}
+
+.dterm-controls button > svg { height: 17px; width: 17px; stroke-width: 1.7; }
+.dterm-controls button:hover { background: var(--d-field); color: var(--d-ink); }
+.dterm-controls button[aria-pressed='true'] { background: var(--d-accentbg); color: var(--d-accent); }
+
+/* Hover swaps the status dot for close without shifting tabs under the pointer.
+   On touch devices keep the separate, always visible active-tab close control. */
+@media (hover: hover) and (pointer: fine) {
+  .dterm-tab { padding-right: 28px; }
+  .dterm-tab > .dterm-status {
+    position: absolute;
+    right: 14px;
+  }
+  .dterm-tab:hover > .dterm-status,
+  .dterm-tab:focus-within > .dterm-status { opacity: 0; }
+  .dterm-tab .dterm-close {
+    position: absolute;
+    right: 7px;
+    display: grid;
+    place-items: center;
+    height: 20px;
+    width: 20px;
+    color: var(--d-txt);
+    cursor: pointer;
+  }
+}
+
+/* FitAddon reads the computed dimensions of .xterm's parent, including its
+   padding. Put the inset one level farther out so it never costs a row. */
+.dterm-workspace [data-terminal] > .am-term { padding: 4px 8px; }
+.dterm-workspace [data-terminal='single'] > .am-term { padding: 22px var(--terminal-inset) 8px; }
+/* xterm otherwise paints a black rectangle inside the default dark inset. */
+[data-theme='macos-dark'] .am-term .xterm-scrollable-element {
+  background-color: transparent !important;
+}
+.dterm-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  height: 100%;
+  padding: 20px;
+  background: var(--am-bg);
+  color: var(--am-muted);
+  overflow: auto;
+  justify-content: safe center;
+  text-align: center;
+}
+
+.dterm-empty h2 { font-size: 18px; font-weight: 600; color: var(--am-fg); }
+.dterm-empty .d-btn { margin-top: 8px; }
+
+@container terminal (max-width: 740px) {
+  .dterm-workspace [data-terminal='single'] > .am-term { padding: 12px; }
+  .dterm-tabs { padding-inline: 4px; }
+  .dterm-controls { gap: 2px; padding-inline: 4px 6px; }
+  .dterm-label { max-width: 135px; }
+}
+
+@container terminal (max-width: 510px) {
+  .dterm-controls { gap: 0; }
+  .dterm-controls button { width: 28px; }
+  .dterm-tab { padding-left: 9px; gap: 6px; }
+  .dterm-label { max-width: 105px; }
+}
+
+.dterm-status {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  color: var(--d-muted);
+}
+
+.dterm-status::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.dterm-status[data-state='waiting'] { color: var(--d-warn); }
+.dterm-status[data-state='working'] { color: var(--d-good); }
+.dterm-status[data-state='review'] { color: var(--d-accent); }
+.dterm-badge {
+  padding: 4px 8px;
+  font-size: 12px;
+  line-height: 17px;
+  border-radius: 7px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.dterm-panel {
+  container: session / inline-size;
+  --session-inset: var(--d-edge);
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  background: var(--d-paper);
+  color: var(--d-ink);
+}
+
+.dterm-panel-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  height: 60px;
+  padding-inline: var(--session-inset) 16px;
+  border-bottom: 1px solid var(--d-line);
+}
+
+.dterm-panel-picker,
+.dterm-count {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.dterm-panel-picker { margin-left: -6px; font-size: 15px; font-weight: 600; }
+.dterm-panel-picker svg { flex: none; color: var(--d-light); }
+.dterm-count { color: var(--d-accent); background: var(--d-accentbg); font-size: 12px; }
+.dterm-panel-picker:hover, .dterm-peer:hover { background: var(--d-field); }
+
+.dterm-detail { display: flex; flex-direction: column; height: 100%; }
+.dterm-detail-scroll {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+  padding: var(--session-inset);
+}
+
+.dterm-detail-lead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.dterm-detail h2 {
+  margin: 14px 0 16px;
+  font-size: 21px;
+  line-height: 1.35;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.dterm-detail dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 11px 16px;
+  font-size: 13px;
+  color: var(--d-txt);
+}
+
+.dterm-detail dt { display: flex; align-items: center; gap: 9px; align-self: start; color: var(--d-light); }
+.dterm-detail dt svg { width: 15px; height: 15px; stroke-width: 1.7; }
+.dterm-detail dd { overflow-wrap: anywhere; user-select: text; }
+.dterm-peers { margin-top: 24px; border-top: 1px solid var(--d-line); padding-top: 22px; }
+.dterm-peers h3 { margin-bottom: 10px; font-size: 14px; font-weight: 600; }
+.dterm-peer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-inline: -8px;
+  padding: 9px;
+  width: calc(100% + 16px);
+  border-radius: 8px;
+  font-size: 14px;
+  cursor: pointer;
+  text-align: left;
+}
+.dterm-peer small { margin-top: 2px; color: var(--d-light); font-size: 12px; }
+.dterm-detail footer { flex: none; padding: 12px var(--session-inset) var(--session-inset); }
+.dterm-detail footer .d-btn { width: 100%; min-height: 40px; }
+
+@container session (max-width: 330px) {
+  .dterm-panel-bar, .dterm-detail { --session-inset: 16px; }
+  .dterm-detail h2 { font-size: 19px; }
+  .dterm-detail dl { column-gap: 10px; }
+}
+@media (max-height: 720px) {
+  .dterm-panel-bar { height: 48px; }
+  .dterm-workspace { --terminal-bar: 42px; }
+  .dterm-detail { --session-inset: 16px; }
+  .dterm-workspace [data-terminal='single'] > .am-term { padding-block: 10px 6px; }
+}
+
+.dterm-status[data-state='opening'] { color: var(--am-warn); }
+.dterm-status[data-state='error'] { color: var(--am-danger); }
+.dterm-zoom .am-icon-btn {
+  border: 1px solid var(--am-line);
+  background: var(--am-surface);
+  color: var(--am-muted);
+}
+.dterm-detach {
+  position: absolute;
+  inset: var(--terminal-bar) 0 auto;
+  display: flex;
+  justify-content: center;
+  z-index: 20;
+  pointer-events: none;
+}
+.dterm-detach span {
+  padding: 7px 14px;
+  border-radius: 0 0 8px 8px;
+  font-size: 13px;
+  background: var(--am-tint);
+  color: var(--am-accent);
+}
+
+/* Keep find, reconnect and error text outside the measured xterm surface.
+   Covering its bottom row makes the live prompt impossible to read. */
+.am-term {
+  container: term-pane / inline-size;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  background: var(--color-ink-950);
+}
+.am-term-view { min-height: 0; flex: 1; overflow: hidden; }
+.am-term-find, .am-term-state {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+  color: var(--am-text);
+  background: var(--am-surface);
+  border: 1px solid var(--am-line);
+  border-radius: var(--am-radius);
+  font-size: 14px;
+}
+.am-term-find { padding: 4px; margin-bottom: 6px; }
+.am-term-find label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  height: var(--am-hit);
+  min-width: 0;
+  gap: 8px;
+  padding: 0 9px;
+  border: 1px solid var(--am-line);
+  border-radius: var(--am-radius);
+  background: var(--am-field);
+  color: var(--am-muted);
+}
+.am-term-find label:focus-within { border-color: var(--am-accent); }
+.am-term-find input { min-width: 0; flex: 1; color: var(--am-fg); outline: none; text-overflow: ellipsis; }
+.am-term-find output { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--am-accent); }
+.am-term-find output[data-empty='true'] { color: var(--am-warn); }
+.am-term-state { margin-top: 6px; padding: 8px 10px; gap: 10px; }
+.am-term-state > svg { flex-shrink: 0; color: var(--am-warn); }
+.am-term-state[data-state='error'] svg { color: var(--am-danger); }
+.am-term-state[data-state='opening'] svg { color: var(--am-accent); }
+.am-term-state > div { min-width: 0; flex: 1; max-height: clamp(40px, 18dvh, 140px); overflow: auto; user-select: text; overflow-wrap: anywhere; }
+.am-term-state strong { font-weight: 550; color: var(--am-fg); }
+.am-term-state p { font-size: 13px; color: var(--am-muted); white-space: pre-wrap; }
+.am-term:has(.am-term-find) ~ .dterm-zoom,
+.ph-terminal:has(.am-term-find) > .am-keyboard { display: none; }
+@container term-pane (max-width: 420px) {
+  .am-term-find label > svg { display: none; }
+  .am-term-find { gap: 0; }
+  .am-term-find label { gap: 4px; padding-inline: 6px; }
+  .am-term-state > svg { display: none; }
+}
+@container term-pane (max-width: 255px) {
+  .am-term-find { flex-wrap: wrap; justify-content: flex-end; }
+  .am-term-find label { flex-basis: 100%; }
+  .am-term-state { flex-wrap: wrap; gap: 5px; }
+  .am-term-state > div { flex-basis: 100%; }
+}
+@container terminal (max-width: 410px) {
+  .dterm-controls { max-width: 66%; overflow-x: auto; }
+}
+@media (pointer: coarse) {
+  .am-term-find, .am-term-state { --am-hit: 44px; }
+  .am-term-find input { font-size: 16px; }
+}

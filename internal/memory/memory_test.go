@@ -350,3 +350,82 @@ func TestNormaliseMakesUnitVectors(t *testing.T) {
 		}
 	}
 }
+
+func TestFirstPutAfterEmptySearchIsImmediatelySearchable(t *testing.T) {
+	ctx := context.Background()
+	ix, _ := newIndex(t, &fakeEmbedder{}, "fake-v1")
+	q := memory.Query{Text: "payment"}
+	if hits, err := ix.Search(ctx, q); err != nil || len(hits) != 0 {
+		t.Fatalf("empty search: %v, %v", hits, err)
+	}
+	m := put(t, ix, "Payment", "payment latency")
+	if hits, err := ix.Search(ctx, q); err != nil || len(hits) != 1 || hits[0].Memory.ID != m.ID {
+		t.Fatalf("fresh search: %v, %v", hits, err)
+	}
+}
+
+func TestCanceledRebuildKeepsCompletedRowsSearchable(t *testing.T) {
+	emb := &fakeEmbedder{fail: errors.New("offline")}
+	ix, _ := newIndex(t, emb, "fake-v1")
+	for range 17 {
+		if _, err := ix.Put(context.Background(), store.Memory{Body: "payment"}); err != nil {
+			t.Fatalf("store: %v", err)
+		}
+	}
+	ix.SetEmbedder(&fakeEmbedder{})
+	q := memory.Query{Text: "payment", TopK: 25}
+	if hits, err := ix.Search(context.Background(), q); err != nil || len(hits) != 0 {
+		t.Fatalf("search before rebuild: %v, %v", hits, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	err := ix.Reindex(ctx, func(done, total int) {
+		if done > 0 && done < total {
+			cancel()
+		}
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("rebuild: %v", err)
+	}
+	stats, err := ix.Stats()
+	if err != nil || stats.Embedded == 0 || stats.Pending == 0 {
+		t.Fatalf("expected a partial index: %+v, %v", stats, err)
+	}
+	if hits, err := ix.Search(context.Background(), q); err != nil || len(hits) != stats.Embedded {
+		t.Fatalf("expected %d searchable rows, got %d, %v", stats.Embedded, len(hits), err)
+	}
+	if err := ix.Reindex(context.Background(), nil); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	if hits, err := ix.Search(context.Background(), q); err != nil || len(hits) != 17 {
+		t.Fatalf("expected all 17 searchable rows, got %d, %v", len(hits), err)
+	}
+}
+
+type embeddingFunc func(context.Context, string, []string) ([][]float32, error)
+
+func (f embeddingFunc) Embed(ctx context.Context, model string, texts []string) ([][]float32, error) {
+	return f(ctx, model, texts)
+}
+
+func TestTextCommittedBeforeEmbeddingAndEmptyEmbeddingRejected(t *testing.T) {
+	ctx := context.Background()
+	ix, st := newIndex(t, nil, "fake-v1")
+	ix.SetEmbedder(embeddingFunc(func(_ context.Context, _ string, _ []string) ([][]float32, error) {
+		rows, err := st.ListMemories(store.MemoryFilter{Text: "release"})
+		if err != nil || len(rows) != 1 || rows[0].HasVector {
+			t.Fatalf("expected one saved, unindexed text while embedding: %+v, %v", rows, err)
+		}
+		return [][]float32{{}}, nil
+	}))
+	res, err := ix.Put(ctx, store.Memory{Body: "release branch"})
+	if err != nil || res.EmbedError == "" || res.Memory.HasVector {
+		t.Fatalf("save with an empty vector: %+v, %v", res, err)
+	}
+	if err := ix.Reindex(ctx, nil); err == nil {
+		t.Fatal("an empty vector must not count as a successful rebuild")
+	}
+	if stats, err := ix.Stats(); err != nil || stats.Total != 1 || stats.Pending != 1 {
+		t.Fatalf("expected one pending row: %+v, %v", stats, err)
+	}
+}

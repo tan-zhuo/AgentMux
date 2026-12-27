@@ -1,0 +1,244 @@
+/* Resources use the workspace rail's surfaces and stay equally navigable
+   when the dock becomes a drawer. Rows have fixed heights for virtualization. */
+.d-resources {
+  container: resources / inline-size;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  color: var(--d-txt);
+  background: var(--d-paper);
+  font-size: 14px;
+}
+.d-resources > header, .dr-batch, .dr-tabs {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: 0 10px 0 14px;
+  border-bottom: 1px solid var(--d-line);
+}
+.d-resources > header { height: 50px; }
+.d-resources h2 {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--d-ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+.dr-action, .dr-fold, .dr-status button {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  color: var(--d-light);
+  border-radius: 7px;
+}
+.dr-action:hover:enabled, .dr-status button:hover:enabled, .dr-fold:hover {
+  background: var(--d-hover);
+  color: var(--d-ink);
+}
+.dr-action:disabled, .dr-status button:disabled { opacity: .5; }
+.dr-action.dr-danger:hover { color: var(--color-danger); }
+.dr-search {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  margin: 12px 12px 5px;
+  padding: 0 3px 0 9px;
+  background: var(--d-field);
+  border: 1px solid var(--d-border);
+  border-radius: 8px;
+  color: var(--d-muted);
+}
+.dr-search:focus-within { border-color: var(--d-accent); }
+.dr-search input { color: var(--d-ink); flex: 1; min-width: 0; outline: none; text-overflow: ellipsis; }
+.dr-search input::placeholder { color: var(--d-muted); }
+.dr-tabs { align-items: stretch; padding: 0 12px; }
+.dr-tabs button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: 1;
+  height: 40px;
+  min-width: 0;
+  color: var(--d-light);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+.dr-tabs button:hover { color: var(--d-ink); }
+.dr-tabs button[aria-pressed='true'] { color: var(--d-accent); border-color: currentColor; }
+.dr-tabs small, .dr-alert, .dr-number {
+  flex-shrink: 0;
+  padding: 0 6px;
+  line-height: 19px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  background: var(--d-field);
+  color: var(--d-light);
+  border-radius: 6px;
+}
+.dr-tabs [aria-pressed='true'] small, .dr-tabs small[data-match='true'] {
+  color: var(--d-accent);
+  background: var(--d-accentbg);
+}
+.dr-batch { min-height: 39px; color: var(--d-accent); background: var(--d-accentbg); font-size: 12px; }
+.dr-batch span { flex: 1; }
+.dr-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.dr-rows { position: relative; margin: 6px; }
+.dr-item {
+  position: absolute;
+  inset-inline: 0;
+  display: flex;
+  align-items: center;
+  padding-inline: 2px;
+  border-radius: 8px;
+}
+.dr-item:hover, .dr-item:focus-within { background: var(--d-hover); }
+.dr-item[data-selected='true'] { color: var(--d-accent); background: var(--d-accentbg); }
+.dr-item[data-kind='project'] { font-weight: 600; }
+.dr-item[data-kind='workspace'] { padding-left: 15px; }
+.dr-item[data-kind='agent'] { padding-left: 28px; }
+.dr-fold { width: 22px; height: 30px; }
+.dr-fold[aria-expanded='true'] svg { transform: rotate(90deg); }
+.dr-item input[type='checkbox'] {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--d-light) 52%, var(--d-field));
+  border-radius: 4px;
+  background: var(--d-field);
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin-inline: 4px;
+  accent-color: var(--d-accent);
+  cursor: pointer;
+}
+.dr-item input:checked { background: var(--d-primary); border-color: var(--d-primary); }
+.dr-item input:checked::after {
+  content: '';
+  width: 5px;
+  height: 9px;
+  border: solid white;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+.dr-item input:focus-visible { outline: 2px solid var(--d-accent); outline-offset: 2px; }
+.dr-item:is([data-kind='workspace'], [data-kind='agent'])::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: 12px;
+  width: 1px;
+  background: var(--d-line);
+}
+.dr-name, .dr-item[data-kind='add'] button {
+  display: flex;
+  flex: 1;
+  height: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+  padding: 0 3px;
+  border-radius: 6px;
+}
+.dr-item[data-kind='add'] button { color: var(--d-accent); padding-left: 39px; }
+.dr-name > svg { flex-shrink: 0; }
+.dr-name .d-mark { flex-shrink: 0; width: 21px; height: 21px; }
+.dr-label { min-width: 0; flex: 1; }
+.dr-label > span, .dr-label small, .dr-tabs span, .d-resources .d-btn span, .dr-title span {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dr-label > span { line-height: 20px; }
+.dr-label small { line-height: 17px; color: var(--d-muted); font-size: 12px; }
+.dr-label .d-dot { width: 6px; height: 6px; margin-right: 6px; vertical-align: 1px; }
+.dr-label .d-dot[data-live='true'], .dr-agent-state[data-state='working'] { color: var(--d-good); }
+.dr-agent-state[data-state='waiting'] { color: var(--d-warn); }
+.dr-agent-state[data-state='review'] { color: var(--d-accent); }
+.dr-alert { color: var(--d-warn); background: color-mix(in srgb, currentColor 12%, transparent); }
+.dr-item .dr-quick { color: var(--d-accent); }
+.dr-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 36px 20px;
+  align-items: center;
+  text-align: center;
+  color: var(--d-muted);
+}
+.d-resources > footer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 12px; border-top: 1px solid var(--d-line); }
+@container resources (max-width: 252px) {
+  .d-resources > header { padding-inline: 10px 6px; }
+  .d-resources > header h2 { font-size: 14px; }
+  .d-resources > header .dr-action { width: 26px; }
+  .dr-batch { padding-inline: 8px 4px; }
+  .dr-batch .dr-action { width: 26px; }
+  .dr-item .dr-quick, .dr-item::before { display: none; }
+  .dr-item[data-kind='workspace'] { padding-left: 9px; }
+  .dr-item[data-kind='agent'] { padding-left: 16px; }
+  .dr-name { gap: 4px; }
+  .dr-alert + .dr-number { display: none; }
+}
+@media (max-height: 720px) {
+  .d-resources > header { height: 42px; }
+}
+@media (hover: hover) and (pointer: fine) {
+  .dr-item:not(:hover, :focus-within, [data-selected='true']) .dr-quick { opacity: 0; }
+}
+@media (pointer: coarse) {
+  .dr-action, .dr-fold { width: 34px; height: 36px; }
+  .dr-item input[type='checkbox'] { margin-inline: 8px; width: 18px; height: 18px; }
+  .dr-search { height: 40px; }
+}
+
+/* Native window chrome and session status share a thin, quiet baseline. */
+.dr-title, .dr-status {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 30px;
+  padding-inline: 14px;
+  background: var(--d-nav);
+  color: var(--d-light);
+  font-size: 12px;
+  user-select: none;
+}
+.dr-title { position: relative; border-bottom: 1px solid var(--d-line); }
+.dr-controls { display: flex; align-items: center; gap: 8px; }
+.dr-controls button:focus-visible svg { opacity: 1; }
+.dr-title span { position: absolute; inset-inline: 22%; text-align: center; pointer-events: none; }
+.dr-status {
+  container: status / inline-size;
+  align-items: center;
+  gap: 16px;
+  border-top: 1px solid var(--d-line);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dr-status > span, .dr-utilities { display: flex; align-items: center; min-width: 0; gap: 7px; }
+.dr-status > span span { overflow: hidden; text-overflow: ellipsis; }
+.dr-status svg { flex-shrink: 0; color: var(--d-muted); }
+.dr-status .dr-utilities svg { color: inherit; }
+.dr-status svg[data-active='true'] { color: var(--d-good); }
+.dr-utilities { margin-left: auto; flex-shrink: 0; gap: 3px; }
+.dr-utilities .dr-warning { width: auto; padding: 0 6px; gap: 5px; color: var(--d-warn); }
+.dr-age { margin: 0 2px 0 9px; color: var(--d-muted); }
+@container status (max-width: 600px) {
+  .dr-age, .dr-warning span { display: none; }
+}
+@media (pointer: coarse) {
+  .dr-status { height: 38px; }
+  .dr-status button { width: 34px; height: 34px; }
+}

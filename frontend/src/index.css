@@ -421,68 +421,6 @@
   }
 }
 
-/* The surface every floating thing sits on: sheets, menus, toasts, the palette.
-
-   This is Liquid Glass, as closely as a webview can draw it: a heavily blurred
-   and saturated sample of whatever is behind, tinted most of the way to the
-   surface colour, with a specular highlight along the top edge and a hairline
-   rim so the slab has an edge of its own against any backdrop. The tint is
-   deliberately strong. An earlier, clearer version let terminal text crawl
-   under a dialog and made the thing you were meant to read the hardest thing
-   on screen; at this opacity the blur reads as depth and nothing behind it
-   reads as text.
-
-   Both fallbacks go opaque: a browser without backdrop-filter would otherwise
-   show the terminal straight through a tinted panel, and someone who has
-   turned transparency down in Accessibility has asked for exactly that. */
-@utility material {
-  background: color-mix(in srgb, var(--color-ink-850) 86%, transparent);
-  -webkit-backdrop-filter: blur(36px) saturate(1.7);
-  backdrop-filter: blur(36px) saturate(1.7);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, white 9%, transparent),
-    inset 0 0 0 0.5px color-mix(in srgb, white 7%, transparent);
-
-  @supports not (backdrop-filter: blur(1px)) {
-    background: var(--color-ink-850);
-  }
-  @media (prefers-reduced-transparency: reduce) {
-    background: var(--color-ink-850);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-}
-
-/* In light mode the glass is a frosted white, and its edge is drawn with a
-   shadow rather than a highlight, because there is nothing lighter than white
-   to highlight with. */
-[data-mode='light'] .material {
-  background: color-mix(in srgb, var(--color-ink-850) 80%, transparent);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, white 70%, transparent),
-    inset 0 0 0 0.5px color-mix(in srgb, black 10%, transparent);
-}
-
-/* Chrome that is translucent but not floating: the title bar, the status bar,
-   a drawer's own background. Lighter than `material` so the content under it
-   can still be sensed — which is the point of a toolbar that lets a scrolled
-   list pass beneath it — and with no rim, because it is part of the window
-   rather than a thing placed on it. */
-@utility material-bar {
-  background: color-mix(in srgb, var(--color-ink-900) 88%, transparent);
-  -webkit-backdrop-filter: blur(24px) saturate(1.5);
-  backdrop-filter: blur(24px) saturate(1.5);
-
-  @supports not (backdrop-filter: blur(1px)) {
-    background: var(--color-ink-900);
-  }
-  @media (prefers-reduced-transparency: reduce) {
-    background: var(--color-ink-900);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-}
-
 /* The hairline separator. macOS draws these at well under full contrast; a
    solid 1px line at token colour reads as a drawn box rather than a seam. */
 @utility hairline {
@@ -519,25 +457,6 @@
 }
 
 @layer components {
-  .overview {
-    background: linear-gradient(115deg, color-mix(in srgb, var(--color-accent) 3%, transparent), transparent 65%),
-      var(--color-ink-900);
-  }
-
-  /* The default dark theme has neutral system greys. A cool glass tint on the
-     overview separates it from the terminal without changing other themes. */
-  [data-theme='macos-dark'] .overview {
-    --color-ink-900: #101216;
-    --color-ink-850: #191c22;
-    --color-ink-800: #22252d;
-    --color-ink-300: #b1b6c2;
-    --color-ink-100: #f4f6fb;
-    --color-accent: #86aaff;
-    --color-accent-dim: #355ef6;
-    --color-warn: #ffc34a;
-    --color-ok: #72e789;
-  }
-
   .overview-logo {
     position: relative;
     display: block;
@@ -562,89 +481,6 @@
     background: linear-gradient(135deg, #658aff, #2446ee);
   }
 
-  [data-mode='light'] .overview {
-    --color-accent: color-mix(in srgb, var(--color-accent-dim) 25%, #124fb8);
-    --color-accent-dim: #245bd9;
-  }
-  .overview button {
-    @apply cursor-pointer transition-colors disabled:cursor-default disabled:opacity-50;
-  }
-  .overview button:focus-visible,
-  .overview select:focus-visible {
-    @apply outline-2 -outline-offset-2 outline-accent;
-  }
-  .overview-link {
-    @apply flex min-h-11 w-full items-center gap-3 rounded-control px-3 text-sm font-medium text-ink-200 hover:bg-ink-100/5 lg:text-base;
-  }
-  .overview-link[aria-current],
-  .overview-link[aria-pressed='true'] {
-    @apply bg-accent/20 text-ink-100;
-  }
-  .overview-link[aria-current] svg { @apply text-accent; }
-
-  .overview-count {
-    @apply inline-grid h-[21px] min-w-[21px] shrink-0 place-items-center rounded-full bg-ink-100/10 px-1.5 text-[13px] font-semibold text-ink-200 tabular-nums;
-  }
-  .overview-icon,
-  .overview-create {
-    @apply inline-flex size-11 shrink-0 items-center justify-center rounded-control;
-  }
-  .overview-icon:hover {
-    @apply bg-ink-100/10;
-  }
-  .overview-control {
-    @apply h-11 rounded-control border border-ink-100/20 bg-ink-800/75 text-sm shadow-sm;
-  }
-  .overview select { @apply cursor-pointer; }
-  .overview option { @apply bg-ink-800 text-ink-100; }
-  .overview-create {
-    @apply gap-2 md:w-auto md:bg-accent-dim md:px-5 md:font-semibold md:text-white md:shadow-sm md:hover:brightness-110;
-  }
-  .overview-status {
-    @apply flex h-auto items-stretch rounded-[10px];
-  }
-  .overview-status button {
-    @apply relative flex min-h-11 flex-auto items-center justify-center gap-1 rounded-[9px] text-[13px] font-medium whitespace-nowrap text-ink-200 hover:bg-ink-100/5 md:min-h-13 md:flex-1 md:gap-2 md:text-base;
-  }
-  .overview-status button:not(:first-child)::before {
-    @apply absolute left-0 h-1/2 w-px bg-ink-100/15;
-    content: '';
-  }
-  .overview-status button[aria-pressed='true'] {
-    @apply bg-accent/20 font-semibold text-ink-100 ring-1 ring-accent/60;
-  }
-  .overview-status button[aria-pressed='true']::before,
-  .overview-status button[aria-pressed='true'] + button::before { display: none; }
-  .overview-row {
-    @apply flex w-full items-center gap-2.5 px-3 text-left hover:bg-ink-100/5 active:bg-ink-100/10 md:gap-4 md:px-4;
-  }
-  .overview-row svg,
-  .overview-link svg { flex-shrink: 0; }
-  .overview-bottom {
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-  .overview-bottom button {
-    @apply flex h-[60px] flex-1 flex-col items-center justify-center gap-1;
-  }
-  .overview-bottom svg { @apply size-5; }
-
-  @media (max-width: 374px) {
-    .overview-status button { @apply flex-col gap-0 py-1 text-xs; }
-    .overview-row { @apply gap-2 px-2; }
-  }
-}
-
-@layer components {
-  .team-layout {
-    @apply grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(330px,32%)] xl:gap-5;
-  }
-  .team-panel {
-    @apply rounded-card border border-ink-100/15 bg-ink-850/65 p-3.5 shadow-sm md:p-5;
-  }
-  .team-heading {
-    @apply flex items-center gap-2 text-base font-semibold md:text-lg;
-  }
-  .team-heading > svg { @apply shrink-0 text-accent; }
   .team-note { @apply text-[13px] leading-relaxed text-ink-300; }
   .team-link {
     @apply inline-flex min-h-9 shrink-0 items-center gap-1 text-sm font-medium text-accent hover:underline;
@@ -652,17 +488,13 @@
   .team-input {
     @apply block min-h-11 w-full min-w-0 resize-y rounded-control border border-ink-100/20 bg-ink-900/55 px-3 py-2 text-base leading-relaxed text-ink-100 placeholder:text-ink-300/80 focus:border-accent focus:outline-none md:text-sm;
   }
-  .team-icon { @apply inline-grid size-8 place-items-center rounded-control text-ink-300 hover:bg-ink-100/10 hover:text-ink-100; }
   .team-primary {
     @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-control bg-accent-dim px-4 text-sm font-semibold text-white hover:brightness-110;
-  }
-  .team-mode {
-    @apply flex w-full items-start gap-3 rounded-control border border-ink-100/10 px-3 py-3 text-left hover:bg-ink-100/5;
   }
   .team-dep {
     @apply flex min-h-9 min-w-9 items-center justify-center gap-1 rounded-control border border-ink-100/20 px-2 hover:bg-ink-100/5;
   }
-  .team-mode[aria-pressed='true'], .team-dep[aria-pressed='true'] {
+  .team-dep[aria-pressed='true'] {
     @apply border-accent/60 bg-accent/10;
   }
 }

@@ -1,13 +1,7 @@
 import { shallow } from 'zustand/shallow'
 import { RIGHT_MAX, RIGHT_MIN, SIDEBAR_MAX, SIDEBAR_MIN } from '../store/useAppStore'
 import { useViewport } from './useCompact'
-
-/** The least the terminal is left with beside docked panels. A phone-width
- *  terminal still reads at this; much under it and a prompt wraps every word. */
-export const TERMINAL_MIN = 360
-
-/** The Splitter's `w-1`, as a number the arithmetic can use. */
-const SPLITTER = 4
+import { SPLITTER, TERMINAL_MIN } from './paneLayout'
 
 export type PaneFit = {
   /** Width each docked panel gets, or null for one with no dock: closed,
@@ -32,9 +26,9 @@ export type PaneFit = {
  * `side` and `right` are what each docked panel asks for, or null for one
  * that is not docked at all.
  */
-export function fitPanes(viewport: number, side: number | null, right: number | null): PaneFit {
+export function fitPanes(viewport: number, side: number | null, right: number | null, terminalMin = TERMINAL_MIN): PaneFit {
   // Room beside the terminal for one panel, and for two.
-  const alone = viewport - TERMINAL_MIN - SPLITTER
+  const alone = viewport - terminalMin - SPLITTER
   const shared = alone - SPLITTER
 
   if (side != null && right != null && shared >= SIDEBAR_MIN + RIGHT_MIN) {
@@ -57,6 +51,6 @@ export function fitPanes(viewport: number, side: number | null, right: number | 
 }
 
 /** `fitPanes` against the live viewport, re-fitted as the window changes. */
-export function useFittedPanes(side: number | null, right: number | null): PaneFit {
-  return useViewport((width) => fitPanes(width, side, right), shallow)
+export function useFittedPanes(side: number | null, right: number | null, terminalMin = TERMINAL_MIN, rail = 0): PaneFit {
+  return useViewport((width) => fitPanes(width - rail, side, right, terminalMin), shallow)
 }

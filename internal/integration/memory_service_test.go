@@ -1,8 +1,12 @@
 package integration
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"agentmux/internal/app"
 	"agentmux/internal/memory"
@@ -120,4 +124,101 @@ func TestMemoryTextFilterIsLiteral(t *testing.T) {
 // memoryQuery keeps the test readable; the service takes the full query shape.
 func memoryQuery(text string) memory.Query {
 	return memory.Query{Text: text, TopK: 5}
+}
+
+type waitingEmbedder struct {
+	request chan struct{}
+}
+
+func (e *waitingEmbedder) Embed(ctx context.Context, _ string, _ []string) ([][]float32, error) {
+	close(e.request)
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestMemoryCancelAndRecover(t *testing.T) {
+	core := newCore(t)
+	svc := app.NewMemoryService(core)
+	core.Memory.SetEmbedder(nil)
+	result, err := svc.Add(store.Memory{Body: "payment note", HasVector: true, EmbeddingModel: "forged", Dim: 12})
+	if err != nil || result.EmbedError == "" || result.Memory.HasVector || result.Memory.EmbeddingModel != "" {
+		t.Fatalf("offline add reported invalid state: %+v, %v", result, err)
+	}
+	finished := make(chan app.ReindexStatus, 4)
+	core.SetEmitter(func(name string, data any) {
+		if name == "memory:reindex" {
+			status := data.(app.ReindexStatus)
+			if !status.Running {
+				finished <- status
+			}
+		}
+	})
+	wait := func() app.ReindexStatus {
+		t.Helper()
+		select {
+		case status := <-finished:
+			if state := svc.ReindexState(); state != status {
+				t.Fatalf("late subscriber sees %+v, expected %+v", state, status)
+			}
+			return status
+		case <-time.After(5 * time.Second):
+			t.Fatal("missing reindex completion")
+			return app.ReindexStatus{}
+		}
+	}
+	if err := svc.Reindex(); err != nil {
+		t.Fatal(err)
+	}
+	if status := wait(); status.Error == "" || status.Canceled {
+		t.Fatalf("offline rebuild: %+v", status)
+	}
+	mock := &waitingEmbedder{request: make(chan struct{})}
+	core.Memory.SetEmbedder(mock)
+	if err := svc.Reindex(); err != nil {
+		t.Fatal(err)
+	}
+	defer svc.CancelReindex()
+	select {
+	case <-mock.request:
+	case <-time.After(5 * time.Second):
+		t.Fatal("rebuild did not request embeddings")
+	}
+	if !svc.ReindexState().Running || svc.Reindex() == nil {
+		t.Fatal("active rebuild must be visible and single-flight")
+	}
+	svc.CancelReindex()
+	if status := wait(); !status.Canceled || status.Error != "" {
+		t.Fatalf("cancel must not report a successful rebuild: %+v", status)
+	}
+	if rows, err := svc.List(store.MemoryFilter{Text: "payment"}); err != nil || len(rows) != 1 || rows[0].HasVector {
+		t.Fatalf("text after failed/canceled rebuild: %+v, %v", rows, err)
+	}
+
+	// Exercise the real HTTP client against an isolated, deterministic Ollama fixture.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/embed":
+			_, _ = w.Write([]byte(`{"embeddings":[[1,0]]}`))
+		case "/api/version":
+			_, _ = w.Write([]byte(`{"version":"test"}`))
+		case "/api/tags":
+			_, _ = w.Write([]byte(`{"models":[{"name":"bge-m3:latest"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	status, err := app.NewLLMService(core).SaveConfig(app.LLMConfig{BaseURL: server.URL, EmbedModel: "bge-m3"})
+	if err != nil || !status.Reachable || !status.EmbedModelReady {
+		t.Fatalf("model probe: %+v, %v", status, err)
+	}
+	if err := svc.Reindex(); err != nil {
+		t.Fatal(err)
+	}
+	if status := wait(); status.Canceled || status.Error != "" || status.Done != 1 || status.Total != 1 {
+		t.Fatalf("successful rebuild: %+v", status)
+	}
+	if hits, err := svc.Search(memoryQuery("payment")); err != nil || len(hits) != 1 || hits[0].Memory.ID != result.Memory.ID {
+		t.Fatalf("search after recovery: %+v, %v", hits, err)
+	}
 }

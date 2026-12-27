@@ -1,4 +1,5 @@
-import clsx from 'clsx'
+import './editorForms.css'
+import { isDesktopKind } from '../lib/types'
 import {
   Bot,
   FileCode2,
@@ -6,6 +7,7 @@ import {
   Layers,
   Monitor,
   Server,
+  Search,
   TerminalSquare,
   type LucideIcon,
 } from 'lucide-react'
@@ -134,6 +136,7 @@ export function SplitDialog() {
     // terminals are channels on the one SSH connection, so this does not
     // re-authenticate.
     for (const s of snapshot.servers) {
+      if (isDesktopKind(s.kind)) continue
       out.push({
         key: `shell:${s.id}`,
         group: t('split.group.host'),
@@ -142,8 +145,8 @@ export function SplitDialog() {
           s.kind === 'local'
             ? t('tree.thisComputer')
             : s.kind === 'localwin'
-            ? t('tree.thisComputerWin')
-            : `${s.username}@${s.host}${s.port === 22 ? '' : `:${s.port}`}`,
+              ? t('tree.thisComputerWin')
+              : `${s.username}@${s.host}${s.port === 22 ? '' : `:${s.port}`}`,
         icon: Server,
         lead: <ConnDot connected={!!connections[s.id]?.connected} />,
         run: () =>
@@ -164,6 +167,7 @@ export function SplitDialog() {
     // A separate pass, because rows are grouped by the order they are pushed in
     // and a file browser next to a terminal is its own kind of pane.
     for (const s of snapshot.servers) {
+      if (isDesktopKind(s.kind)) continue
       out.push({
         key: `files:${s.id}`,
         group: t('split.group.files'),
@@ -219,87 +223,88 @@ export function SplitDialog() {
       title={t('palette.addPane')}
       onClose={close}
       footer={
-        <p className="mr-auto text-[11px] leading-relaxed text-ink-500">
+        <p className="mr-auto am-edit-hint">
           {t('split.footer.pane', {
             n: Math.min(paneIds.length + 1, MAX_PANES),
             total: MAX_PANES,
           })}{' '}
           {/* The two shortcuts are set in mono inside the sentence, and where a
               language puts them is the translation's business. */}
-          {tParts(t('split.footer.keys')).map((piece, i) =>
-            piece.slot ? (
-              <span key={i} className="font-mono">
-                {piece.text === 'close' ? '⇧⌘\\' : '⌘\\'}
-              </span>
-            ) : (
-              <span key={i}>{piece.text}</span>
-            ),
-          )}
+          <span className="am-shortcut">
+            {tParts(t('split.footer.keys')).map((piece, i) =>
+              piece.slot ? (
+                <span key={i} className="font-mono">
+                  {piece.text === 'close' ? '⇧⌘\\' : '⌘\\'}
+                </span>
+              ) : (
+                <span key={i}>{piece.text}</span>
+              ),
+            )}
+          </span>
         </p>
       }
     >
-      <input
-        autoFocus
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowDown') {
-            e.preventDefault()
-            setCursor((c) => Math.min(c + 1, filtered.length - 1))
-          } else if (e.key === 'ArrowUp') {
-            e.preventDefault()
-            setCursor((c) => Math.max(c - 1, 0))
-          } else if (e.key === 'Enter') {
-            e.preventDefault()
-            choose(filtered[cursor])
-          }
-        }}
-        placeholder={t('split.placeholder')}
-        className={clsx(inputClass, 'mb-1')}
-      />
-
-      <div ref={listRef} className="-mx-1">
-        {filtered.map((c, i) => {
-          const Icon = c.icon
-          const header = c.group !== lastGroup ? c.group : null
-          lastGroup = c.group
-          return (
-            <div key={c.key}>
-              {header && (
-                <p className="px-1 pb-1 pt-2.5 text-[10px] font-semibold uppercase tracking-wide text-ink-500">
-                  {header}
-                </p>
-              )}
-              <button
-                data-cursor={i === cursor}
-                onMouseEnter={() => setCursor(i)}
-                onClick={() => choose(c)}
-                className={clsx(
-                  'flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-left text-xs',
-                  i === cursor ? 'bg-accent text-white' : 'text-ink-200 hover:bg-ink-800',
-                )}
-              >
-                {c.lead ?? <Icon size={13} className="shrink-0 opacity-60" />}
-                <span className="shrink-0 truncate">{c.label}</span>
-                {c.hint && (
-                  <span
-                    className={clsx(
-                      'min-w-0 flex-1 truncate text-right font-mono text-[10.5px]',
-                      i === cursor ? 'text-white/70' : 'text-ink-600',
+      <div className="am-editor">
+        <div className="am-split-search">
+          <Search size={17} aria-hidden />
+          <input
+            type="search"
+            aria-label={t('split.placeholder')}
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || !filtered.length) return
+              if (e.key === 'ArrowDown') {
+                e.preventDefault()
+                setCursor((c) => Math.min(c + 1, filtered.length - 1))
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault()
+                setCursor((c) => Math.max(c - 1, 0))
+              } else if (e.key === 'Enter') {
+                e.preventDefault()
+                choose(filtered[cursor])
+              }
+            }}
+            placeholder={t('split.placeholder')}
+            className={inputClass}
+          />
+        </div>
+        <div ref={listRef} className="am-split-list">
+          {filtered.map((c, i) => {
+            const Icon = c.icon
+            const header = c.group !== lastGroup ? c.group : null
+            lastGroup = c.group
+            return (
+              <div key={c.key}>
+                {header && <h3 className="am-edit-note">{header}</h3>}
+                <button
+                  data-cursor={i === cursor}
+                  onMouseMove={() => {
+                    if (cursor !== i) setCursor(i)
+                  }}
+                  onFocus={() => setCursor(i)}
+                  onClick={() => choose(c)}
+                >
+                  {c.lead ?? <Icon size={18} className="am-edit-note" />}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium">{c.label}</span>
+                    {c.hint && (
+                      <span className="block truncate am-edit-note" title={c.hint}>
+                        {c.hint}
+                      </span>
                     )}
-                  >
-                    {c.hint}
                   </span>
-                )}
-              </button>
-            </div>
-          )
-        })}
-        {!filtered.length && (
-          <p className="px-1 py-3 text-xs leading-relaxed text-ink-500">
-            {choices.length ? t('split.noMatches') : t('split.empty')}
-          </p>
-        )}
+                </button>
+              </div>
+            )
+          })}
+          {!filtered.length && (
+            <p className="py-6 text-center am-edit-note">
+              {choices.length ? t('split.noMatches') : t('split.empty')}
+            </p>
+          )}
+        </div>
       </div>
     </Modal>
   )

@@ -1,3 +1,5 @@
+import { TmuxHealth } from '../TmuxHealth'
+import { LoadingButton, ToolEmpty } from './PanelParts'
 import clsx from 'clsx'
 import {
   CheckCircle2,
@@ -5,7 +7,6 @@ import {
   Circle,
   Download,
   ExternalLink,
-  RefreshCw,
   ShieldAlert,
   Sparkles,
   Terminal,
@@ -17,7 +18,7 @@ import { useAppStore } from '../../store/useAppStore'
 import { useDialogs } from '../../store/useDialogs'
 import { useT } from '../../store/useI18n'
 import type { TFunc } from '../../lib/i18n'
-import { Badge, Button, Empty, textareaClass } from '../ui'
+import { Badge, Button, textareaClass } from '../ui'
 
 /**
  * One-click install for the common agent CLIs.
@@ -42,7 +43,16 @@ export function ToolkitPanel({ serverId }: { serverId: string }) {
     setLoading(true)
     try {
       const r = await toolkit.detect(serverId)
-      setReport(r)
+      // An unreachable host can return an error with null tool lists.
+      setReport(
+        r.error && !r.agents && !r.runtimes
+          ? null
+          : {
+              ...r,
+              agents: r.agents ?? [],
+              runtimes: r.runtimes ?? [],
+            },
+      )
       if (r.error) toast('error', r.error)
     } catch (e) {
       toast('error', errText(e))
@@ -74,7 +84,7 @@ export function ToolkitPanel({ serverId }: { serverId: string }) {
       tries++
       try {
         const p = await toolkit.verify(serverId, status.tool.id)
-        if (p.installed) {
+        if (p.installed && (!p.tmux || p.tmux.available)) {
           toast(
             'ok',
             p.version
@@ -139,7 +149,8 @@ export function ToolkitPanel({ serverId }: { serverId: string }) {
   async function verify(status: ToolStatus) {
     try {
       const p = await toolkit.verify(serverId, status.tool.id)
-      if (p.installed)
+      if (p.tmux && !p.tmux.available) toast('warn', p.tmux.error || t('control.runtimeFailed'))
+      else if (p.installed)
         toast(
           'ok',
           p.version
@@ -178,85 +189,102 @@ export function ToolkitPanel({ serverId }: { serverId: string }) {
     }
   }
 
+  // A command discovered on this machine must not silently default to a
+  // workspace on the first machine in the database.
+  function createAgentOnHost(command: string) {
+    const { selection, snapshot } = useAppStore.getState()
+    const preferred = selection.kind === 'workspace' ? selection.id : selection.kind === 'agent'
+      ? snapshot.agents.find(a => a.id === selection.id)?.workspaceId : undefined
+    const spaces = snapshot.workspaces.filter(w => w.serverId === serverId)
+    const workspace = spaces.find(w => w.id === preferred) ?? spaces[0]
+    const add = (workspaceId: string) => openDialog({ kind: 'agent', workspaceId, presetCommand: command })
+    if (workspace) return add(workspace.id)
+    const create = (projectId?: string) => openDialog({ kind: 'workspace', serverId, projectId, onSaved: w => add(w.id) })
+    if (snapshot.projects.length) create()
+    else openDialog({ kind: 'project', onSaved: p => create(p.id) })
+  }
+
   const tmuxMissing = report?.runtimes.find((r) => r.tool.id === 'tmux' && !r.installed)
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between border-b hairline px-3 py-2">
-        <span className="flex items-center gap-1.5 text-[11px] font-semibold text-ink-300">
-          <Sparkles size={11} /> {t('toolkit.title')}
-        </span>
-        <div className="flex gap-1">
-          <Button size="sm" variant="subtle" onClick={() => setCustomOpen((v) => !v)} title={t('toolkit.customScript')}>
-            <Terminal size={11} />
+    <div className="am-stack">
+      <div className="am-toolbar">
+        {report?.os && (
+          <p className="am-note am-faint font-mono">
+            {report.os} · {report.shell}
+          </p>
+        )}
+        <div className="am-actions">
+          <Button onClick={() => setCustomOpen((v) => !v)}>
+            <Terminal size={16} /> {t('toolkit.customScript')}
           </Button>
-          <Button size="sm" variant="subtle" onClick={load} disabled={loading} title={t('toolkit.redetect')}>
-            <RefreshCw size={11} className={loading ? 'animate-spin' : undefined} />
-          </Button>
+          <LoadingButton loading={loading} load={load} title={t('toolkit.redetect')} />
         </div>
       </div>
 
-      {report?.os && (
-        <p className="border-b hairline px-3 py-1.5 font-mono text-[10.5px] text-ink-500">
-          {report.os} · {report.shell}
-        </p>
-      )}
-
-      {tmuxMissing && (
-        <p className="flex items-start gap-1.5 border-b hairline bg-warn/8 px-3 py-2 text-[11px] leading-relaxed text-warn">
-          <ShieldAlert size={12} className="mt-0.5 shrink-0" />
+      {report?.tmux && <TmuxHealth info={report.tmux} serverId={serverId} toolkit />}
+      {tmuxMissing && !report?.tmux && (
+        <p className="am-surface am-warning flex items-start gap-2 am-copy leading-relaxed text-warn">
+          <ShieldAlert size={16} className="mt-0.5 shrink-0" />
           {t('toolkit.tmuxMissing')}
         </p>
       )}
 
       {customOpen && (
-        <div className="border-b hairline px-3 py-2">
+        <div className="am-surface">
           <textarea
             rows={3}
             value={custom}
             onChange={(e) => setCustom(e.target.value)}
             placeholder={t('toolkit.customPlaceholder')}
-            className={clsx(textareaClass, 'resize-none font-mono')}
+            className={clsx(textareaClass, 'font-mono')}
           />
           <div className="mt-1.5 flex justify-end">
-            <Button size="sm" variant="primary" disabled={!custom.trim()} onClick={() => void runCustom()}>
+            <Button variant="primary" disabled={!custom.trim()} onClick={() => void runCustom()}>
               {t('toolkit.run')}
             </Button>
           </div>
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="am-stack">
         {!report && !loading && (
-          <Empty title={t('toolkit.notDetected')} hint={t('toolkit.notDetected.hint')} />
+          <ToolEmpty
+            icon={Sparkles}
+            title={t('toolkit.notDetected')}
+            hint={t('toolkit.notDetected.hint')}
+          />
         )}
         {report && (
           <>
             <Section title={t('toolkit.agents')} />
-            {report.agents.map((s) => (
-              <ToolRow
-                key={s.tool.id}
-                status={s}
-                busy={busyTool === s.tool.id}
-                onInstall={install}
-                onVerify={verify}
-                onUseAsAgent={() =>
-                  openDialog({ kind: 'agent', presetCommand: s.tool.runCommand })
-                }
-                t={t}
-              />
-            ))}
+            <div className="am-library">
+              {report.agents.map((s) => (
+                <ToolRow
+                  key={s.tool.id}
+                  status={s}
+                  busy={busyTool === s.tool.id}
+                  onInstall={install}
+                  onVerify={verify}
+                  onUseAsAgent={() => createAgentOnHost(s.tool.runCommand)}
+                  t={t}
+                />
+              ))}
+            </div>
             <Section title={t('toolkit.runtimes')} />
-            {report.runtimes.map((s) => (
-              <ToolRow
-                key={s.tool.id}
-                status={s}
-                busy={busyTool === s.tool.id}
-                onInstall={install}
-                onVerify={verify}
-                t={t}
-              />
-            ))}
+            <div className="am-library">
+              {report.runtimes.map((s) => (
+                <ToolRow
+                  key={s.tool.id}
+                  status={s}
+                  unusable={s.tool.id === 'tmux' && !!report.tmux && !report.tmux.available}
+                  busy={busyTool === s.tool.id}
+                  onInstall={install}
+                  onVerify={verify}
+                  t={t}
+                />
+              ))}
+            </div>
           </>
         )}
       </div>
@@ -265,14 +293,11 @@ export function ToolkitPanel({ serverId }: { serverId: string }) {
 }
 
 function Section({ title }: { title: string }) {
-  return (
-    <p className="sticky top-0 z-10 bg-ink-900 px-3 py-1.5 text-[11px] font-semibold text-ink-300">
-      {title}
-    </p>
-  )
+  return <p className="am-heading">{title}</p>
 }
 
 function ToolRow({
+  unusable,
   status,
   busy,
   onInstall,
@@ -280,6 +305,7 @@ function ToolRow({
   onUseAsAgent,
   t,
 }: {
+  unusable?: boolean
   status: ToolStatus
   busy: boolean
   onInstall: (s: ToolStatus, m: InstallMethod) => void | Promise<void>
@@ -294,57 +320,53 @@ function ToolRow({
   const primary = methods[0]
 
   return (
-    <div className="border-b hairline px-3 py-2">
+    <div className="am-surface">
       <div className="flex items-start gap-2">
-        {status.installed ? (
-          <CheckCircle2 size={13} className="mt-0.5 shrink-0 text-ok" />
+        {unusable && status.installed ? <ShieldAlert size={16} className="text-warn" /> : status.installed ? (
+          <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-ok" />
         ) : (
-          <Circle size={13} className="mt-0.5 shrink-0 text-ink-600" />
+          <Circle size={16} className="mt-0.5 shrink-0 am-faint" />
         )}
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <span className="truncate text-xs font-medium text-ink-100">{status.tool.name}</span>
-            {status.tool.vendor && <span className="text-[10px] text-ink-600">{status.tool.vendor}</span>}
-            {status.installed && status.version && <Badge tone="ok">{status.version}</Badge>}
+          <div className="am-actions">
+            <span className="am-heading">{status.tool.name}</span>
+            {status.tool.vendor && <span className="am-note am-faint">{status.tool.vendor}</span>}
+            {!unusable && status.installed && status.version && <Badge tone="ok">{status.version}</Badge>}
           </div>
-          <p className="mt-0.5 text-[11px] leading-relaxed text-ink-500">{status.tool.description}</p>
+          <p className="mt-0.5 am-copy leading-relaxed am-faint">{status.tool.description}</p>
           {status.installed && status.path && (
-            <p className="mt-0.5 truncate font-mono text-[10.5px] text-ink-600">{status.path}</p>
+            <p className="mt-2 font-mono am-note am-faint">{status.path}</p>
           )}
           {!status.installed && status.blocked && (
-            <p className="mt-0.5 text-[10.5px] text-warn">{status.blocked}</p>
+            <p className="mt-0.5 am-note text-warn">{status.blocked}</p>
           )}
         </div>
       </div>
 
-      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-5">
+      <div className="am-actions mt-3">
         {!status.installed && primary && (
-          <Button size="sm" variant="primary" disabled={busy} onClick={() => void onInstall(status, primary)}>
-            <Download size={11} />{' '}
+          <Button variant="primary" disabled={busy} onClick={() => void onInstall(status, primary)}>
+            <Download size={16} />{' '}
             {busy ? t('toolkit.starting') : t('toolkit.install', { method: primary.label })}
             {primary.needsRoot && <span className="text-warn">sudo</span>}
           </Button>
         )}
         {methods.length > 1 && (
-          <Button size="sm" variant="subtle" onClick={() => setShowMethods((v) => !v)}>
-            <ChevronDown size={11} className={showMethods ? 'rotate-180' : undefined} />
+          <Button variant="subtle" onClick={() => setShowMethods((v) => !v)}>
+            <ChevronDown size={16} className={showMethods ? 'rotate-180' : undefined} />
             {t('toolkit.moreMethods', { n: methods.length - 1 })}
           </Button>
         )}
         {status.installed && (
           <>
-            <Button size="sm" variant="subtle" onClick={() => void onVerify(status)}>
+            <Button variant="subtle" onClick={() => void onVerify(status)}>
               {t('toolkit.recheck')}
             </Button>
-            {onUseAsAgent && (
-              <Button size="sm" onClick={onUseAsAgent}>
-                {t('toolkit.useAsAgent')}
-              </Button>
-            )}
+            {onUseAsAgent && <Button onClick={onUseAsAgent}>{t('toolkit.useAsAgent')}</Button>}
           </>
         )}
         {!status.installed && !primary && (
-          <Button size="sm" variant="subtle" onClick={() => void onVerify(status)}>
+          <Button variant="subtle" onClick={() => void onVerify(status)}>
             {t('toolkit.recheck')}
           </Button>
         )}
@@ -353,22 +375,22 @@ function ToolRow({
             href={status.tool.docs}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 text-[11px] text-ink-500 hover:text-accent"
+            className="inline-flex items-center gap-1 am-copy am-faint hover:text-accent"
           >
-            <ExternalLink size={10} /> {t('toolkit.docs')}
+            <ExternalLink size={16} /> {t('toolkit.docs')}
           </a>
         )}
       </div>
 
       {showMethods && (
-        <div className="mt-1.5 space-y-1 pl-5">
+        <div className="am-stack mt-3">
           {methods.slice(1).map((m) => (
-            <div key={m.id} className="flex items-center gap-2">
-              <Button size="sm" disabled={busy} onClick={() => void onInstall(status, m)}>
-                <Download size={11} /> {m.label}
+            <div key={m.id} className="am-record space-y-2">
+              <Button disabled={busy} onClick={() => void onInstall(status, m)}>
+                <Download size={16} /> {m.label}
                 {m.needsRoot && <span className="text-warn">sudo</span>}
               </Button>
-              <code className="min-w-0 flex-1 truncate font-mono text-[10px] text-ink-600">
+              <code className="block whitespace-pre-wrap font-mono am-note am-faint">
                 {m.script}
               </code>
             </div>

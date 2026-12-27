@@ -8,20 +8,33 @@ import {
   FileCode2,
   FolderTree,
   Layers,
+  Maximize2,
   Minimize2,
   Monitor,
   PackagePlus,
+  PanelRight,
   Rows2,
+  Search,
   Shrink,
   SplitSquareHorizontal,
   TerminalSquare,
   X,
   XCircle,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { flushSync } from 'react-dom'
+import { cliName } from '../lib/overview'
+import { focusTerminal } from '../store/useTermKeys'
+import { CliMark } from './desktop/CliMark'
+import { SessionStatus } from './desktop/SessionDetail'
+import { TerminalComposer } from './desktop/TaskDetail'
+import { useDesktopNav } from './desktop/navigation'
+import './desktop/terminal.css'
 import { isDesktop } from '../lib/api'
+import { isDesktopKind } from '../lib/types'
+import { paneGrid, type Grid } from '../lib/paneLayout'
 import { useSlideIntoPlace, useSlidingPill } from '../lib/motion'
-import { MAX_PANES, useAppStore, type SplitAxis, type Tab } from '../store/useAppStore'
+import { MAX_PANES, useAppStore, type Tab } from '../store/useAppStore'
 import { openContextMenu, separator } from '../store/useContextMenu'
 import { useT } from '../store/useI18n'
 import { useDialogs } from '../store/useDialogs'
@@ -30,19 +43,10 @@ import { EditorPane } from './EditorPane'
 import { FileBrowser } from './FileBrowser'
 import { TerminalPane } from './TerminalPane'
 import { Tooltip } from './Tooltip'
-import { AttentionDot, Empty, IconButton, iconButtonClass } from './ui'
-
-/** The narrowest and shortest a pane is worth being, in CSS pixels: roughly
- *  forty columns and a dozen rows at the terminal's own type size. Below that a
- *  pane stops being a terminal and becomes a sliver, so the grid wraps instead
- *  of dividing further. */
-const CELL_MIN_W = 330
-const CELL_MIN_H = 176
+import { IconButton, iconButtonClass } from './ui'
 
 /** No pane may be dragged below this share of the axis it sits on. */
 const MIN_SHARE = 0.1
-
-type Grid = { cols: number; rows: number }
 
 function equalShares(n: number): number[] {
   return Array.from({ length: n }, () => 1 / n)
@@ -50,49 +54,6 @@ function equalShares(n: number): number[] {
 
 function sum(ns: number[]): number {
   return ns.reduce((a, b) => a + b, 0)
-}
-
-/**
- * How many columns and rows a number of panes is arranged in, given the space.
- *
- * Two and three divide along the axis alone, because a terminal would rather be
- * full height and narrow than half of both. From four up the arrangement is the
- * squarest one that fits, with the axis choosing which way a non-square grid
- * leans: six panes are 3×2 side by side and 2×3 stacked.
- *
- * Then the measured area gets a veto. A column too narrow to read is dropped and
- * its panes wrap onto another row, so narrowing the window — or opening both side
- * panels — turns a 3×3 wall into a taller, narrower grid rather than nine
- * unreadable slivers. Width is settled last because a short pane still shows its
- * last lines, while a narrow one wraps every one of them.
- */
-function paneGrid(count: number, axis: SplitAxis, w: number, h: number): Grid {
-  let cols: number
-  let rows: number
-  if (count <= 3) {
-    cols = axis === 'cols' ? count : 1
-    rows = axis === 'cols' ? 1 : count
-  } else {
-    const major = Math.ceil(Math.sqrt(count))
-    const minor = Math.ceil(count / major)
-    cols = axis === 'cols' ? major : minor
-    rows = axis === 'cols' ? minor : major
-  }
-  // Zero means not measured yet — the first frame keeps the shape the count
-  // asked for rather than collapsing to one column.
-  if (h > 0) {
-    while (rows > 1 && h / rows < CELL_MIN_H) {
-      rows -= 1
-      cols = Math.ceil(count / rows)
-    }
-  }
-  if (w > 0) {
-    while (cols > 1 && w / cols < CELL_MIN_W) {
-      cols -= 1
-      rows = Math.ceil(count / cols)
-    }
-  }
-  return { cols, rows: Math.max(rows, Math.ceil(count / cols)) }
 }
 
 /** Where a pane sits, as percentages of the terminal area.
@@ -274,6 +235,16 @@ const kindIcon = {
  *  not accidentally spawn a window. */
 const TEAR_OFF_DISTANCE = 90
 
+// Reordering and resizing can leave a tab mid-animation. Its offsets
+// describe where it will land, while scrollIntoView follows the transform.
+// Only scroll this strip so the surrounding workspace stays in place.
+function revealTab(strip: HTMLElement, tab: HTMLElement) {
+  const left = tab.offsetLeft
+  const right = left + tab.offsetWidth
+  if (left < strip.scrollLeft) strip.scrollLeft = left
+  else if (right > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = right - strip.clientWidth
+}
+
 interface DragState {
   id: string
   /** Index the tab started at, used to detect a no-op drop. */
@@ -287,14 +258,86 @@ interface DragState {
   tearing: boolean
 }
 
-export function TerminalArea() {
+// Only a change of terminal focus should move the panel target. A click
+// on a different tree resource is allowed to inspect it in the meantime.
+function selectTabResource(tab: Tab) {
+  const { selection, select } = useAppStore.getState()
+  const resource = tab.kind === 'agent' && tab.agentId
+    ? { kind: 'agent' as const, id: tab.agentId }
+    : tab.workspaceId
+      ? { kind: 'workspace' as const, id: tab.workspaceId }
+      : { kind: 'server' as const, id: tab.serverId }
+  if (resource.id && (selection.kind !== resource.kind || selection.id !== resource.id)) {
+    select(resource)
+  }
+}
+
+function DesktopControls() {
+  const t = useT()
+  const focus = useDesktopNav(s => s.focus)
+  const toggleFocus = useDesktopNav(s => s.toggleFocus)
+  const open = useAppStore(s => s.rightOpen) && !focus
+  function togglePanel() {
+    const store = useAppStore.getState()
+    if (!focus) return store.toggleRight()
+    // Exit focus and let the dock restore its saved visibility before
+    // explicitly opening the panel, even if it was previously collapsed.
+    flushSync(toggleFocus)
+    store.setRightPanel('detail')
+  }
+  return (
+    <>
+      <IconButton onClick={togglePanel} tip={t(open ? 'panel.collapse' : 'terminal.showPanel')} aria-pressed={open}>
+        <PanelRight />
+      </IconButton>
+      <IconButton onClick={toggleFocus} tip={t(focus ? 'terminal.exitFocus' : 'terminal.focus')} aria-pressed={focus}>
+        {focus ? <Minimize2 /> : <Maximize2 />}
+      </IconButton>
+    </>
+  )
+}
+
+function EmptyDesktop() {
+  const t = useT()
+  const hasHosts = useAppStore(s => s.snapshot.servers.some(server => !isDesktopKind(server.kind)))
+  const open = useDialogs(s => s.open)
+  return (
+    <div className="dterm-empty">
+      <TerminalSquare size={32} />
+      <h2>{t('area.noTerminals')}</h2>
+      {hasHosts && <p>{t('terminal.emptyHint')}</p>}
+      <button type="button" className="d-btn d-primary" onClick={() => open({ kind: hasHosts ? 'split' : 'server' })}>
+        {t(hasHosts ? 'overview.open' : 'tree.addServer')}
+      </button>
+    </div>
+  )
+}
+
+export function TerminalArea({
+  phone = false, covered = false, desktop = !phone, findRef,
+}: { phone?: boolean; covered?: boolean; desktop?: boolean; findRef?: RefObject<(() => void) | null> }) {
   const overview = useAppStore((s) => s.overview)
   const t = useT()
   const tabs = useAppStore((s) => s.tabs)
   const activeTabId = useAppStore((s) => s.activeTabId)
   const agents = useAppStore((s) => s.snapshot.agents)
+  const connections = useAppStore(s => desktop ? s.connections : null)
   const setActiveTab = useAppStore((s) => s.setActiveTab)
   const closeTab = useAppStore((s) => s.closeTab)
+  const ownFind = useRef<(() => void) | null>(null)
+  const find = findRef ?? ownFind
+  const current = tabs.find(item => item.id === activeTabId)
+  const canFind = current && !['files', 'desktop', 'editor'].includes(current.kind)
+
+  // Only one confirmation can be open. A retained tab means its owner
+  // declined to discard an edit, so stop the entire close operation.
+  async function closeGroup(group: Tab[]) {
+    for (const item of group) {
+      await closeTab(item.id)
+      if (useAppStore.getState().tabs.some(tab => tab.id === item.id)) break
+    }
+  }
+
   const moveTab = useAppStore((s) => s.moveTab)
   const detachTab = useAppStore((s) => s.detachTab)
   const panes = useAppStore((s) => s.paneIds)
@@ -303,7 +346,22 @@ export function TerminalArea() {
   const splitWith = useAppStore((s) => s.splitWith)
   const toggleZoom = useAppStore((s) => s.toggleZoom)
   // A zoom only exists inside a split; one pane already fills the area.
-  const zoomed = useAppStore((s) => s.paneZoom) && panes.length > 1
+  const paneZoom = useAppStore((s) => s.paneZoom)
+  const zoomed = (phone || paneZoom) && panes.length > 1
+
+  useLayoutEffect(() => {
+    if (!desktop || !activeTabId) return
+    const tab = useAppStore.getState().tabs.find(tab => tab.id === activeTabId)
+    if (tab) selectTabResource(tab)
+  }, [activeTabId, desktop])
+
+  function activate(tab: Tab) {
+    if (desktop && tab.id === activeTabId) {
+      selectTabResource(tab)
+      focusTerminal()
+    }
+    setActiveTab(tab.id)
+  }
 
   // The grid shape depends on the space available, so the space is measured.
   const areaRef = useRef<HTMLDivElement | null>(null)
@@ -347,16 +405,31 @@ export function TerminalArea() {
     return () => el.removeEventListener('wheel', onWheel)
   }, [])
 
-  // A tab activated from the tree, a palette jump or a phone tap may sit past
-  // the edge of a crowded strip; bring it into view. 'nearest' makes this a
-  // no-op whenever the tab is already visible.
-  useEffect(() => {
+  // Returning from another page may restore the same focused session
+  // after the user scrolled away from it. Toolbar width also changes as
+  // the available split directions change with the height of the grid.
+  useLayoutEffect(() => {
     const strip = stripRef.current
-    if (!strip || !activeTabId || strip.scrollWidth <= strip.clientWidth) return
-    strip
-      .querySelector(`[data-tab-id="${CSS.escape(activeTabId)}"]`)
-      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [activeTabId, tabs])
+    if (!strip || overview || !activeTabId || strip.scrollWidth <= strip.clientWidth) return
+    const tab = strip.querySelector<HTMLElement>('[data-current="true"]')
+    if (tab) revealTab(strip, tab)
+  }, [activeTabId, tabs, overview, area.w, area.h, panes.length])
+
+  // Browse without attaching an unread PTY or marking its prompt seen.
+  // Enter and Space still activate the focused button normally.
+  function browseTabs(e: React.KeyboardEvent<HTMLButtonElement>) {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+    const strip = stripRef.current
+    if (!strip || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
+    const labels = Array.from(strip.querySelectorAll<HTMLButtonElement>('.dterm-label'))
+    const from = labels.indexOf(e.currentTarget)
+    const step = e.key === 'ArrowLeft' ? -1 : 1
+    const to = e.key === 'Home' ? 0 : e.key === 'End' ? labels.length - 1
+      : (from + step + labels.length) % labels.length
+    e.preventDefault()
+    labels[to].focus({ preventScroll: true })
+  }
+
   const [dragId, setDragId] = useState<string | null>(null)
   /** Where the dragged tab is shown, and will land: its index in the order
    *  the drop would produce. */
@@ -415,7 +488,7 @@ export function TerminalArea() {
       tearing: false,
     }
     e.currentTarget.setPointerCapture(e.pointerId)
-    setActiveTab(tab.id)
+    activate(tab)
   }
 
   function onPointerMove(e: React.PointerEvent<HTMLDivElement>) {
@@ -485,15 +558,20 @@ export function TerminalArea() {
 
   return (
     // Positioned: the tear-out hint below the strip is placed against this.
-    <div className="relative flex min-w-0 flex-1 flex-col bg-ink-950">
-      {/* 44px on touch, which with the tabs' 4px margins makes them 36. */}
-      <div className="flex h-9 shrink-0 items-stretch border-b hairline bg-ink-900 touch:h-11">
+    <div
+      inert={covered}
+      className={clsx('relative flex min-w-0 flex-1 flex-col bg-ink-950', desktop && 'dterm-workspace')}
+    >
+      {!phone && <div className="dterm-bar flex shrink-0 items-stretch border-b">
         {/* `isolate`, so that a tab's own fill — kept beneath it at negative
             z-index — sits above the bar and below the pill: the pill passes
             under a filled tab on its way and must not vanish behind it. */}
         <div
           ref={stripRef}
-          className="relative isolate flex min-w-0 flex-1 items-stretch gap-1 overflow-x-auto px-1.5"
+          // Clicking the tab icon or closing a background tab must not
+          // blur the terminal or the reply field that still owns input.
+          onMouseDown={e => { if (desktop && e.button === 0) e.preventDefault() }}
+          className="dterm-tabs no-scrollbar relative isolate flex min-w-0 flex-1 items-stretch overflow-x-auto"
         >
           {/* The raised pill, as in the side panels and the segmented control:
               selection is a lift that slides, not a colour that reappears. It
@@ -502,8 +580,8 @@ export function TerminalArea() {
             aria-hidden
             style={pill.style}
             className={clsx(
-              'pointer-events-none absolute top-0 left-0 rounded-control bg-raised shadow-sm',
-              'inset-shadow-[0_1px_0_rgb(255_255_255/0.08)]',
+              'pointer-events-none absolute top-0 left-0',
+              'dterm-pill',
               pill.ready &&
                 'transition-[transform,width,opacity] duration-[var(--duration-base)] ease-[var(--ease-spring)]',
               dragId !== null && dragId === activeTabId && 'opacity-50',
@@ -515,10 +593,9 @@ export function TerminalArea() {
             const active = tab.id === activeTabId
             // The agent behind this tab wants a look — the badge shows on
             // background tabs only, because focusing the tab is the look.
-            const attention =
-              tab.kind === 'agent' && tab.agentId
-                ? agents.find((a) => a.id === tab.agentId)?.attention
-                : undefined
+            const agent = tab.kind === 'agent' && tab.agentId
+              ? agents.find(a => a.id === tab.agentId)
+              : undefined
             // In a split, more than one tab is on screen. Both are lifted out of
             // the strip's background; only the focused one is marked, because
             // "which pane am I typing into" is the question a split raises.
@@ -530,6 +607,8 @@ export function TerminalArea() {
               <div
                 key={tab.id}
                 data-tab-id={tab.id}
+                data-current={active}
+                data-visible={onScreen}
                 data-pill-key={tab.id}
                 data-flip-key={tab.id}
                 // Double-clicking the tab zooms its pane. The pane itself cannot
@@ -616,19 +695,13 @@ export function TerminalArea() {
                       label: t('area.closeOthers'),
                       icon: XCircle,
                       disabled: tabs.length < 2,
-                      onSelect: () => {
-                        for (const other of tabs.filter((t) => t.id !== tab.id)) {
-                          void closeTab(other.id)
-                        }
-                      },
+                      onSelect: () => closeGroup(tabs.filter(other => other.id !== tab.id)),
                     },
                     {
                       label: t('area.closeRight'),
                       icon: ChevronsRight,
                       disabled: index >= tabs.length - 1,
-                      onSelect: () => {
-                        for (const other of tabs.slice(index + 1)) void closeTab(other.id)
-                      },
+                      onSelect: () => closeGroup(tabs.slice(index + 1)),
                     },
                   ])
                 }
@@ -636,8 +709,8 @@ export function TerminalArea() {
                   // touch-pan-x: a finger swiping sideways scrolls the strip
                   // natively (the browser cancels our pointer drag, which
                   // onPointerCancel tidies up); a mouse still reorders tabs.
-                  'group relative my-1 flex min-w-0 shrink-0 cursor-default touch-pan-x items-center gap-1.5 rounded-control px-2.5 text-xs select-none',
-                  'touch:px-3 touch:text-[13px]',
+                  'group relative flex min-w-0 shrink-0 touch-pan-x items-center select-none',
+                  'dterm-tab',
                   'transition-[color,opacity] duration-[var(--duration-quick)]',
                   active
                     ? 'text-ink-100'
@@ -647,53 +720,46 @@ export function TerminalArea() {
                   isDragging && 'opacity-50',
                 )}
               >
-                {/* A tab paints no background of its own: this fill sits
-                    beneath it, where the pill can pass over it. A tab on
-                    screen in a split but not focused is lifted a little, so
-                    the strip still says which tabs are showing. */}
-                <span
-                  aria-hidden
-                  className={clsx(
-                    'pointer-events-none absolute inset-0 -z-10 rounded-control',
-                    'transition-colors duration-[var(--duration-quick)]',
-                    !active &&
-                      (onScreen ? 'bg-ink-800 group-hover:bg-ink-750' : 'group-hover:bg-ink-800/60'),
-                  )}
-                />
-                {/* Which pane has the keyboard, marked only when that is in
-                    question — a single pane always has it. */}
-                {active && panes.length > 1 && (
-                  <span className="pointer-events-none absolute inset-x-2.5 top-0 h-0.5 animate-fade-in rounded-b-capsule bg-accent" />
+                {agent
+                  ? <CliMark cli={cliName(agent.command)} />
+                  : <Icon size={16} className="shrink-0 opacity-70" />}
+                <button
+                  type="button"
+                  aria-current={active}
+                  title={tab.title}
+                  className="dterm-label truncate"
+                  onKeyDown={browseTabs}
+                  onFocus={e => {
+                    const tab = e.currentTarget.parentElement
+                    if (stripRef.current && tab) revealTab(stripRef.current, tab)
+                  }}
+                  // Pointer activation already happened on capture.
+                  onClick={e => { if (e.detail === 0) activate(tab) }}
+                >
+                  {tab.title}
+                </button>
+                {agent && tab.status !== 'opening' && tab.status !== 'closed' && tab.status !== 'error' && (
+                  <SessionStatus agent={agent} disconnected={!connections?.[tab.serverId]?.connected} />
                 )}
-                <Icon size={12} className="shrink-0 opacity-70" />
-                <span className="max-w-[180px] truncate">{tab.title}</span>
-                {attention && (
-                  <AttentionDot
-                    kind={attention}
-                    title={t(
-                      attention === 'input' ? 'agent.attention.input' : 'agent.attention.done',
-                    )}
-                  />
-                )}
-                {/* Still opening: the ring breathes, as a live status dot's
-                    does, rather than blinking. */}
                 {tab.status === 'opening' && (
-                  <span className="relative inline-flex h-1.5 w-1.5 shrink-0">
-                    <span className="absolute inline-flex h-full w-full animate-breathe rounded-capsule bg-warn" />
-                    <span className="relative inline-flex h-1.5 w-1.5 rounded-capsule bg-warn" />
-                  </span>
+                  <span className="dterm-status animate-breathe" data-state="opening" role="img"
+                    title={t('desktop.pane.connecting')} aria-label={t('desktop.pane.connecting')} />
                 )}
                 {(tab.status === 'closed' || tab.status === 'error') && (
-                  <span className="h-1.5 w-1.5 rounded-capsule bg-ink-600" />
+                  <span className="dterm-status" data-state={tab.status} role="img"
+                    title={tab.error || t('serverDetail.disconnected')}
+                    aria-label={t(tab.status === 'error' ? 'term.openFailed' : 'serverDetail.disconnected')} />
                 )}
                 <Tooltip label={t('area.closeTab')}>
                   <button
+                    aria-label={t('area.closeTab') + ' · ' + tab.title}
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation()
                       void closeTab(tab.id)
                     }}
                     className={clsx(
+                      'dterm-close',
                       'pressable ml-0.5 rounded-[5px] p-0.5 text-ink-500 opacity-0 group-hover:opacity-100 hover:bg-ink-100/10 hover:text-ink-100 focus-visible:opacity-100 active:bg-ink-100/15',
                       // Hover reveals it, and a touch screen has no hover: there
                       // the active tab shows its close outright, as a 28px
@@ -711,68 +777,61 @@ export function TerminalArea() {
               </div>
             )
           })}
-          {!tabs.length && (
-            <div className="flex items-center px-3 text-[11px] text-ink-500">
-              {t('area.noTerminals')}
-            </div>
-          )}
         </div>
 
-        {tabs.length > 0 && (
-          <div className="flex shrink-0 items-center gap-0.5 border-l hairline px-1.5 touch:gap-3.5 touch:px-2.5">
-            {panes.length > 1 && canFlip && (
-              <IconButton
-                onClick={() => setSplitAxis(splitAxis === 'cols' ? 'rows' : 'cols')}
-                tip={
-                  splitAxis === 'cols'
-                    ? t('area.stackPanes', { cols: flipped.cols, rows: flipped.rows })
-                    : t('area.sideBySide', { cols: flipped.cols, rows: flipped.rows })
-                }
-                className="text-ink-400 hover:bg-ink-800 hover:text-ink-100 active:bg-ink-750"
-              >
-                {splitAxis === 'cols' ? <Rows2 size={13} /> : <Columns2 size={13} />}
-              </IconButton>
-            )}
-            {panes.length > 1 && (
-              <IconButton
-                onClick={toggleZoom}
-                tip={zoomed ? t('area.unzoom') : t('area.zoom')}
-                className="text-ink-400 hover:bg-ink-800 hover:text-ink-100 active:bg-ink-750"
-              >
-                {zoomed ? <Shrink size={13} /> : <Expand size={13} />}
-              </IconButton>
-            )}
-            {panes.length > 1 && (
-              <IconButton
-                onClick={() => activeTabId && closePane(activeTabId)}
-                tip={t('area.closePane.title')}
-                className="text-ink-400 hover:bg-ink-800 hover:text-ink-100 active:bg-ink-750"
-              >
-                <Minimize2 size={13} />
-              </IconButton>
-            )}
-            {/* A click is deliberate, so it asks what the pane should show —
-                including a shell or an agent that is not open yet. ⌘\ is the
-                impatient path and takes the next tab without asking. */}
+        <div className="dterm-controls flex shrink-0 items-center" onMouseDown={e => e.preventDefault()}>
+          {canFind && <IconButton onClick={() => find.current?.()} tip={t('term.find.prompt')}>
+            <Search />
+          </IconButton>}
+          {panes.length > 1 && canFlip && (
             <IconButton
-              onClick={() => openDialog({ kind: 'split' })}
-              disabled={panes.length >= MAX_PANES}
+              onClick={() => setSplitAxis(splitAxis === 'cols' ? 'rows' : 'cols')}
               tip={
-                panes.length >= MAX_PANES
-                  ? t('area.paneLimit.title', { n: MAX_PANES })
-                  : t('area.addPane.title')
+                splitAxis === 'cols'
+                  ? t('area.stackPanes', { cols: flipped.cols, rows: flipped.rows })
+                  : t('area.sideBySide', { cols: flipped.cols, rows: flipped.rows })
               }
-              className="text-ink-400 hover:bg-ink-800 hover:text-ink-100 active:bg-ink-750"
             >
-              <SplitSquareHorizontal size={13} />
+              {splitAxis === 'cols' ? <Rows2 size={13} /> : <Columns2 size={13} />}
             </IconButton>
-          </div>
-        )}
-      </div>
+          )}
+          {panes.length > 1 && (
+            <IconButton
+              onClick={toggleZoom}
+              tip={zoomed ? t('area.unzoom') : t('area.zoom')}
+            >
+              {zoomed ? <Shrink size={13} /> : <Expand size={13} />}
+            </IconButton>
+          )}
+          {panes.length > 1 && (
+            <IconButton
+              onClick={() => activeTabId && closePane(activeTabId)}
+              tip={t('area.closePane.title')}
+            >
+              <Minimize2 size={13} />
+            </IconButton>
+          )}
+          {/* A click is deliberate, so it asks what the pane should show —
+              including a shell or an agent that is not open yet. ⌘\ is the
+              impatient path and takes the next tab without asking. */}
+          {tabs.length > 0 && <IconButton
+            onClick={() => openDialog({ kind: 'split' })}
+            disabled={panes.length >= MAX_PANES}
+            tip={
+              panes.length >= MAX_PANES
+                ? t('area.paneLimit.title', { n: MAX_PANES })
+                : t('area.addPane.title')
+            }
+          >
+            {panes.length < 2 ? <Columns2 /> : <SplitSquareHorizontal size={13} />}
+          </IconButton>}
+          <DesktopControls />
+        </div>
+      </div>}
 
       {tearing && (
-        <div className="pointer-events-none absolute inset-x-0 top-9 z-20 flex justify-center touch:top-11">
-          <span className="material animate-rise-in rounded-b-card border border-t-0 border-accent-dim px-3 py-1 text-[11px] text-accent shadow-pop">
+        <div className="dterm-detach">
+          <span className="animate-rise-in">
             {t('area.releaseToDetach')}
           </span>
         </div>
@@ -780,10 +839,9 @@ export function TerminalArea() {
 
       <div ref={areaRef} className="relative min-h-0 flex-1 bg-ink-800">
         {tabs.length === 0 ? (
-          <Empty
-            title={t('area.empty')}
-            hint={t('area.empty.hint')}
-          />
+          desktop ? <EmptyDesktop /> : <div className="dterm-empty"><TerminalSquare size={32} />
+            <h2>{t('phone.noShell')}</h2><p>{t('phone.shellHint')}</p>
+          </div>
         ) : (
           // Every tab stays mounted as a sibling of every other, and a split
           // only changes where each one is positioned. Moving a pane into a
@@ -801,12 +859,9 @@ export function TerminalArea() {
             return (
               <div
                 key={tab.id}
+                data-terminal={desktop && !['files', 'desktop', 'editor'].includes(tab.kind) ? (framed ? 'split' : 'single') : undefined}
                 onPointerDownCapture={() => shown && !focused && setActiveTab(tab.id)}
-                className={clsx(
-                  'group/pane absolute overflow-hidden',
-                  framed && 'outline outline-1 -outline-offset-1 transition-[outline-color] duration-[var(--duration-quick)]',
-                  framed && (focused ? 'outline-accent/60' : 'outline-ink-800'),
-                )}
+                className="group/pane absolute overflow-hidden"
                 style={
                   filling
                     ? { inset: 0 }
@@ -820,31 +875,38 @@ export function TerminalArea() {
                 ) : tab.kind === 'desktop' ? (
                   <DesktopPane tab={tab} />
                 ) : tab.kind === 'editor' ? (
-                  <EditorPane tab={tab} active={!overview && focused} />
+                  <EditorPane tab={tab} active={!covered && !overview && focused} />
                 ) : (
-                  <TerminalPane tab={tab} active={!overview && focused} visible={!overview && shown && (!zoomed || focused)} />
+                  <TerminalPane tab={tab} findRef={focused ? find : undefined} active={!covered && !overview && focused} visible={!overview && shown && (!zoomed || focused)} />
                 )}
+
+                {/* xterm paints an opaque background over the wrapper's outline.
+                    Draw the focus frame on top, without stealing clicks or space. */}
+                {framed && <div aria-hidden className={clsx(
+                  'pointer-events-none absolute inset-0 z-10 border',
+                  focused ? 'border-accent' : 'border-ink-400/30',
+                )} />}
 
                 {/* Reading one pane of a nine-way grid needs it bigger, and a
                     terminal cannot spare a double-click — inside one that
                     selects a word. So the zoom is a control of its own, on the
                     pane it acts on, appearing on hover. */}
-                {panes.length > 1 && (shown || filling) && (
+                {!phone && panes.length > 1 && (shown || filling) && (
                   // The corner belongs to a wrapper: the button's touch halo
                   // positions it relative, which an `absolute` of its own
                   // would lose. And where there is no hover to reveal it, it
                   // is simply shown.
-                  <span className="absolute top-1.5 right-1.5 flex">
+                  <span className="dterm-zoom absolute top-1.5 right-1.5 flex">
                     <button
-                      onClick={toggleZoom}
-                      title={
-                        zoomed
-                          ? 'Back to the split — ⇧⌘↵, or double-click the tab'
-                          : 'Fill the area with this pane — ⇧⌘↵, or double-click the tab'
-                      }
+                      onClick={() => {
+                        if (!focused) setActiveTab(tab.id)
+                        toggleZoom()
+                      }}
+                      aria-label={t(zoomed ? 'area.unzoom' : 'area.zoom')}
+                      title={t(zoomed ? 'area.unzoom' : 'area.zoom')}
                       className={clsx(
                         iconButtonClass,
-                        'material text-ink-300 opacity-0 shadow-pop',
+                        'opacity-0',
                         'transition-opacity duration-[var(--duration-quick)]',
                         'group-hover/pane:opacity-100 hover:text-ink-100 focus-visible:opacity-100 touch:opacity-100',
                       )}
@@ -869,6 +931,7 @@ export function TerminalArea() {
           />
         )}
       </div>
+      {desktop && <TerminalComposer />}
     </div>
   )
 }

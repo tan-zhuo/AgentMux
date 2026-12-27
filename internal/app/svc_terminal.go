@@ -68,6 +68,9 @@ func (t *TerminalService) OpenWorkspace(workspaceID string, cols, rows int) (ssh
 	if err != nil {
 		return sshx.ShellInfo{}, err
 	}
+	if err := validateWorkspaceShell(ws); err != nil {
+		return sshx.ShellInfo{}, err
+	}
 	return t.core.Shells.Open(sshx.ShellOptions{
 		ServerID:    ws.ServerID,
 		Cols:        cols,

@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"log"
 	"net"
 	"net/http"
@@ -306,15 +305,20 @@ func (s *ConnectService) prepareRemote(addr, pin string) (string, error) {
 		// a same-origin way home that no mixed-content rule can block.
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			s.mu.Lock()
-			addr, control := "", s.controlURL
+			addr := ""
 			if s.target != nil {
 				addr = s.target.String()
 			}
 			s.mu.Unlock()
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.WriteHeader(http.StatusBadGateway)
-			fmt.Fprintf(w, proxyErrorPage,
-				html.EscapeString(addr), html.EscapeString(err.Error()), control)
+			if r.Method != http.MethodGet || r.URL.Path != "/" {
+				http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
+				return
+			}
+			lang := s.core.Store.GetSetting("language", "")
+			if lang == "" {
+				lang = r.Header.Get("Accept-Language")
+			}
+			showProxyError(w, addr, err, lang, s.core.WindowChrome().Light)
 		},
 	}
 	srv := &http.Server{Handler: proxy}
@@ -457,22 +461,6 @@ func pinnedTLSConfig(pin func() string) *tls.Config {
 		},
 	}
 }
-
-// proxyErrorPage is what the loopback proxy shows when the remote does not
-// answer: what failed, and a same-origin way back to the local UI.
-const proxyErrorPage = `<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0"><title>AgentMux</title>
-<style>body{background:#080a0f;color:#9aa4b2;font:15px/1.6 system-ui,sans-serif;display:flex;
-align-items:center;justify-content:center;min-height:100vh;margin:0}main{width:min(420px,86vw)}
-h1{color:#d5dbe4;font-size:17px;margin:0 0 8px}p{font-size:13px}code{font-size:12px;color:#d5dbe4}
-button{margin:12px 12px 0 0;background:#4f8cff;color:#fff;border:0;border-radius:8px;
-padding:10px 16px;font-size:14px;font-weight:600}button.alt{background:transparent;
-color:#9aa4b2;border:1px solid #232a35}</style></head><body><main>
-<h1>连不上远程服务器 / The remote server is not answering</h1>
-<p><code>%s</code><br><small>%s</small></p>
-<button onclick="location.reload()">重试 / Retry</button>
-<button class="alt" onclick="fetch('%s&mode=local')">切回本机核心 / Back to this device</button>
-</main></body></html>`
 
 // probeServe reports whether addr answers like an AgentMux serve. The
 // manifest is tiny, unauthenticated, and only AgentMux serves it at this path

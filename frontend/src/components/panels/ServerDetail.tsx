@@ -1,3 +1,4 @@
+import { ToolEmpty } from './PanelParts'
 import { Link2, Link2Off, Monitor, Pencil, ShieldAlert, Sparkles, Zap } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { errText, isDesktop, servers as serverApi } from '../../lib/api'
@@ -6,7 +7,7 @@ import { useAppStore } from '../../store/useAppStore'
 import { confirmAction } from '../../store/useConfirm'
 import { useDialogs } from '../../store/useDialogs'
 import { useT } from '../../store/useI18n'
-import { Badge, Button, Empty } from '../ui'
+import { Badge, Button } from '../ui'
 import { TmuxPanel } from './TmuxPanel'
 
 export function ServerDetail({ server }: { server: Server }) {
@@ -52,25 +53,25 @@ export function ServerDetail({ server }: { server: Server }) {
   }
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="border-b hairline px-3 py-3">
+    <div className="am-columns">
+      <div className="am-surface am-summary">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <h3 className="truncate text-sm font-semibold text-ink-100">{server.name}</h3>
-            <p className="truncate font-mono text-[11px] text-ink-400">
+            <h3 className="am-name">{server.name}</h3>
+            <p className="font-mono am-note text-ink-400">
               {server.kind === 'local'
                 ? t('tree.thisComputer')
                 : server.kind === 'localwin'
-                ? t('tree.thisComputerWin')
-                : `${server.username}@${server.host}:${server.port}`}
+                  ? t('tree.thisComputerWin')
+                  : `${server.username}@${server.host}:${server.port}`}
             </p>
           </div>
-          <Button size="sm" onClick={() => openDialog({ kind: 'server', server })}>
-            <Pencil size={11} /> {t('serverDetail.edit')}
+          <Button onClick={() => openDialog({ kind: 'server', server })}>
+            <Pencil size={16} /> {t('serverDetail.edit')}
           </Button>
         </div>
 
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <div className="mt-3 am-actions">
           {server.kind === 'local' || server.kind === 'localwin' ? (
             // A local host is either usable or the platform cannot host anything;
             // "connected" would be describing a connection that does not exist.
@@ -92,28 +93,26 @@ export function ServerDetail({ server }: { server: Server }) {
         </div>
 
         {state?.state === 'error' && (
-          <p className="mt-2 rounded-control border border-danger/30 bg-danger/10 px-2 py-1.5 text-[11px] leading-relaxed text-danger">
+          <p className="mt-2 rounded-control border border-danger/30 bg-danger/10 px-2 py-1.5 am-copy leading-relaxed text-danger">
             {state.detail}
           </p>
         )}
 
-        <div className="mt-2.5 flex flex-wrap gap-1.5">
-          <Button size="sm" variant="primary" disabled={busy} onClick={test}>
-            <Zap size={11} /> {t('serverDetail.test')}
+        <div className="mt-4 am-actions">
+          <Button variant="primary" disabled={busy} onClick={test}>
+            <Zap size={16} /> {t('serverDetail.test')}
           </Button>
-          {connected ? (
+          {server.kind !== 'local' && server.kind !== 'localwin' && (connected ? (
             <Button
-              size="sm"
               onClick={async () => {
                 await serverApi.disconnect(server.id)
                 await refreshConnections()
               }}
             >
-              <Link2Off size={11} /> {t('serverDetail.disconnect')}
+              <Link2Off size={16} /> {t('serverDetail.disconnect')}
             </Button>
           ) : (
             <Button
-              size="sm"
               onClick={async () => {
                 try {
                   await serverApi.connect(server.id)
@@ -124,24 +123,22 @@ export function ServerDetail({ server }: { server: Server }) {
                 await refreshConnections()
               }}
             >
-              <Link2 size={11} /> {t('serverDetail.connect')}
+              <Link2 size={16} /> {t('serverDetail.connect')}
             </Button>
-          )}
+          ))}
           {isDesktop && server.kind !== 'local' && server.kind !== 'localwin' && (
-            <Button size="sm" onClick={() => openDialog({ kind: 'desktop', server })}>
-              <Monitor size={11} /> {t('tree.openDesktop')}
+            <Button onClick={() => openDialog({ kind: 'desktop', server })}>
+              <Monitor size={16} /> {t('tree.openDesktop')}
             </Button>
           )}
           <Button
-            size="sm"
             title={t('serverDetail.installAgents.title')}
             onClick={() => useAppStore.getState().setRightPanel('toolkit')}
           >
-            <Sparkles size={11} /> {t('serverDetail.installAgents')}
+            <Sparkles size={16} /> {t('serverDetail.installAgents')}
           </Button>
           {server.hostKey && (
             <Button
-              size="sm"
               variant="danger"
               title={t('serverDetail.clearPin.title')}
               onClick={async () => {
@@ -161,34 +158,31 @@ export function ServerDetail({ server }: { server: Server }) {
                 toast('warn', t('serverDetail.clearPin.done'))
               }}
             >
-              <ShieldAlert size={11} /> {t('serverDetail.clearPin')}
+              <ShieldAlert size={16} /> {t('serverDetail.clearPin')}
             </Button>
           )}
         </div>
 
         {probe && probe.ok && (
-          <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px]">
-            <dt className="text-ink-500">{t('serverDetail.latency')}</dt>
+          <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 am-copy">
+            <dt className="am-faint">{t('serverDetail.latency')}</dt>
             <dd className="text-ink-200">{t('serverDetail.ms', { n: probe.latencyMs })}</dd>
-            <dt className="text-ink-500">{t('serverDetail.os')}</dt>
-            <dd className="truncate text-ink-200">{probe.os || t('common.none')}</dd>
-            <dt className="text-ink-500">{t('serverDetail.uptime')}</dt>
-            <dd className="truncate text-ink-200">{probe.uptime || t('common.none')}</dd>
-            <dt className="text-ink-500">{t('serverDetail.load')}</dt>
-            <dd className="truncate text-ink-200">{probe.load || t('common.none')}</dd>
-            <dt className="text-ink-500">{t('panel.tmux')}</dt>
-            <dd className={probe.hasTmux ? 'text-ok' : 'text-danger'}>
-              {probe.hasTmux ? probe.tmuxVersion : t('serverDetail.tmuxMissing')}
-            </dd>
+            <dt className="am-faint">{t('serverDetail.os')}</dt>
+            <dd className="text-ink-200">{probe.os || t('common.none')}</dd>
+            <dt className="am-faint">{t('serverDetail.uptime')}</dt>
+            <dd className="text-ink-200">{probe.uptime || t('common.none')}</dd>
+            <dt className="am-faint">{t('serverDetail.load')}</dt>
+            <dd className="text-ink-200">{probe.load || t('common.none')}</dd>
           </dl>
         )}
       </div>
 
       <div className="min-h-0 flex-1">
         {connected || probe?.ok || everReached ? (
-          <TmuxPanel serverId={server.id} />
+          <TmuxPanel probe={probe} serverId={server.id} />
         ) : (
-          <Empty
+          <ToolEmpty
+            icon={Link2Off}
             title={t('serverDetail.notConnected')}
             hint={t('serverDetail.notConnected.hint')}
           />

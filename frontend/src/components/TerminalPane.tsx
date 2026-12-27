@@ -1,9 +1,10 @@
-import { ClipboardPaste, Copy, Eraser, FileText, Search, TextSelect } from 'lucide-react'
+import { hostTool } from './desktop/navigation'
+import { ChevronDown, ChevronUp, CircleAlert, ClipboardPaste, Copy, Eraser, FileText, LoaderCircle, Search, TextSelect, Unplug, X } from 'lucide-react'
 import { FitAddon } from '@xterm/addon-fit'
-import { SearchAddon } from '@xterm/addon-search'
+import { SearchAddon, type ISearchResultChangeEvent } from '@xterm/addon-search'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal } from '@xterm/xterm'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useImperativeHandle, useRef, useState, type Ref, type RefObject } from 'react'
 import { agents as agentApi, errText, on, terminal as termApi, tmux as tmuxApi } from '../lib/api'
 import { STREAM_RESUMED } from '../lib/webTransport'
 import { copyText, readText } from '../lib/clipboard'
@@ -23,7 +24,8 @@ import {
   type KeySink,
 } from '../store/useTermKeys'
 import { useTheme } from '../store/useTheme'
-import { Button } from './ui'
+import { Button, IconButton } from './ui'
+import './desktop/terminal.css'
 
 const encoder = new TextEncoder()
 
@@ -247,26 +249,125 @@ function enableTouchSelect(host: HTMLElement): () => void {
   }
 }
 
+const findHint = isMac ? '⌘F' : 'Ctrl+Shift+F'
+const HIGHLIGHT_LIMIT = 500
+
+function TerminalFind({ search, input, close }: {
+  search: SearchAddon
+  input: RefObject<HTMLInputElement | null>
+  close: () => void
+}) {
+  const t = useT()
+  const theme = useTheme(s => s.theme.terminal)
+  const [result, setResult] = useState<ISearchResultChangeEvent | null>(null)
+  const [query, setQuery] = useState('')
+  const timer = useRef(0)
+
+  useEffect(() => {
+    const results = search.onDidChangeResults(setResult)
+    return () => {
+      window.clearTimeout(timer.current)
+      results.dispose()
+      search.clearDecorations()
+    }
+  }, [search])
+
+  // xterm indexes the live buffer, even as new output arrives. Debounce
+  // typing but always act on the current input when Enter is pressed.
+  function find(text: string, direction: 'next' | 'previous' | 'incremental') {
+    window.clearTimeout(timer.current)
+    const decorations = {
+      matchBorder: theme.cursor, matchOverviewRuler: theme.cursor,
+      activeMatchBorder: theme.yellow, activeMatchColorOverviewRuler: theme.yellow,
+    }
+    if (direction === 'previous') search.findPrevious(text, { decorations })
+    else search.findNext(text, { decorations, incremental: direction === 'incremental' })
+  }
+
+  function change(text: string) {
+    setQuery(text)
+    setResult(null)
+    window.clearTimeout(timer.current)
+    if (!text) search.findNext('')
+    else timer.current = window.setTimeout(() => find(text, 'incremental'), 100)
+  }
+
+  const count = result?.resultCount ?? 0
+  return (
+    <div className="am-term-find" role="search" aria-label={t('term.find.prompt')}
+      onKeyDown={e => {
+        if (e.nativeEvent.isComposing) return
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          close()
+        } else if (e.key === 'Enter' && e.target === input.current) {
+          e.preventDefault()
+          if (query) find(query, e.shiftKey ? 'previous' : 'next')
+        }
+      }}>
+      <label>
+        <Search size={16} />
+        <input ref={input} autoFocus value={query} spellCheck={false} autoComplete="off" autoCapitalize="none"
+          placeholder={t('term.find.prompt')} aria-label={t('term.find.prompt')} onChange={e => change(e.target.value)} />
+        {query && result && <output data-empty={!count} aria-label={!count ? t('palette.noMatches') : undefined}>
+          {result.resultIndex >= 0 && result.resultIndex + 1 + '/'}{count}{count === HIGHLIGHT_LIMIT && '+'}
+        </output>}
+      </label>
+      <IconButton tip={t('term.find.previous')} disabled={!query} onMouseDown={e => e.preventDefault()}
+        onClick={() => find(query, 'previous')}><ChevronUp size={18} /></IconButton>
+      <IconButton tip={t('term.find.next')} disabled={!query} onMouseDown={e => e.preventDefault()}
+        onClick={() => find(query, 'next')}><ChevronDown size={18} /></IconButton>
+      <IconButton data-close-find tip={t('common.close')} onClick={close}><X size={17} /></IconButton>
+    </div>
+  )
+}
+
+type PaneProps = {
+  tab: Tab
+  active: boolean
+  visible?: boolean
+  findRef?: Ref<() => void>
+}
+
 /**
  * One xterm instance bound to one backend PTY. Every open tab keeps its
  * instance mounted (hidden when inactive) so switching tabs never loses
  * scrollback or forces a reattach.
  */
-export function TerminalPane({ tab, active, visible = active }: { tab: Tab; active: boolean; visible?: boolean }) {
+export function TerminalPane({ tab, active, visible = active, findRef }: PaneProps) {
   // Restoring or batch-creating dozens of persistent sessions must not attach
   // dozens of PTYs until they are viewed. Plain shells still start immediately.
   const [visited, setVisited] = useState(visible || !!tab.adoptShellId || (tab.kind !== 'agent' && tab.kind !== 'tmux'))
   useEffect(() => { if (visible) setVisited(true) }, [visible])
   if (!visited && !visible) return null
-  return <AttachedTerminalPane tab={tab} active={active} visible={visible} />
+  return <AttachedTerminalPane tab={tab} active={active} visible={visible} findRef={findRef} />
 }
 
-function AttachedTerminalPane({ tab, active, visible }: { tab: Tab; active: boolean; visible: boolean }) {
+function AttachedTerminalPane({ tab, active, visible = active, findRef }: PaneProps) {
   const t = useT()
   const hostRef = useRef<HTMLDivElement | null>(null)
   const termRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
   const searchRef = useRef<SearchAddon | null>(null)
+  const [finding, setFinding] = useState<SearchAddon | null>(null)
+  const findInput = useRef<HTMLInputElement>(null)
+  function openFind() {
+    setFinding(searchRef.current)
+    findInput.current?.focus()
+    findInput.current?.select()
+  }
+  function closeFind() {
+    setFinding(null)
+    termRef.current?.clearSelection()
+    termRef.current?.focus()
+  }
+  useImperativeHandle(findRef, () => openFind, [])
+  useEffect(() => {
+    if (!active && finding) {
+      termRef.current?.clearSelection()
+      setFinding(null)
+    }
+  }, [active, finding])
   const shellIdRef = useRef<string | undefined>(undefined)
   const disposersRef = useRef<Array<() => void>>([])
   // Attaching is async and flips tab.status while it runs, so the effect that
@@ -320,7 +421,7 @@ function AttachedTerminalPane({ tab, active, visible }: { tab: Tab; active: bool
       theme: useTheme.getState().theme.terminal,
     })
     const fit = new FitAddon()
-    const search = new SearchAddon()
+    const search = new SearchAddon({ highlightLimit: HIGHLIGHT_LIMIT })
     term.loadAddon(fit)
     term.loadAddon(search)
     term.loadAddon(new WebLinksAddon())
@@ -329,7 +430,12 @@ function AttachedTerminalPane({ tab, active, visible }: { tab: Tab; active: bool
     // was a promise nothing kept: on a desktop the right-click menu was the
     // only way to copy anything out of a terminal.
     term.attachCustomKeyEventHandler((e) => {
-      if (e.type !== 'keydown') return true
+      if (e.type !== 'keydown' || e.isComposing) return true
+      if (e.key === 'Escape' && findInput.current) {
+        e.preventDefault()
+        closeFind()
+        return false
+      }
       const combo = isMac ? e.metaKey && !e.ctrlKey && !e.altKey : e.ctrlKey && e.shiftKey && !e.altKey
       const key = e.key.toLowerCase()
       const copyCombo = combo || (e.ctrlKey && !e.metaKey && !e.altKey)
@@ -341,6 +447,11 @@ function AttachedTerminalPane({ tab, active, visible }: { tab: Tab; active: bool
         return false
       }
       if (!combo) return true
+      if (key === 'f') {
+        e.preventDefault()
+        openFind()
+        return false
+      }
       if (key === 'v') {
         e.preventDefault()
         void pasteRef.current()
@@ -493,7 +604,10 @@ function AttachedTerminalPane({ tab, active, visible }: { tab: Tab; active: bool
           const live = await termApi.list()
           const existing = live.find((s) => s.id === tab.adoptShellId)
           if (!existing) {
-            throw new Error('that terminal session has already ended')
+            // A confirmed exit needs a fresh session. Keep the handover ID
+            // on transport failures so Retry can't orphan a still-live PTY.
+            setTabState(tab.id, { adoptShellId: undefined })
+            throw new Error(t('term.sessionEnded'))
           }
           info = existing
           await termApi.resize(info.id, cols, rows).catch(() => {})
@@ -530,7 +644,7 @@ function AttachedTerminalPane({ tab, active, visible }: { tab: Tab; active: bool
         const offExit = on<{ id: string; reason: string }>(`term:exit:${info.id}`, (d) => {
           outputRef.current?.flush()
           shellIdRef.current = undefined
-          setTabState(tab.id, { status: 'closed', shellId: undefined, error: d.reason })
+          setTabState(tab.id, { status: 'closed', shellId: undefined, adoptShellId: undefined, error: d.reason })
           termRef.current?.write(`\r\n\x1b[38;5;245m── ${d.reason} ──\x1b[0m\r\n`)
         })
         // A dropped connection is put back by the backend, under the same shell
@@ -562,8 +676,7 @@ function AttachedTerminalPane({ tab, active, visible }: { tab: Tab; active: bool
         if (!mountedRef.current) return
         const msg = errText(e)
         setTabState(tab.id, { status: 'error', error: msg })
-        termRef.current?.write(`\r\n\x1b[38;5;203m${msg}\x1b[0m\r\n`)
-        toast('error', msg)
+        if (!visibleRef.current) toast('error', msg)
       } finally {
         attachingRef.current = false
       }
@@ -651,7 +764,7 @@ function AttachedTerminalPane({ tab, active, visible }: { tab: Tab; active: bool
       const term = termRef.current
       const id = shellIdRef.current
       if (term && id) void termApi.resize(id, term.cols, term.rows).catch(() => {})
-      if (active && !useTermKeys.getState().textView) term?.focus()
+      if (active && !findInput.current && !useTermKeys.getState().textView) term?.focus()
     }, 30)
     return () => window.clearTimeout(t)
   }, [active, visible])
@@ -771,45 +884,41 @@ function AttachedTerminalPane({ tab, active, visible }: { tab: Tab; active: bool
       {
         label: t('term.find'),
         icon: Search,
-        onSelect: () => {
-          const needle = window.prompt(t('term.find.prompt'))
-          if (needle) searchRef.current?.findNext(needle)
-        },
+        hint: findHint,
+        onSelect: openFind,
       },
     ])
   }
 
+  const failed = tab.status === 'error'
+  const waiting = tab.status === 'opening'
+  const StatusIcon = failed ? CircleAlert : waiting ? LoaderCircle : Unplug
+  const status = failed ? t('term.openFailed') : waiting ? t('desktop.pane.connecting')
+    : t(tab.kind === 'agent' || tab.kind === 'tmux' ? 'serverDetail.disconnected' : 'term.sessionEnded')
+
   return (
-    <div
-      className="relative h-full w-full bg-ink-950"
-      // Capture phase: ahead of xterm's own listeners and of whatever the
-      // webview does with a right-click.
-      // Unconditional, so a click that follows a cleared selection replaces
-      // the remembered text rather than leaving a stale one behind.
-      onMouseDownCapture={() => {
-        clickedSelectionRef.current = termRef.current?.getSelection() ?? ''
-      }}
-      onContextMenu={terminalMenu}
-    >
-      <div ref={hostRef} className="h-full w-full px-2 py-1.5" />
-      {dead && (
-        <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-3 border-t hairline bg-ink-850 px-3 py-2">
-          <span className="truncate text-[11px] text-ink-300">
-            {tab.kind === 'shell'
-              ? t('term.sessionEnded')
-              : t('term.detached')}
-            {tab.error ? ` ${tab.error}` : ''}
-          </span>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => {
-              termRef.current?.clear()
-              setTabState(tab.id, { status: 'pending', error: undefined })
-            }}
-          >
-            {t('term.reattach')}
-          </Button>
+    <div className="am-term">
+      {finding && <TerminalFind input={findInput} search={finding} close={closeFind} />}
+      <div ref={hostRef} className="am-term-view"
+        // Preserve xterm's selection before a webview handles right-click.
+        onMouseDownCapture={() => { clickedSelectionRef.current = termRef.current?.getSelection() ?? '' }}
+        onContextMenu={terminalMenu} />
+      {(dead || waiting) && (
+        <div className="am-term-state" data-state={tab.status}>
+          <StatusIcon size={17} aria-hidden className={waiting ? 'animate-spin' : undefined} />
+          <div role={failed ? 'alert' : 'status'}>
+            <strong>{status}</strong>
+            {tab.error && <p>{tab.error}</p>}
+          </div>
+          {failed && (tab.kind === 'agent' || tab.kind === 'tmux') && <Button size="sm"
+            onClick={() => hostTool(tab.serverId, 'tmux')}>{t('control.diagnose')}</Button>}
+          {dead && <Button variant="primary" size="sm" onClick={() => {
+            closeFind()
+            termRef.current?.clear()
+            setTabState(tab.id, { status: 'pending', error: undefined })
+          }}>
+            {t(tab.kind === 'command' ? 'team.retry' : failed ? 'common.retry' : 'term.reattach')}
+          </Button>}
         </div>
       )}
     </div>

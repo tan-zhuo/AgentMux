@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { agents as agentApi, errText, isDesktop, servers, terminal, tree, windows } from '../lib/api'
+import { matchesTab } from '../lib/tabRouting'
 import { confirmAction } from './useConfirm'
 import { useDialogs } from './useDialogs'
 import { t } from './useI18n'
@@ -244,6 +245,7 @@ interface AppState {
   connState: Record<string, ConnState>
   diagnostics: Diagnostics | null
   loading: boolean
+  loadError: string
 
   tabs: Tab[]
   activeTabId: string | null
@@ -251,6 +253,7 @@ interface AppState {
    *  write the persisted layout: its one tab is not the main window's list. */
   detached: boolean
   overview: boolean
+  toolPage: RightPanel | null
   setOverview: (show: boolean) => void
 
   selection: Selection
@@ -360,11 +363,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   connState: {},
   diagnostics: null,
   loading: true,
+  loadError: '',
 
   tabs: [],
   activeTabId: null,
   detached: false,
   overview: true,
+  toolPage: null,
   setOverview(overview) {
     set({ overview })
     if (!overview) {
@@ -379,7 +384,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   splitAxis: 'cols',
   paneZoom: false,
   rightPanel: 'detail',
-  sidebarOpen: true,
+  sidebarOpen: false,
   rightOpen: true,
   sidebarWidth: SIDEBAR_DEFAULT,
   rightWidth: RIGHT_DEFAULT,
@@ -390,15 +395,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   paletteOpen: false,
 
   async loadAll() {
-    set({ loading: true })
+    set({ loading: true, loadError: '' })
     try {
       const [snapshot, diagnostics, panel, sideW, rightW, tab] = await Promise.all([
         tree.snapshot(),
-        servers.diagnostics(),
-        tree.getSetting('rightPanel', 'detail'),
-        tree.getSetting('sidebarWidth', String(SIDEBAR_DEFAULT)),
-        tree.getSetting('rightWidth', String(RIGHT_DEFAULT)),
-        tree.getSetting('sidebarTab', 'projects'),
+        servers.diagnostics().catch(() => null),
+        tree.getSetting('rightPanel', 'detail').catch(() => 'detail'),
+        tree.getSetting('sidebarWidth', String(SIDEBAR_DEFAULT)).catch(() => String(SIDEBAR_DEFAULT)),
+        tree.getSetting('rightWidth', String(RIGHT_DEFAULT)).catch(() => String(RIGHT_DEFAULT)),
+        tree.getSetting('sidebarTab', 'projects').catch(() => 'projects'),
       ])
       const known: RightPanel[] = [
         'detail', 'broadcast', 'tmux', 'toolkit', 'metrics', 'memory', 'skills', 'orchestrator',
@@ -415,8 +420,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       await get().refreshConnections()
       await get().restoreTabs()
     } catch (e) {
-      set({ loading: false })
-      get().toast('error', `Could not load local data: ${errText(e)}`)
+      set({ loading: false, loadError: errText(e) || t('common.loadFailed') })
     }
   },
 
@@ -427,7 +431,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set((s) => {
         const tabs = syncAgentTabs(s.tabs, snapshot.agents)
         synced = tabs !== s.tabs
-        return { snapshot, tabs }
+        return { snapshot, tabs, loadError: '' }
       })
       if (synced) void get().persistTabs()
       // A newly added local host has no SSH connection event of its own.
@@ -546,6 +550,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ selection })
   },
   setRightPanel(rightPanel) {
+    // Outside a terminal these tools are pages. Keep the terminal dock and
+    // active session untouched when inspecting a host or running a command.
+    if (get().overview) {
+      set({ toolPage: rightPanel })
+      return
+    }
     set({ overview: false, rightPanel, rightOpen: true })
     // Remembered across restarts: whichever panel you work in is almost always
     // the one you want back.
@@ -608,18 +618,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     const newPane = !!opts?.newPane && get().paneIds.length < MAX_PANES
     if (newPane) set({ paneZoom: false })
     // Re-focus an equivalent tab instead of stacking duplicates.
-    const existing = get().tabs.find(
-      (t) =>
-        t.kind === spec.kind &&
-        t.serverId === spec.serverId &&
-        t.workspaceId === spec.workspaceId &&
-        t.agentId === spec.agentId &&
-        t.tmuxSession === spec.tmuxSession &&
-        // Two open files on the same server are two tabs, not one.
-        (spec.kind !== 'editor' || t.command === spec.command) &&
-        t.status !== 'closed',
-    )
-    if (existing && spec.kind !== 'shell') {
+    const existing = get().tabs.find(tab => matchesTab(tab, spec))
+    if (existing) {
       set((s) => ({
         overview: false,
         activeTabId: existing.id,
@@ -667,6 +667,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!isDesktop) return
     const tab = get().tabs.find((t) => t.id === id)
     if (!tab) return
+    if (tab.dirty) {
+      get().setActiveTab(id)
+      get().toast('info', t('tab.saveBeforeDetach'))
+      return
+    }
     try {
       await windows.detach(
         {
@@ -690,6 +695,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().toast('error', errText(e))
       return
     }
+    // A last edit may have arrived while the native window was opening.
+    if (get().tabs.find(t => t.id === id)?.dirty) return
     // The tab now lives in the other window. Drop it here without closing the
     // shell, which the new window has taken over.
     const panesBefore = get().paneIds.length
@@ -708,7 +715,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   async closeTab(id) {
     const tab = get().tabs.find((t) => t.id === id)
     if (tab?.dirty) {
-      set({ activeTabId: id })
+      get().setActiveTab(id)
       const ok = await confirmAction({
         title: t('tab.closeUnsaved.title', { name: tab.title.replace(/ •$/, '') }),
         message: t('tab.closeUnsaved.message'),
@@ -846,6 +853,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   async restoreTabs() {
+    // Startup can finish after a user has already opened their first tab.
+    const initial = get().tabs
+    if (initial.length) return
     try {
       const saved = await terminal.loadTabs()
       // tmux and agent tabs reattach to work that is still running remotely; a
@@ -864,6 +874,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ])
       const panes = Math.min(Math.max(Number(count) || 1, 1), MAX_PANES)
 
+      if (get().tabs !== initial) return
       set((s) => ({
         // The saved title and session are what the tab held when it was
         // written; the agent may have been renamed since, and the tree is the

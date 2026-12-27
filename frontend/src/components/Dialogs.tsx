@@ -1,37 +1,19 @@
-import clsx from 'clsx'
-import { Check, ClipboardCopy, Download, Upload } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { probeSummary } from '../lib/tmuxHealth'
+import { useEffect, useRef, useState } from 'react'
 import {
   agents as agentApi,
-  connect as connectApi,
   errText,
-  getBackURL,
-  getRemoteAddr,
   getShellOrigin,
-  isDesktop,
-  llm as llmApi,
-  serve as serveApi,
   servers as serverApi,
   toolkit,
   tree as treeApi,
-  type ServeStatus,
 } from '../lib/api'
-import { copyText } from '../lib/clipboard'
-import {
-  LANGUAGES,
-  offsetLabel,
-  systemTimeZone,
-  timeZones,
-  type Lang,
-} from '../lib/i18n'
-import { themes } from '../lib/themes'
+import { usePhoneLayout } from '../lib/useCompact'
 import type {
   DesktopOS,
   Agent,
   AgentChoice,
   AuthType,
-  LLMConfig,
-  LLMStatus,
   LocalHost,
   Project,
   ServerInput,
@@ -43,13 +25,11 @@ import { isDesktopKind, isLocalKind } from '../lib/types'
 import { useAppStore } from '../store/useAppStore'
 import { useDialogs, type Dialog } from '../store/useDialogs'
 import { ExitingContext, usePresence } from '../lib/motion'
-import { useFmt, useI18n, useT } from '../store/useI18n'
-import { useTheme } from '../store/useTheme'
+import { useT } from '../store/useI18n'
 import { DesktopDialog } from './DesktopDialog'
 import { SkillDialog, SkillHistoryDialog } from './SkillDialogs'
 import { SplitDialog } from './SplitDialog'
 import { TransferDialog } from './TransferDialog'
-import { UpdateCheckButton, UpdateMirrorField } from './UpdateBanner'
 import { Button, Field, Modal, Segmented, inputClass, textareaClass } from './ui'
 
 export function Dialogs() {
@@ -77,8 +57,6 @@ function DialogFor({ dialog }: { dialog: NonNullable<Dialog> }) {
       return <WorkspaceDialog held={dialog} />
     case 'agent':
       return <AgentDialog held={dialog} />
-    case 'settings':
-      return <SettingsDialog />
     case 'skill':
       return <SkillDialog held={dialog} />
     case 'skillHistory':
@@ -98,13 +76,18 @@ function useDialogPlumbing() {
   const toast = useAppStore((s) => s.toast)
   const [saving, setSaving] = useState(false)
 
-  async function submit(fn: () => Promise<unknown>, okText: string) {
+  async function submit<T>(fn: () => Promise<T>, okText: string, next?: (saved: T) => void) {
+    if (saving) return
+    const submitting = useDialogs.getState().dialog
     setSaving(true)
     try {
-      await fn()
+      const saved = await fn()
       await refreshSnapshot()
       toast('ok', okText)
-      close()
+      if (useDialogs.getState().dialog === submitting) {
+        close()
+        next?.(saved)
+      }
     } catch (e) {
       toast('error', errText(e))
     } finally {
@@ -133,13 +116,16 @@ function ServerDialog({ held }: { held: NonNullable<Dialog> }) {
   const servers = useAppStore((s) => s.snapshot.servers)
   const { close, submit, saving, toast } = useDialogPlumbing()
 
+  const phone = usePhoneLayout()
+  // Android's embedded core has no desktop ssh-agent socket.
+  const embedded = !!getShellOrigin() && ['localhost', '127.0.0.1'].includes(location.hostname)
   const [form, setForm] = useState<ServerInput>({
     id: existing?.id ?? '',
     name: existing?.name ?? preset?.name ?? '',
     host: existing?.host ?? preset?.host ?? '',
     port: existing?.port ?? preset?.port ?? 22,
     username: existing?.username ?? preset?.username ?? '',
-    authType: existing?.authType ?? preset?.authType ?? 'agent',
+    authType: existing?.authType ?? preset?.authType ?? (embedded ? 'password' : 'agent'),
     keyPath: existing?.keyPath ?? preset?.keyPath ?? '',
     password: null,
     passphrase: null,
@@ -153,7 +139,8 @@ function ServerDialog({ held }: { held: NonNullable<Dialog> }) {
 
   // Which kind of host is being added. Editing never changes it: a machine does
   // not stop being this computer, and the fields it would need do not exist.
-  const [kind, setKind] = useState<ServerKind>(existing?.kind ?? preset?.kind ?? 'ssh')
+  const initialKind = dialog.kind === 'server' && !embedded ? dialog.initialKind : undefined
+  const [kind, setKind] = useState<ServerKind>(existing?.kind ?? preset?.kind ?? initialKind ?? 'ssh')
   const local = kind === 'local' || kind === 'localwin'
   // A desktop host is an address and a screen: no shell to log into, so none of
   // the fields that describe how to log in apply to it.
@@ -190,8 +177,107 @@ function ServerDialog({ held }: { held: NonNullable<Dialog> }) {
   }, [])
   const support = kind === 'localwin' ? winSupport : posixSupport
 
+  // Test takes an ID and probes the saved profile. A changed label, tags or
+  // orchestration policy do not affect the connection.
+  function changedConnection() {
+    if (!existing || local) return false
+    if (form.host !== existing.host || form.port !== existing.port) return true
+    if (desk) return desktopOs !== (existing.desktopOs || 'windows')
+    if (form.username !== existing.username || form.authType !== existing.authType ||
+        form.jumpServerId !== existing.jumpServerId) return true
+    // A null secret keeps the saved one. An empty string clears it.
+    if (form.authType === 'key') return form.keyPath !== existing.keyPath ||
+      (form.passphrase !== null && (existing.hasPassphrase || form.passphrase !== ''))
+    return form.authType === 'password' && form.password !== null && (existing.hasPassword || form.password !== '')
+  }
+  const connectionChanged = changedConnection()
+  const probeCurrent = useRef(false)
+  useEffect(() => {
+    // An edit or closing this sheet invalidates a probe that is still running.
+    return () => { probeCurrent.current = false }
+  }, [connectionChanged])
+
+  async function testConnection() {
+    if (!existing || testing || connectionChanged) return
+    setTesting(true)
+    probeCurrent.current = true
+    try {
+      const p = await serverApi.test(existing.id)
+      if (!probeCurrent.current) return
+      if (p.ok) toast(p.tmux && !p.tmux.available ? 'warn' : 'ok', t('server.testResult', {
+        ms: p.latencyMs,
+        os: p.os || t('common.unknownOS'),
+        tmux: probeSummary(p, t),
+      }))
+      else toast('error', p.error)
+    } catch (e) {
+      if (probeCurrent.current) toast('error', errText(e))
+    } finally {
+      setTesting(false)
+    }
+  }
+
   const set = <K extends keyof ServerInput>(k: K, v: ServerInput[K]) =>
     setForm((f) => ({ ...f, [k]: v }))
+
+  const tagsField = (
+    <Field label={t('server.tags')} hint={t('server.tags.hint')}>
+      <input
+        className={inputClass}
+        value={tagText}
+        onChange={(e) => setTagText(e.target.value)}
+        placeholder="gpu, prod"
+      />
+    </Field>
+  )
+
+  const trustField = (
+    <Field label={t('server.trust')} hint={t('server.trust.hint')}>
+      <Segmented<TrustLevel>
+        size="sm"
+        value={form.trustLevel ?? 'normal'}
+        onChange={(v) => set('trustLevel', v)}
+        options={[
+          {
+            value: 'trusted',
+            label: t('server.trust.trusted'),
+            title: t('server.trust.trustedTitle'),
+          },
+          {
+            value: 'normal',
+            label: t('server.trust.normal'),
+            title: t('server.trust.normalTitle'),
+          },
+          {
+            value: 'production',
+            label: t('server.trust.production'),
+            title: t('server.trust.productionTitle'),
+          },
+        ]}
+      />
+    </Field>
+  )
+
+  const jumpField = (
+    <Field label={t('server.jumpHost')} hint={t('server.jumpHost.hint')}>
+      <select
+        className={inputClass}
+        value={form.jumpServerId ?? ''}
+        onChange={(e) => set('jumpServerId', e.target.value || null)}
+      >
+        <option value="">{t('server.jumpHost.none')}</option>
+        {servers
+          // A jump host is a machine an SSH connection is made through,
+          // which rules out this computer and anything with no SSH on it.
+          .filter((s) => s.id !== form.id && !isLocalKind(s.kind) && !isDesktopKind(s.kind))
+          .map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name} ({s.host})
+            </option>
+          ))}
+      </select>
+    </Field>
+  )
 
   return (
     <Modal
@@ -199,25 +285,11 @@ function ServerDialog({ held }: { held: NonNullable<Dialog> }) {
       onClose={close}
       footer={
         <>
+          {connectionChanged && (
+            <p role="status" className="mr-auto min-w-0 text-xs leading-snug text-ink-300">{t('server.testSaveFirst')}</p>
+          )}
           {existing && (
-            <Button
-              disabled={testing}
-              onClick={async () => {
-                setTesting(true)
-                const p = await serverApi.test(existing.id)
-                setTesting(false)
-                if (p.ok)
-                  toast(
-                    'ok',
-                    t('server.testResult', {
-                      ms: p.latencyMs,
-                      os: p.os || t('common.unknownOS'),
-                      tmux: p.hasTmux ? p.tmuxVersion : t('common.noTmux'),
-                    }),
-                  )
-                else toast('error', p.error)
-              }}
-            >
+            <Button disabled={testing || connectionChanged} onClick={testConnection}>
               {t('tree.testConnection')}
             </Button>
           )}
@@ -227,7 +299,7 @@ function ServerDialog({ held }: { held: NonNullable<Dialog> }) {
             disabled={saving || (local && !existing && !support?.supported)}
             onClick={() =>
               submit(
-                () => {
+                async () => {
                   const tags = tagText
                     .split(',')
                     .map((t) => t.trim())
@@ -235,27 +307,21 @@ function ServerDialog({ held }: { held: NonNullable<Dialog> }) {
                   // A new local host has nothing to fill in, so the backend
                   // creates it: there is exactly one of this machine, and it
                   // knows what to call it.
-                  if (local && !existing)
-                    return kind === 'localwin'
-                      ? serverApi.addLocalWin(form.name)
-                      : serverApi.addLocal(form.name)
-                  return serverApi.save({
-                    ...form,
-                    kind,
-                    tags,
-                    desktopOs: kind === 'desktop' ? desktopOs : '',
-                  })
+                  const saved = local && !existing
+                    ? await (kind === 'localwin' ? serverApi.addLocalWin(form.name) : serverApi.addLocal(form.name))
+                    : await serverApi.save({ ...form, kind, tags, desktopOs: desk ? desktopOs : '' })
+                  if (dialog.kind === 'server') dialog.onSaved?.(saved)
                 },
                 existing ? t('server.updated') : t('server.added'),
               )
             }
           >
-            {saving ? 'Saving…' : 'Save'}
+            {t(saving ? 'common.saving' : 'common.save')}
           </Button>
         </>
       }
     >
-      <div className="space-y-3">
+      <div className="space-y-3 server-form">
         {!existing && (
           <Field
             label={t('server.whereWorkRuns')}
@@ -298,8 +364,8 @@ function ServerDialog({ held }: { held: NonNullable<Dialog> }) {
                   label: t('server.kind.desktop'),
                   title: t('server.kind.desktopTitle'),
                 },
-                {
-                  value: 'local',
+                ...(embedded ? [] : [{
+                  value: 'local' as ServerKind,
                   // On Windows the POSIX local host is WSL, and saying so is
                   // what makes the difference from the native option legible.
                   label:
@@ -307,7 +373,7 @@ function ServerDialog({ held }: { held: NonNullable<Dialog> }) {
                       ? t('server.kind.localWsl')
                       : t('server.kind.local'),
                   title: t('server.kind.localTitle'),
-                },
+                }]),
                 ...(platform === 'windows'
                   ? [
                       {
@@ -323,36 +389,27 @@ function ServerDialog({ held }: { held: NonNullable<Dialog> }) {
         )}
 
         {local && !existing && support && !support.supported && (
-          <p className="rounded-control border hairline bg-ink-800 px-2 py-1.5 text-[11px] leading-relaxed text-warn">
+          <p className="rounded-control border hairline bg-ink-800 px-2 py-1.5 text-[13px] leading-relaxed text-warn">
             {support.reason}
           </p>
         )}
         {local && !existing && support?.existingId && (
-          <p className="rounded-control border hairline bg-ink-800 px-2 py-1.5 text-[11px] leading-relaxed text-ink-400">
+          <p className="rounded-control border hairline bg-ink-800 px-2 py-1.5 text-[13px] leading-relaxed text-ink-300">
             {t('server.alreadyInTree')}
           </p>
         )}
 
-        <div className={local ? '' : 'grid grid-cols-2 gap-3'}>
+        <div className={local || phone ? '' : 'grid grid-cols-2 gap-3'}>
           <Field label={t('server.name')}>
             <input
-              autoFocus
+              autoFocus={!phone}
               className={inputClass}
               value={form.name}
               onChange={(e) => set('name', e.target.value)}
               placeholder={local ? support?.name || t('tree.thisComputer') : 'gpu-box-01'}
             />
           </Field>
-          {!local && (
-            <Field label={t('server.tags')} hint={t('server.tags.hint')}>
-              <input
-                className={inputClass}
-                value={tagText}
-                onChange={(e) => setTagText(e.target.value)}
-                placeholder="gpu, prod"
-              />
-            </Field>
-          )}
+          {!local && !phone && tagsField}
         </div>
 
         {desk && (
@@ -377,7 +434,7 @@ function ServerDialog({ held }: { held: NonNullable<Dialog> }) {
         )}
 
         {local ? (
-          <p className="rounded-control border hairline bg-ink-800 px-2 py-1.5 text-[11px] leading-relaxed text-ink-400">
+          <p className="rounded-control border hairline bg-ink-800 px-2 py-1.5 text-[13px] leading-relaxed text-ink-300">
             {t('server.localBlurb')}
           </p>
         ) : desk ? (
@@ -385,6 +442,7 @@ function ServerDialog({ held }: { held: NonNullable<Dialog> }) {
             <Field label={t('server.host')}>
               <input
                 className={inputClass}
+                autoCapitalize="none" spellCheck={false}
                 value={form.host}
                 onChange={(e) => set('host', e.target.value)}
                 placeholder="10.0.0.12"
@@ -400,10 +458,11 @@ function ServerDialog({ held }: { held: NonNullable<Dialog> }) {
             </Field>
           </div>
         ) : (
-        <div className="grid grid-cols-[2fr_1fr_1.5fr] gap-3">
+        <div className="grid grid-cols-[2fr_1fr_1.5fr] gap-3 ph-address">
           <Field label={t('server.host')}>
             <input
               className={inputClass}
+              autoCapitalize="none" spellCheck={false}
               value={form.host}
               onChange={(e) => set('host', e.target.value)}
               placeholder="10.0.0.12"
@@ -420,6 +479,7 @@ function ServerDialog({ held }: { held: NonNullable<Dialog> }) {
           <Field label={t('server.username')}>
             <input
               className={inputClass}
+              autoCapitalize="none" spellCheck={false}
               value={form.username}
               onChange={(e) => set('username', e.target.value)}
               placeholder="ubuntu"
@@ -428,32 +488,7 @@ function ServerDialog({ held }: { held: NonNullable<Dialog> }) {
         </div>
         )}
 
-        {!desk && (
-        <Field label={t('server.trust')} hint={t('server.trust.hint')}>
-          <Segmented<TrustLevel>
-            size="sm"
-            value={form.trustLevel ?? 'normal'}
-            onChange={(v) => set('trustLevel', v)}
-            options={[
-              {
-                value: 'trusted',
-                label: t('server.trust.trusted'),
-                title: t('server.trust.trustedTitle'),
-              },
-              {
-                value: 'normal',
-                label: t('server.trust.normal'),
-                title: t('server.trust.normalTitle'),
-              },
-              {
-                value: 'production',
-                label: t('server.trust.production'),
-                title: t('server.trust.productionTitle'),
-              },
-            ]}
-          />
-        </Field>
-        )}
+        {!phone && !desk && trustField}
 
         {!local && !desk && (
         <Field label={t('server.auth')}>
@@ -471,7 +506,7 @@ function ServerDialog({ held }: { held: NonNullable<Dialog> }) {
         )}
 
         {!local && !desk && form.authType === 'key' && (
-          <>
+          <div className={phone ? 'space-y-3' : 'd-key-fields'}>
             <Field label={t('server.keyPath')} hint={t('server.keyPath.hint')}>
               <input
                 className={inputClass}
@@ -496,7 +531,7 @@ function ServerDialog({ held }: { held: NonNullable<Dialog> }) {
                 placeholder={existing?.hasPassphrase ? '••••••••' : ''}
               />
             </Field>
-          </>
+          </div>
         )}
 
         {!local && !desk && form.authType === 'password' && (
@@ -514,29 +549,17 @@ function ServerDialog({ held }: { held: NonNullable<Dialog> }) {
           </Field>
         )}
 
-        {!local && !desk && (
-        <Field label={t('server.jumpHost')} hint={t('server.jumpHost.hint')}>
-          <select
-            className={inputClass}
-            value={form.jumpServerId ?? ''}
-            onChange={(e) => set('jumpServerId', e.target.value || null)}
-          >
-            <option value="">{t('server.jumpHost.none')}</option>
-            {servers
-              // A jump host is a machine an SSH connection is made through,
-              // which rules out this computer and anything with no SSH on it.
-              .filter((s) => s.id !== form.id && !isLocalKind(s.kind) && !isDesktopKind(s.kind))
-              .map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name} ({s.host})
-                </option>
-              ))}
-          </select>
-        </Field>
-        )}
+        {phone ? (
+          <details className="ph-advanced">
+            <summary>{t('phone.advanced')}</summary>
+            {!local && tagsField}
+            {!desk && trustField}
+            {!local && !desk && jumpField}
+          </details>
+        ) : !local && !desk && jumpField}
 
         {existing?.hostKey && (
-          <p className="rounded-control border hairline bg-ink-800 px-2 py-1.5 text-[11px] text-ink-400">
+          <p className="rounded-control border hairline bg-ink-800 px-2 py-1.5 text-[13px] text-ink-300">
             {t('server.hostKeyPinned')}
           </p>
         )}
@@ -572,7 +595,7 @@ function ProjectDialog({ held }: { held: NonNullable<Dialog> }) {
           <Button
             variant="primary"
             disabled={saving}
-            onClick={() => submit(() => treeApi.saveProject(form), t('project.saved'))}
+            onClick={() => submit(() => treeApi.saveProject(form), t('project.saved'), dialog.kind === 'project' ? dialog.onSaved : undefined)}
           >
             {saving ? t('common.saving') : t('common.save')}
           </Button>
@@ -609,19 +632,16 @@ function WorkspaceDialog({ held }: { held: NonNullable<Dialog> }) {
   const dialog = held
   const existing = dialog?.kind === 'workspace' ? dialog.workspace : undefined
   const presetProject = dialog?.kind === 'workspace' ? dialog.projectId : undefined
+  const presetServer = dialog?.kind === 'workspace' ? dialog.serverId : undefined
   const snapshot = useAppStore((s) => s.snapshot)
+  const hosts = snapshot.servers.filter((s) => !isDesktopKind(s.kind))
   const { close, submit, saving } = useDialogPlumbing()
 
   const [form, setForm] = useState<Workspace>({
     id: existing?.id ?? '',
     projectId: existing?.projectId ?? presetProject ?? snapshot.projects[0]?.id ?? '',
-    serverId:
-      existing?.serverId ??
-      // A workspace is a directory somebody works in, which a host with no
-      // shell does not have. Defaulting to one would put the wrong answer in
-      // the field before the question was read.
-      snapshot.servers.find((s) => !isDesktopKind(s.kind))?.id ??
-      '',
+    // A preselected host might have disappeared or only support RDP/VNC.
+    serverId: existing?.serverId ?? hosts.find((s) => s.id === presetServer)?.id ?? hosts[0]?.id ?? '',
     name: existing?.name ?? '',
     remotePath: existing?.remotePath ?? '',
     defaultTmuxSession: existing?.defaultTmuxSession ?? '',
@@ -650,6 +670,7 @@ function WorkspaceDialog({ held }: { held: NonNullable<Dialog> }) {
               submit(
                 () => treeApi.saveWorkspace({ ...form, env: parseEnv(envText) }),
                 t('workspace.saved'),
+                dialog.kind === 'workspace' ? dialog.onSaved : undefined,
               )
             }
           >
@@ -679,9 +700,7 @@ function WorkspaceDialog({ held }: { held: NonNullable<Dialog> }) {
               value={form.serverId}
               onChange={(e) => setForm({ ...form, serverId: e.target.value })}
             >
-              {snapshot.servers
-                .filter((s) => !isDesktopKind(s.kind))
-                .map((s) => (
+              {hosts.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name} (
                   {s.kind === 'local'
@@ -696,7 +715,7 @@ function WorkspaceDialog({ held }: { held: NonNullable<Dialog> }) {
           </Field>
         </div>
 
-        <div className="grid grid-cols-[1fr_2fr] gap-3">
+        <div className="grid grid-cols-[1fr_2fr] gap-3 ph-path">
           <Field label={t('server.name')}>
             <input
               autoFocus
@@ -903,7 +922,7 @@ function AgentDialog({ held }: { held: NonNullable<Dialog> }) {
               const project = snapshot.projects.find((p) => p.id === w.projectId)
               return (
                 <option key={w.id} value={w.id}>
-                  {project?.name ?? '?'} / {w.name}
+                  {project?.name ?? '?'} / {snapshot.servers.find(s => s.id === w.serverId)?.name ?? '?'} / {w.name || w.remotePath}
                 </option>
               )
             })}
@@ -983,656 +1002,5 @@ function AgentDialog({ held }: { held: NonNullable<Dialog> }) {
         </Field>
       </div>
     </Modal>
-  )
-}
-
-function SettingsDialog() {
-  const { close } = useDialogPlumbing()
-  const t = useT()
-  const diagnostics = useAppStore((s) => s.diagnostics)
-  const themeId = useTheme((s) => s.themeId)
-  const setTheme = useTheme((s) => s.setTheme)
-
-  return (
-    <Modal
-      title={t('settings.title')}
-      onClose={close}
-      wide
-      footer={<Button onClick={close}>{t('common.close')}</Button>}
-    >
-      <LanguageSettings />
-
-      <ConnectSettings />
-
-      <ServeSettings />
-
-      <p className="mb-2 text-[11px] font-semibold text-ink-300">{t('settings.theme')}</p>
-      <div className="mb-5 grid grid-cols-2 gap-2">
-        {themes.map((theme) => {
-          const selected = theme.id === themeId
-          return (
-            <button
-              key={theme.id}
-              type="button"
-              onClick={() => setTheme(theme.id)}
-              className={clsx(
-                'flex flex-col gap-2 rounded-card border p-2.5 text-left',
-                'transition-[background-color,border-color,box-shadow,transform] duration-[var(--duration-quick)] ease-[var(--ease-out)]',
-                'hover:-translate-y-px active:translate-y-0 active:scale-[0.99]',
-                selected
-                  ? 'border-accent bg-accent/10 shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_18%,transparent)]'
-                  : 'hairline bg-ink-800 hover:border-ink-600 hover:shadow-pop',
-              )}
-            >
-              <span className="flex items-center gap-2">
-                <span className="text-xs font-medium text-ink-100">{theme.name}</span>
-                {selected && <Check size={12} className="animate-pop-in text-accent" />}
-                <span className="ml-auto text-[10px] text-ink-500">
-                  {theme.mode === 'dark' ? t('theme.dark') : t('theme.light')}
-                </span>
-              </span>
-              <span className="text-[10.5px] leading-snug text-ink-500">{t(theme.blurb)}</span>
-              {/* A miniature of the real layout reads better than loose swatches. */}
-              <span
-                className="flex h-9 overflow-hidden rounded-control border"
-                style={{ borderColor: theme.colors['ink-700'], background: theme.colors['ink-900'] }}
-              >
-                <span
-                  className="h-full w-1/4 border-r"
-                  style={{
-                    background: theme.colors['ink-900'],
-                    borderColor: theme.colors['ink-800'],
-                  }}
-                />
-                <span className="h-full flex-1" style={{ background: theme.terminal.background }} />
-                <span className="flex h-full w-8 flex-col justify-center gap-1 px-1.5">
-                  <span
-                    className="block h-1 rounded-capsule"
-                    style={{ background: theme.colors.accent }}
-                  />
-                  <span
-                    className="block h-1 rounded-capsule"
-                    style={{ background: theme.colors.ok }}
-                  />
-                  <span
-                    className="block h-1 rounded-capsule"
-                    style={{ background: theme.colors.danger }}
-                  />
-                </span>
-              </span>
-            </button>
-          )
-        })}
-      </div>
-
-      <LocalModelSettings />
-
-      <TransferSettings />
-
-      <p className="mb-2 text-[11px] font-semibold text-ink-300">{t('settings.diagnostics')}</p>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[11px]">
-        <dt className="text-ink-500">{t('settings.version')}</dt>
-        <dd className="flex items-center gap-2 font-mono text-ink-200">
-          {diagnostics?.version ?? t('common.none')}
-          <UpdateCheckButton current={diagnostics?.version ?? ''} />
-        </dd>
-        <dt className="self-center text-ink-500">{t('update.mirror')}</dt>
-        <dd>
-          <UpdateMirrorField />
-        </dd>
-        <dt className="text-ink-500">{t('settings.dataDir')}</dt>
-        <dd className="font-mono break-all text-ink-200">
-          {diagnostics?.dataDir ?? t('common.none')}
-        </dd>
-        <dt className="text-ink-500">{t('settings.secretStorage')}</dt>
-        <dd className={diagnostics?.keyLocationOk ? 'text-ok' : 'text-warn'}>
-          {diagnostics?.keyLocationOk
-            ? t('settings.secret.keychain')
-            : t('settings.secret.file')}
-        </dd>
-      </dl>
-      <p className="mt-4 text-[11px] leading-relaxed text-ink-400">{t('settings.security.blurb')}</p>
-    </Modal>
-  )
-}
-
-/** Mirrors the launch page's normalize: scheme defaulted, trailing slash off. */
-function normalizeAddr(v: string): string {
-  v = v.trim().replace(/\/+$/, '')
-  if (!v) return ''
-  if (!/^https?:\/\//.test(v)) v = 'http://' + v
-  return v
-}
-
-/**
- * Which core this window is looking at: the one running inside this app, or a
- * remote `agentmux --serve`.
- *
- * It only appears where a shell exists to do the switching — the Android app,
- * which routes the choice through its launch page, and the desktop app, whose
- * Go side re-points the window: reached over the Wails bridge from the local
- * page, and over the loopback control URL it handed us from a remote one. A
- * plain browser switches with its address bar and sees nothing here.
- */
-function ConnectSettings() {
-  const t = useT()
-  const shell = getShellOrigin()
-  const back = getBackURL()
-  // What this page is right now. A desktop remote page carries the back-URL;
-  // the phone shell boots its own core on 127.0.0.1 and serves from anywhere
-  // else; the Wails-served page is by definition the local core.
-  const remoteNow =
-    back !== '' ||
-    (shell !== '' &&
-      !isDesktop &&
-      window.location.hostname !== '127.0.0.1' &&
-      window.location.hostname !== 'localhost')
-
-  // What the current remote actually is: a page behind the desktop's pinned
-  // proxy has a loopback origin, and the real address travels in the hash.
-  const currentAddr = (back && getRemoteAddr()) || window.location.origin
-
-  const [mode, setMode] = useState<'local' | 'remote'>(remoteNow ? 'remote' : 'local')
-  const [addr, setAddr] = useState(remoteNow ? currentAddr : '')
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState('')
-  // A self-signed serve's certificate fingerprint, waiting for the user to
-  // compare it with the one the server printed and say "trust it".
-  const [pinFp, setPinFp] = useState('')
-
-  // The desktop's local page prefills the last remote address it was pointed
-  // at, so switching back and forth does not mean retyping it.
-  useEffect(() => {
-    if (!isDesktop) return
-    connectApi
-      .remoteAddr()
-      .then((a) => {
-        if (a) setAddr((cur) => cur || a)
-      })
-      .catch(() => {})
-  }, [])
-
-  if (!shell && !back && !isDesktop) return null
-
-  const target = normalizeAddr(addr)
-  const changed =
-    mode === 'remote' ? target !== '' && (!remoteNow || target !== currentAddr) : remoteNow
-
-  // accepted is the fingerprint the user just agreed to trust, '' otherwise.
-  const apply = async (accepted: string) => {
-    setErr('')
-    setBusy(true)
-    try {
-      if (shell) {
-        // The launch page owns the choice on the phone: hand it over and let
-        // it persist the mode, then boot or connect accordingly — including
-        // the certificate-trust conversation for a self-signed serve.
-        const q = mode === 'remote' ? `?mode=remote&addr=${encodeURIComponent(target)}` : '?mode=local'
-        window.location.href = `${shell}/${q}`
-        return
-      }
-      if (back) {
-        // A remote page cannot reach the local Go over the Wails bridge — its
-        // runtime posts to this page's origin — so the desktop app listens on
-        // its loopback for exactly this request.
-        const q =
-          mode === 'remote'
-            ? `&mode=remote&addr=${encodeURIComponent(target)}` +
-              (accepted ? `&pin=${encodeURIComponent(accepted)}` : '')
-            : '&mode=local'
-        const res = await fetch(back + q)
-        if (res.status === 428) {
-          // The address answered TLS with a certificate nobody vouches for;
-          // the answer is its fingerprint, and the decision is the user's.
-          const probe = (await res.json()) as { needsPin?: boolean; fingerprint?: string; error?: string }
-          if (probe.needsPin && probe.fingerprint) {
-            setPinFp(probe.fingerprint)
-            setBusy(false)
-            return
-          }
-          throw new Error(probe.error || t('connect.control.error'))
-        }
-        if (!res.ok) throw new Error((await res.text().catch(() => '')) || t('connect.control.error'))
-        return
-      }
-      if (!accepted) {
-        const probe = await connectApi.probe(target)
-        if (probe.needsPin) {
-          setPinFp(probe.fingerprint)
-          setBusy(false)
-          return
-        }
-        if (!probe.ok) throw new Error(probe.error)
-      }
-      await connectApi.remote(target, accepted)
-    } catch (e) {
-      setErr(errText(e))
-      setBusy(false)
-    }
-  }
-
-  return (
-    <>
-      <p className="mb-2 text-[11px] font-semibold text-ink-300">{t('settings.connect')}</p>
-      <div className="mb-5 space-y-2">
-        <Segmented
-          size="sm"
-          value={mode}
-          onChange={(m) => {
-            setMode(m)
-            setPinFp('')
-          }}
-          options={[
-            { value: 'local', label: t('connect.local') },
-            { value: 'remote', label: t('connect.remote') },
-          ]}
-        />
-        {mode === 'remote' && (
-          <Field label={t('connect.addr')} hint={t('connect.addr.hint')}>
-            <input
-              className={`${inputClass} font-mono`}
-              value={addr}
-              onChange={(e) => {
-                setAddr(e.target.value)
-                setPinFp('')
-              }}
-              placeholder="http://192.168.1.10:8642"
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-            />
-          </Field>
-        )}
-        <p className="text-[11px] leading-relaxed text-ink-400">
-          {mode === 'remote' ? t('connect.remote.blurb') : t('connect.local.blurb')}
-        </p>
-        {pinFp ? (
-          <div className="space-y-2 rounded-card border hairline bg-ink-800 p-2.5">
-            <p className="text-[11px] font-semibold text-ink-200">{t('connect.fingerprint')}</p>
-            <p className="font-mono text-[10.5px] leading-relaxed break-all text-ink-100">{pinFp}</p>
-            <p className="text-[11px] leading-relaxed text-ink-400">{t('connect.fingerprint.blurb')}</p>
-            <Button variant="primary" disabled={busy} onClick={() => void apply(pinFp)}>
-              {busy ? t('connect.applying') : t('connect.trust')}
-            </Button>
-          </div>
-        ) : (
-          changed && (
-            <Button variant="primary" disabled={busy} onClick={() => void apply('')}>
-              {busy ? t('connect.applying') : t('connect.apply')}
-            </Button>
-          )
-        )}
-        {err && <p className="text-[11px] text-danger">{err}</p>}
-      </div>
-    </>
-  )
-}
-
-/**
- * A value meant to be carried to another device: shown in full, and copied
- * whole with one click — a 48-character token is for clipboards, not for eyes.
- */
-function CopyableValue({ value }: { value: string }) {
-  const t = useT()
-  const [copied, setCopied] = useState(false)
-
-  return (
-    <span className="inline-flex max-w-full items-start gap-1.5">
-      <span className="font-mono break-all text-ink-100">{value}</span>
-      <button
-        type="button"
-        title={t('common.copy')}
-        onClick={() => {
-          void copyText(value).then(() => {
-            setCopied(true)
-            window.setTimeout(() => setCopied(false), 1500)
-          })
-        }}
-        className="shrink-0 rounded-control p-0.5 text-ink-500 transition-colors hover:bg-ink-800 hover:text-ink-200"
-      >
-        {copied ? <Check size={11} className="text-ok" /> : <ClipboardCopy size={11} />}
-      </button>
-    </span>
-  )
-}
-
-/**
- * Serve mode: this desktop wearing the headless build's HTTP face, so a phone
- * or another machine connects to this very core — same hosts, same keys, same
- * running terminals. Desktop only: a served page or the phone's shell has no
- * server of its own to switch on.
- */
-function ServeSettings() {
-  const t = useT()
-  const [status, setStatus] = useState<ServeStatus | null>(null)
-  const [addr, setAddr] = useState(':8642')
-  const [useTLS, setUseTLS] = useState(true)
-  const [busy, setBusy] = useState(false)
-
-  useEffect(() => {
-    if (!isDesktop) return
-    void serveApi
-      .status()
-      .then((st) => {
-        setStatus(st)
-        setAddr(st.addr || ':8642')
-        setUseTLS(st.tls)
-      })
-      .catch(() => {})
-  }, [])
-
-  if (!isDesktop || !status) return null
-
-  const toggle = async () => {
-    setBusy(true)
-    try {
-      const st = status.running
-        ? await serveApi.stop()
-        : await serveApi.start({ enabled: true, addr, tls: useTLS })
-      setStatus(st)
-    } catch (e) {
-      setStatus({ ...status, error: errText(e) })
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <>
-      <p className="mb-2 text-[11px] font-semibold text-ink-300">{t('settings.serve')}</p>
-      <div className="mb-5 space-y-2">
-        <p className="text-[11px] leading-relaxed text-ink-400">{t('serve.blurb')}</p>
-
-        {!status.running && (
-          <div className="flex items-end gap-2">
-            <Field label={t('serve.addr')} hint={t('serve.addr.hint')}>
-              <input
-                className={`${inputClass} font-mono`}
-                value={addr}
-                onChange={(e) => setAddr(e.target.value)}
-                placeholder=":8642"
-                spellCheck={false}
-              />
-            </Field>
-            <label className="flex h-[22px] shrink-0 items-center gap-1.5 text-[11px] text-ink-300">
-              <input
-                type="checkbox"
-                checked={useTLS}
-                onChange={(e) => setUseTLS(e.target.checked)}
-                className="h-3 w-3 shrink-0 accent-accent"
-              />
-              {t('serve.tls')}
-            </label>
-          </div>
-        )}
-
-        {status.running && (
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[11px]">
-            <dt className="text-ink-500">{t('serve.urls')}</dt>
-            <dd className="space-y-0.5">
-              {(status.urls ?? []).map((u) => (
-                <CopyableValue key={u} value={u} />
-              ))}
-            </dd>
-            <dt className="text-ink-500">{t('serve.token')}</dt>
-            <dd>
-              <CopyableValue value={status.token} />
-            </dd>
-            {status.fingerprint && (
-              <>
-                <dt className="text-ink-500">{t('serve.fingerprint')}</dt>
-                <dd>
-                  <CopyableValue value={status.fingerprint} />
-                </dd>
-              </>
-            )}
-          </dl>
-        )}
-
-        <div className="flex items-center gap-2">
-          <Button
-            variant={status.running ? 'danger' : 'primary'}
-            disabled={busy}
-            onClick={() => void toggle()}
-          >
-            {status.running ? t('serve.stop') : t('serve.start')}
-          </Button>
-          {status.running && <span className="text-[11px] text-ok">{t('serve.running')}</span>}
-        </div>
-        {status.running && (
-          <p className="text-[11px] leading-relaxed text-ink-400">{t('serve.hint')}</p>
-        )}
-        {status.error && <p className="text-[11px] text-danger">{status.error}</p>}
-      </div>
-    </>
-  )
-}
-
-/**
- * Moving this installation somewhere else.
- *
- * It sits in Settings rather than in the tree's own menus because it is about
- * the installation rather than about any one host: what leaves here is every
- * host at once, and where it lands is a machine that has none.
- */
-function TransferSettings() {
-  const t = useT()
-  const open = useDialogs((s) => s.open)
-
-  return (
-    <div className="mb-5">
-      <p className="mb-2 text-[11px] font-semibold text-ink-300">{t('settings.transfer')}</p>
-      <p className="mb-2 text-[11px] leading-relaxed text-ink-400">{t('settings.transfer.blurb')}</p>
-      <div className="flex gap-1.5">
-        <Button size="sm" onClick={() => open({ kind: 'transfer', mode: 'export' })}>
-          <Download size={11} /> {t('settings.transfer.export')}
-        </Button>
-        <Button size="sm" onClick={() => open({ kind: 'transfer', mode: 'import' })}>
-          <Upload size={11} /> {t('settings.transfer.import')}
-        </Button>
-      </div>
-    </div>
-  )
-}
-
-/**
- * Language and time zone.
- *
- * They sit together because they answer the same question — how this app should
- * read to the person in front of it — and because the zone is the half people
- * forget: an agent's "seen 09:14" is a lie if the host is in Tokyo and you are
- * not. The zone is chosen, not inferred from the language, since working in
- * English from Shanghai is at least as common as the reverse.
- */
-function LanguageSettings() {
-  const t = useT()
-  const fmt = useFmt()
-  const lang = useI18n((s) => s.lang)
-  const setLang = useI18n((s) => s.setLang)
-  const tz = useI18n((s) => s.tz)
-  const setTz = useI18n((s) => s.setTz)
-  // Built once: on a runtime that knows every zone this is a 400-entry list.
-  const zones = useMemo(() => timeZones(), [])
-  const here = systemTimeZone()
-
-  return (
-    <div className="mb-5 grid grid-cols-2 gap-3">
-      <Field label={t('settings.language')} hint={t('settings.language.hint')}>
-        <select
-          className={inputClass}
-          value={lang}
-          onChange={(e) => setLang(e.target.value as Lang)}
-        >
-          {LANGUAGES.map((l) => (
-            <option key={l.id} value={l.id}>
-              {l.native}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <Field
-        label={t('settings.timezone')}
-        hint={t('settings.timezone.now', { time: fmt.dateTime(Math.floor(Date.now() / 1000)) })}
-      >
-        <select className={inputClass} value={tz} onChange={(e) => setTz(e.target.value)}>
-          <option value="">
-            {t('settings.timezone.system')} — {here} {offsetLabel(here)}
-          </option>
-          {zones.map((z) => (
-            <option key={z} value={z}>
-              {z} {offsetLabel(z)}
-            </option>
-          ))}
-        </select>
-      </Field>
-    </div>
-  )
-}
-
-/**
- * The local model runtime.
- *
- * AgentMux does not manage Ollama — it does not start it or pull models. What
- * it owes the user is an honest account of what is there, because "connected,
- * but the model you named is not installed" is the usual way this is broken and
- * it is invisible from anywhere else in the app.
- */
-function LocalModelSettings() {
-  const t = useT()
-  const toast = useAppStore((s) => s.toast)
-  const [cfg, setCfg] = useState<LLMConfig | null>(null)
-  const [status, setStatus] = useState<LLMStatus | null>(null)
-  const [busy, setBusy] = useState(false)
-
-  useEffect(() => {
-    let alive = true
-    void (async () => {
-      try {
-        const c = await llmApi.config()
-        if (!alive) return
-        setCfg(c)
-        const s = await llmApi.status()
-        if (alive) setStatus(s)
-      } catch (e) {
-        if (alive) toast('error', errText(e))
-      }
-    })()
-    return () => {
-      alive = false
-    }
-  }, [toast])
-
-  if (!cfg) return null
-
-  const set = <K extends keyof LLMConfig>(k: K, v: LLMConfig[K]) =>
-    setCfg((c) => (c ? { ...c, [k]: v } : c))
-
-  // Only embedding models are offered for the embedding slot, by name: picking
-  // a chat model there produces vectors that are technically valid and useless.
-  const embedCandidates = (status?.models ?? []).filter((m) =>
-    /embed|bge|nomic|gte|minilm/i.test(m.name),
-  )
-  const chatCandidates = (status?.models ?? []).filter((m) => !embedCandidates.includes(m))
-
-  return (
-    <>
-      <p className="mb-2 text-[11px] font-semibold text-ink-300">{t('llm.title')}</p>
-      <div className="mb-2 space-y-2">
-        <Field label={t('llm.address')} hint={t('llm.address.hint')}>
-          <input
-            value={cfg.baseUrl}
-            onChange={(e) => set('baseUrl', e.target.value)}
-            placeholder="http://127.0.0.1:11434"
-            className={inputClass}
-          />
-        </Field>
-        <div className="grid grid-cols-2 gap-2">
-          <Field label={t('llm.chatModel')}>
-            <input
-              list="agentmux-chat-models"
-              value={cfg.chatModel}
-              onChange={(e) => set('chatModel', e.target.value)}
-              className={inputClass}
-            />
-            <datalist id="agentmux-chat-models">
-              {chatCandidates.map((m) => (
-                <option key={m.name} value={m.name} />
-              ))}
-            </datalist>
-          </Field>
-          <Field label={t('llm.embedModel')} hint={t('llm.embedModel.hint')}>
-            <input
-              list="agentmux-embed-models"
-              value={cfg.embedModel}
-              onChange={(e) => set('embedModel', e.target.value)}
-              className={inputClass}
-            />
-            <datalist id="agentmux-embed-models">
-              {embedCandidates.map((m) => (
-                <option key={m.name} value={m.name} />
-              ))}
-            </datalist>
-          </Field>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true)
-              try {
-                setStatus(await llmApi.saveConfig(cfg))
-                toast('ok', t('llm.saved'))
-              } catch (e) {
-                toast('error', errText(e))
-              } finally {
-                setBusy(false)
-              }
-            }}
-          >
-            {t('llm.saveAndTest')}
-          </Button>
-          {status && (
-            <span
-              className={clsx(
-                'text-[11px]',
-                status.reachable ? 'text-ok' : 'text-danger',
-              )}
-            >
-              {status.reachable ? `Ollama ${status.version}` : t('llm.notReachable')}
-            </span>
-          )}
-          {status?.reachable && (
-            <span className="flex gap-1.5">
-              <span
-                className={clsx(
-                  'text-[11px]',
-                  status.chatModelReady ? 'text-ink-500' : 'text-warn',
-                )}
-              >
-                {status.chatModelReady ? t('llm.planningOk') : t('llm.planningMissing')}
-              </span>
-              <span
-                className={clsx(
-                  'text-[11px]',
-                  status.embedModelReady ? 'text-ink-500' : 'text-warn',
-                )}
-              >
-                {status.embedModelReady ? t('llm.embeddingOk') : t('llm.embeddingMissing')}
-              </span>
-            </span>
-          )}
-        </div>
-
-        {status?.hint && (
-          <p className="rounded-control border hairline bg-ink-800 px-2.5 py-2 font-mono text-[11px] text-ink-300">
-            {status.hint}
-          </p>
-        )}
-      </div>
-      <p className="mb-5 text-[11px] leading-relaxed text-ink-400">{t('llm.privacy')}</p>
-    </>
   )
 }

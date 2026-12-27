@@ -3,6 +3,8 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -194,5 +196,43 @@ func TestTeamGitRejectsUnsafeTransfer(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(ws.RemotePath), "escape")); !os.IsNotExist(err) {
 		t.Fatal("unsafe patch left its worktree")
+	}
+}
+
+// A blocked checkout on one host must neither delay another host nor
+// force a canceled task to start a Git operation when the slot opens.
+func TestTeamWorktreeReservation(t *testing.T) {
+	c, ws, base := newTeamTestGit(t)
+	release, err := c.teams.acquireWorktreeAdd(t.Context(), ws.ServerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := c.teams.acquireWorktreeAdd(t.Context(), "another-host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other()
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	if _, err := c.teamWorktree(ctx, ws, base, uuid.NewString(), nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("waiting for a canceled checkout: %v", err)
+	}
+	release()
+
+	// Use the scheduler's full concurrency against one fresh repository.
+	results := make(chan error, 6)
+	for range cap(results) {
+		go func() {
+			tree, err := c.teamWorktree(t.Context(), ws, base, uuid.NewString(), nil)
+			if err == nil {
+				_, err = c.teamIndex(t.Context(), tree)
+			}
+			results <- err
+		}()
+	}
+	for range cap(results) {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
 	}
 }

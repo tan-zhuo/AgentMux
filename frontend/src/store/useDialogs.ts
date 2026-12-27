@@ -2,11 +2,10 @@ import { create } from 'zustand'
 import type { Agent, Project, Server, Skill, Workspace } from '../lib/types'
 
 export type Dialog =
-  | { kind: 'server'; server?: Server }
-  | { kind: 'project'; project?: Project }
-  | { kind: 'workspace'; workspace?: Workspace; projectId?: string }
+  | { kind: 'server'; server?: Server; initialKind?: 'local'; onSaved?: (server: Server) => void }
+  | { kind: 'project'; project?: Project; onSaved?: (project: Project) => void }
+  | { kind: 'workspace'; workspace?: Workspace; projectId?: string; serverId?: string; onSaved?: (workspace: Workspace) => void }
   | { kind: 'agent'; agent?: Agent; workspaceId?: string; presetCommand?: string }
-  | { kind: 'settings' }
   | { kind: 'skill'; skill?: Skill }
   | { kind: 'skillHistory'; skill: Skill }
   /** Asks what to put in a new terminal pane. */

@@ -1,37 +1,58 @@
-import { Lock } from 'lucide-react'
+import { Lock, WifiOff } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import {
   AUTH_EVENT,
+  getBackURL,
   getToken,
+  getShellOrigin,
   reconnectStream,
   setToken,
   verifyToken,
 } from '../lib/webTransport'
+import { PhoneBrand } from './phone/PhoneBrand'
+import { usePhoneLayout } from '../lib/useCompact'
 import { useT } from '../store/useI18n'
-import { Button, inputClass } from './ui'
 
-/**
- * Browser-mode door. The serve endpoint controls every server the user owns,
- * so nothing renders until the stored token has been proven against the
- * backend — and if the server starts rejecting it later, the door comes back
- * instead of the app failing call by call.
- */
+function changeConnection() {
+  location.replace('http://localhost/?mode=remote&edit=1')
+}
+
+/** Only show the workspace after verifying the token. A network failure
+ * should let the user retry the saved token without typing it again. */
 export function TokenGate({ children }: { children: ReactNode }) {
-  // unknown: still probing the stored token on first load.
-  const [state, setState] = useState<'unknown' | 'locked' | 'open'>('unknown')
+  const [state, setState] = useState<'checking' | 'offline' | 'locked' | 'open'>('checking')
   const [value, setValue] = useState('')
-  const [error, setError] = useState(false)
+  const [error, setError] = useState<'web.gate.wrong' | 'web.gate.offline' | 'connect.control.error' | null>(null)
   const [busy, setBusy] = useState(false)
   const t = useT()
+  const phone = usePhoneLayout()
+  const inShell = getShellOrigin() === 'http://localhost'
+  const backURL = getBackURL()
 
   useEffect(() => {
+    if (!phone || !inShell || state === 'open') return
+    const back = (event: Event) => {
+      event.preventDefault()
+      changeConnection()
+    }
+    window.addEventListener('agentmux:back', back)
+    return () => window.removeEventListener('agentmux:back', back)
+  }, [phone, inShell, state])
+
+  useEffect(() => {
+    if (state !== 'checking') return
     const stored = getToken()
     if (!stored) {
       setState('locked')
       return
     }
-    void verifyToken(stored).then((ok) => setState(ok ? 'open' : 'locked'))
-  }, [])
+    let active = true
+    void verifyToken(stored).then(
+      ok => { if (active) setState(ok ? 'open' : 'locked') },
+      () => { if (active) setState('offline') },
+    )
+    return () => { active = false }
+  }, [state])
 
   useEffect(() => {
     const relock = () => setState('locked')
@@ -40,10 +61,15 @@ export function TokenGate({ children }: { children: ReactNode }) {
   }, [])
 
   async function submit() {
+    if (busy) return
+    setError(null)
+    if (state === 'offline') {
+      setState('checking')
+      return
+    }
     const token = value.trim()
-    if (!token || busy) return
+    if (!token) return
     setBusy(true)
-    setError(false)
     try {
       if (await verifyToken(token)) {
         setToken(token)
@@ -51,42 +77,52 @@ export function TokenGate({ children }: { children: ReactNode }) {
         setValue('')
         setState('open')
       } else {
-        setError(true)
+        setError('web.gate.wrong')
       }
     } catch {
-      setError(true)
+      setError('web.gate.offline')
     } finally {
       setBusy(false)
     }
   }
 
-  if (state === 'open') return <>{children}</>
-  if (state === 'unknown') return <div className="h-screen w-screen bg-ink-950" />
+  async function goBack() {
+    if (inShell) return changeConnection()
+    setBusy(true)
+    setError(null)
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 8000)
+    try {
+      const res = await fetch(backURL + '&mode=local', { signal: controller.signal })
+      if (!res.ok) setError('connect.control.error')
+    } catch {
+      setError('connect.control.error')
+    } finally {
+      clearTimeout(timeout)
+      setBusy(false)
+    }
+  }
 
+  if (state === 'open') return <>{children}</>
+  const offline = state === 'offline'
   return (
-    <div className="flex h-screen w-screen items-center justify-center bg-ink-950 px-6">
-      <div className="w-full max-w-xs">
-        <div className="mb-4 flex items-center gap-2 text-ink-100">
-          <Lock size={16} className="text-accent" />
-          <span className="text-sm font-semibold">AgentMux</span>
-        </div>
-        <p className="mb-3 text-xs leading-relaxed text-ink-400">{t('web.gate.hint')}</p>
-        <input
-          type="password"
-          value={value}
-          autoFocus
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && void submit()}
-          placeholder={t('web.gate.placeholder')}
-          className={inputClass}
-        />
-        {error && <p className="mt-2 text-[11px] text-err">{t('web.gate.wrong')}</p>}
-        <div className="mt-3 flex justify-end">
-          <Button variant="primary" disabled={!value.trim() || busy} onClick={() => void submit()}>
-            {busy ? t('web.gate.checking') : t('web.gate.connect')}
-          </Button>
-        </div>
-      </div>
-    </div>
+    <main className={phone ? "phone-root ph-lock" : "desk ph-lock"} data-theme="macos-dark">
+      <PhoneBrand />
+      {state === 'checking' ? <p role="status">{t('web.gate.checking')}</p> :
+        <form onSubmit={e => { e.preventDefault(); void submit() }}>
+          <span className="ph-glyph">{offline ? <WifiOff size={23} /> : <Lock size={23} />}</span>
+          <h1>{t(offline ? 'connect.remote' : 'web.gate.placeholder')}</h1>
+          <p>{t(offline ? 'web.gate.offline' : 'web.gate.hint')}</p>
+          {!offline && <input type="password" autoFocus={!phone} value={value} autoComplete="off"
+            disabled={busy} aria-label={t('web.gate.placeholder')} placeholder={t('web.gate.placeholder')}
+            onChange={e => { setValue(e.target.value); setError(null) }} />}
+          {error && <p role="alert">{t(error)}</p>}
+          <button className={offline ? 'ph-primary mt-5' : 'ph-primary'} disabled={busy || (!offline && !value.trim())}>
+            {t(offline ? 'common.retry' : busy ? 'web.gate.checking' : 'web.gate.connect')}
+          </button>
+          {(inShell || backURL) && <button className="mt-2 min-h-12 w-full text-accent" type="button"
+            disabled={busy} onClick={() => void goBack()}>{t(inShell ? 'team.back' : 'web.gate.local')}</button>}
+        </form>}
+    </main>
   )
 }

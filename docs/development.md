@@ -69,7 +69,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -Build
 go test -tags gtk3 ./...
 cd frontend && npm run lint && npm run build
 # Run task overview and terminal regression tests with Node 22.18+ or 24+
-node --test tests/overview.test.mjs tests/team.test.mjs tests/terminalOutput.test.mjs
+node --test tests/*.test.mjs
 ```
 
 Most of the suite is offline and hermetic: every test that touches the database

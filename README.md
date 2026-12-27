@@ -216,17 +216,29 @@ downloading with `curl -L -O <url>` avoids it.
 
 **Task overview** opens by default. Filter by project, host, CLI or status, or
 search for a task, directory or host. **Waiting** lists the oldest prompts first.
-Select a task to open its terminal. If the agent still needs input, it stays in
-the queue. Return via **Task overview** in the title bar or **Overview** on the
-phone's bottom bar. Open terminals and splits stay in place. Project pins are
-saved on the current device.
+On desktop, select a task to inspect its host, directory and recent output.
+Press `/` to search, use `↑` and `↓` to browse results and press `Enter` to inspect
+a task and focus its reply box if available. In narrow windows, `Esc` returns to the selected row.
+Double-click the task or select **Open terminal** to attach. Quick replies fill
+the draft. Check the destination and text, then click Send or press `Ctrl+Enter`
+(`⌘+Enter` on macOS). Drafts stay with each session until you reload or close the window.
+
+In the terminal workspace, click **Resource tree** or press `Ctrl+Shift+B`
+(`⌘+B` on macOS) to manage projects, workspaces and hosts. The terminal
+passes `Ctrl+B` through to tmux. Click the right panel title to access agent
+controls, broadcasting and monitoring. **Back to overview** keeps your filters,
+open terminals and splits. Project pins are saved on this device.
+
+Open **Tools** on desktop or **More** on mobile for broadcasts, automation, shared memory, skills and host tools. From a host menu, open details or monitoring and go back to the same filtered list.
+
+Switch settings categories in the left column on desktop or the top-right selector on mobile. The native desktop app in local mode supports **Data transfer** and file uploads and downloads. Browsers and phones support browsing remote files and editing text.
 
 ### Coordinate three hosts
 
 1. Install and sign in to a supported CLI on each Linux, macOS or WSL host. Set the agent command to exactly `codex`, `claude` or `gemini`. Use absolute workspace paths. Tasks start fresh non-interactive processes, leaving existing terminal conversations alone.
-2. Open **AI collaboration** from the overview sidebar or **Team** on mobile. Enable the orchestrator and enter a goal. For example, assign the login retry limit to Codex, boundary tests to Claude Code and review to Gemini. Select **Parallel with review**.
+2. Select a project and click **Start collaboration** on desktop or open **Team** on mobile. Check the project and host for each member. The execution diagram updates as you edit the assignments. Enable the orchestrator and enter a goal. For example, assign the login retry limit to Codex, boundary tests to Claude Code and review to Gemini. Select **Parallel with review**.
 3. Pick a member or Ollama to generate assignments from the goal, CLI types and roles, or assign them manually. Check the host, path, dependencies and permissions for each member. **Approve and run** starts the workers.
-4. By default workers edit their original directories. Only direct dependency reports are forwarded. To share code, enable **Git isolation and integration** before planning. Select repository roots at the same commit on all hosts, with permission to create sibling directories. Each task gets a fresh detached worktree at that commit, with ancestor patches applied in dependency order. Local uncommitted changes stay in the original checkout.
+4. By default workers edit their original directories. Only direct dependency reports are forwarded. To share code, enable **Use separate Git worktrees** (**Git isolation and integration** on mobile) before planning. Select repository roots at the same commit on all hosts, with permission to create sibling directories. Each task gets a fresh detached worktree at that commit, with ancestor patches applied in dependency order. Local uncommitted changes stay in the original checkout.
 5. Inspect reports and download task patches in **History**. Retry a task with feedback to rerun it and its dependents. Previous worktrees remain available. **Accept results** records your decision. Retrieve the combined files from the final review worktree or apply the downloaded patches in dependency order. AgentMux never automatically commits, pushes or merges the result.
 
 One plan can contain 2–12 members with one task each. Choose parallel execution, a pipeline or parallel work followed by review. One team runs at a time with up to six concurrent tasks. Direct tasks sharing a host and directory queue up. Planning has a five-minute limit, tasks one hour each and runs four hours. The backend must stay up, though browsers may disconnect. Cancellation is best effort. Check the remote process before retrying after a disconnect.
@@ -254,7 +266,8 @@ loaded text, and cannot recover history the host has already discarded.
 | Shortcut | Action |
 |---|---|
 | `Ctrl/⌘ K` | Command palette |
-| `Ctrl/⌘ B` | Show or hide the tree |
+| `Ctrl+Shift+B` or `⌘+B` | Show or hide the tree |
+| `←`, `→`, `Home`, `End` | Browse focused tab labels. Press `Enter` or Space to switch. |
 | `Ctrl/⌘ \` | Add a pane — instantly with the next open tab, otherwise asking what to attach |
 | `Ctrl/⌘ ⇧ \` | Close the pane, leaving the tab and its shell open |
 | `Ctrl/⌘ ⇧ ↵` | Fill the area with the focused pane, and back again |
@@ -304,7 +317,7 @@ Manual setup stays as simple as it was — unpack and run:
 agentmux --serve --addr 0.0.0.0:8642   # desktop build, same mode (no web upgrades there)
 ```
 
-The desktop app can also become the server itself: Settings → Server mode
+The desktop app can also become the server itself: Settings → Connections → Server mode
 switches it on and shows the connect addresses, access token and certificate
 fingerprint right there — a phone points at your running desktop app and gets
 the same hosts and the same terminals. The choice is remembered across
@@ -320,7 +333,7 @@ goes one step further: the `agentmux-android.apk` attached to each release
 embeds the full core, so SSH runs from the device itself and no always-on
 machine is needed (see `mobile/`). Both the Android app and the desktop app
 can switch between their own core and a remote serve under Settings →
-Connection, and the choice is remembered. Closing the browser stops nothing, exactly
+Connections → Connection, and the choice is remembered. Closing the browser stops nothing, exactly
 like closing the desktop window — the agents live in remote tmux. Put a HTTPS
 reverse proxy in front for use over the public internet — for example Caddy,
 which provisions its own certificate:

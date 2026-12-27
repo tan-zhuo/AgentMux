@@ -263,8 +263,8 @@ export function Tooltip({
                 : { visibility: 'hidden' }
             }
             className={clsx(
-              'material pointer-events-none fixed z-100 max-w-[280px] rounded-card px-2 py-1',
-              'text-[11px] leading-snug break-words text-ink-100 shadow-pop',
+              'pointer-events-none fixed z-100 max-w-[min(280px,90vw)] rounded-lg border border-[var(--am-line)] bg-[var(--am-field)] px-2.5 py-1.5',
+              'text-xs leading-snug break-words text-[var(--am-fg)] shadow-pop',
               exiting ? 'animate-pop-out' : 'animate-pop-in',
             )}
           >

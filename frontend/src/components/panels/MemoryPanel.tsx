@@ -1,23 +1,26 @@
+import { LoadingButton, ToolEmpty, ToolSearch } from './PanelParts'
 import clsx from 'clsx'
 import {
   AlertTriangle,
   Brain,
+  CheckCircle2,
   Plus,
-  RefreshCw,
-  Search,
+  ChevronRight,
   ShieldCheck,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { errText, memory as memoryApi, on } from '../../lib/api'
-import type { Memory, MemoryKind, MemoryStats, ReindexStatus } from '../../lib/types'
+import { useCallback, useEffect, useReducer, useState } from 'react'
+import { usePhoneLayout } from '../../lib/useCompact'
+import { STREAM_RESUMED } from '../../lib/webTransport'
+import { errText, llm, memory as memoryApi, on } from '../../lib/api'
+import type { LLMStatus, Memory, MemoryKind, MemoryStats, ReindexStatus } from '../../lib/types'
 import type { MsgKey } from '../../lib/i18n'
 import { useAppStore } from '../../store/useAppStore'
 import { confirmAction } from '../../store/useConfirm'
 import { useFmt, useT } from '../../store/useI18n'
-import { Badge, Button, Empty, Segmented, iconButtonClass, inputClass, textareaClass } from '../ui'
+import { Badge, Button, Segmented, iconButtonClass, inputClass, textareaClass } from '../ui'
 
 /** The backend's enum, in words — the list is also the order of the picker. */
 const kindKeys: Record<MemoryKind, MsgKey> = {
@@ -28,232 +31,298 @@ const kindKeys: Record<MemoryKind, MsgKey> = {
   system_log: 'memory.kind.log',
 }
 
-/**
- * The memory library: what the orchestrator has been told and what it has
- * worked out, in one list that can be read, searched and pruned by hand.
- *
- * Making this visible is not a debugging affordance. A system that remembers
- * things about you and cannot show you what it remembers is one you have no way
- * to correct.
- */
-export function MemoryPanel() {
-  const toast = useAppStore((s) => s.toast)
-  const t = useT()
+type Issue = { kind: 'saved' | 'failed' | 'stopped'; details: string }
 
+export function MemoryPanel() {
+  const toast = useAppStore(s => s.toast)
+  const t = useT()
   const [rows, setRows] = useState<Memory[]>([])
   const [scores, setScores] = useState<Record<string, number>>({})
   const [stats, setStats] = useState<MemoryStats | null>(null)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
   const [query, setQuery] = useState('')
   const [semantic, setSemantic] = useState(false)
+  const [submitted, setSubmitted] = useState('')
   const [adding, setAdding] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [issue, setIssue] = useState<Issue | null>(null)
   const [reindex, setReindex] = useState<ReindexStatus | null>(null)
+  const [revision, refresh] = useReducer((n: number) => n + 1, 0)
+  const search = semantic && !!query.trim()
+  const waiting = search && query.trim() !== submitted
 
-  // Guards against an older search landing after a newer one and overwriting
-  // it, which is what makes a fast typist see results for a prefix of what they
-  // typed.
-  const seq = useRef(0)
-
-  const load = useCallback(async () => {
-    const mine = ++seq.current
-    setLoading(true)
-    try {
-      const [list, s] = await Promise.all([
-        memoryApi.list({ text: semantic ? '' : query, limit: 200 }),
-        memoryApi.stats(),
-      ])
-      if (mine !== seq.current) return
-      setRows(list ?? [])
-      setScores({})
+  // Listing saved text must never depend on Ollama or a successful stats call.
+  useEffect(() => {
+    let active = true
+    void memoryApi.stats().then(s => {
+      if (!active) return
       setStats(s)
-    } catch (e) {
-      if (mine === seq.current) toast('error', errText(e))
-    } finally {
-      if (mine === seq.current) setLoading(false)
-    }
-  }, [query, semantic, toast])
-
-  const runSemantic = useCallback(async () => {
-    const text = query.trim()
-    if (!text) return
-    const mine = ++seq.current
-    setLoading(true)
-    try {
-      const hits = await memoryApi.search({ text, topK: 20 })
-      if (mine !== seq.current) return
-      setRows((hits ?? []).map((h) => h.memory))
-      setScores(Object.fromEntries((hits ?? []).map((h) => [h.memory.id, h.score])))
-    } catch (e) {
-      // Semantic search needs the embedder, so this is where "Ollama is not
-      // running" surfaces. Saying so beats an empty list, which reads as
-      // "nothing was remembered".
-      if (mine === seq.current) toast('error', errText(e))
-    } finally {
-      if (mine === seq.current) setLoading(false)
-    }
-  }, [query, toast])
+      if (!s.pending) setIssue(null)
+    }).catch(e => { if (active) toast('error', errText(e)) })
+    return () => { active = false }
+  }, [revision, toast])
 
   useEffect(() => {
-    if (semantic) return
-    // Debounced so typing does not run a query per keystroke.
-    const t = setTimeout(() => void load(), 200)
-    return () => clearTimeout(t)
-  }, [load, semantic])
-
-  useEffect(() => {
-    const off = on<ReindexStatus>('memory:reindex', (s) => {
-      setReindex(s?.running ? s : null)
-      if (s && !s.running) {
-        if (s.error) toast('error', s.error)
-        else toast('ok', t('memory.rebuilt'))
-        void load()
+    let active = true
+    setError('')
+    setLoading(!waiting)
+    setRows([])
+    setScores({})
+    if (waiting) return
+    // In semantic mode only a submitted query can produce scored results.
+    // Invalidate the previous request immediately, before the debounce.
+    const timer = setTimeout(async () => {
+      try {
+        if (search) {
+          const hits = (await memoryApi.search({ text: submitted, topK: 20 })) ?? []
+          if (!active) return
+          setRows(hits.map(h => h.memory))
+          setScores(Object.fromEntries(hits.map(h => [h.memory.id, h.score])))
+        } else {
+          const list = await memoryApi.list({ text: query, limit: 200 })
+          if (active) setRows(list ?? [])
+        }
+      } catch (e) {
+        if (active) setError(errText(e))
+      } finally {
+        if (active) setLoading(false)
       }
-    })
-    return off
-  }, [load, toast, t])
+    }, search || !query ? 0 : 200)
+    return () => { active = false; clearTimeout(timer) }
+  }, [query, search, submitted, waiting, revision])
 
+  function submit() {
+    if (!query.trim()) return
+    if (submitted === query.trim()) refresh()
+    else setSubmitted(query.trim())
+  }
+
+  function changeMode(next: 'text' | 'meaning') {
+    setSemantic(next === 'meaning')
+    setSubmitted(next === 'meaning' ? query.trim() : '')
+  }
+
+  const progress = useCallback((s: ReindexStatus) => {
+    if (s.running) {
+      setReindex(s)
+      return
+    }
+    setReindex(null)
+    if (s.canceled) setIssue({ kind: 'stopped', details: '' })
+    else if (s.error) setIssue({ kind: 'failed', details: s.error })
+    else {
+      setIssue(null)
+      toast('ok', t('memory.rebuilt'))
+    }
+    refresh()
+  }, [toast, t])
+
+  useEffect(() => {
+    const off = on<ReindexStatus>('memory:reindex', progress)
+    const offStats = on<MemoryStats>('memory:stats', () => refresh())
+    window.addEventListener('agentmux:settings-closed', refresh)
+    return () => {
+      off()
+      offStats()
+      window.removeEventListener('agentmux:settings-closed', refresh)
+    }
+  }, [progress])
+
+  // Recover progress when returning from Settings or missing an event.
+  // An instant failure may finish before the Reindex RPC itself returns.
+  const running = !!reindex
+  useEffect(() => {
+    let active = true
+    const check = async () => {
+      try {
+        const status = await memoryApi.reindexState()
+        if (!active || !status) return
+        if (running || status.running) progress(status)
+      } catch { /* Older servers report progress only via events. */ }
+    }
+    const timer = running ? window.setInterval(check, 2500) : undefined
+    if (!running) void check()
+    window.addEventListener(STREAM_RESUMED, check)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      window.removeEventListener(STREAM_RESUMED, check)
+    }
+  }, [running, progress])
+
+  async function rebuild() {
+    if (running) return
+    setReindex({ running: true, canceled: false, done: 0, total: stats?.pending ?? 0, error: '' })
+    try {
+      await memoryApi.reindex()
+    } catch (e) {
+      setReindex(null)
+      setIssue({ kind: 'failed', details: errText(e) })
+      refresh()
+    }
+  }
+
+  const searchError = search && !waiting ? error : ''
+  const recovery = issue || !!stats?.pending || !!searchError
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between border-b hairline px-3 py-2">
-        <span className="text-[11px] font-semibold text-ink-300">
-          {t('panel.memory')} {stats ? `(${stats.total})` : ''}
-        </span>
-        <div className="flex gap-1">
-          <Button size="sm" variant="subtle" onClick={() => setAdding((v) => !v)} title={t('memory.add')}>
-            <Plus size={11} />
+    <div className="am-stack">
+      <div className="am-toolbar">
+        <div className="am-actions">
+          <Button disabled={saving} variant={adding ? 'subtle' : 'primary'} onClick={() => setAdding(v => !v)}>
+            {adding ? <X size={16} /> : <Plus size={16} />} {t('memory.add')}
           </Button>
-          <Button
-            size="sm"
-            variant="subtle"
-            onClick={() => void load()}
-            disabled={loading}
-            title={t('common.refresh')}
-          >
-            <RefreshCw size={11} className={loading ? 'animate-spin' : undefined} />
-          </Button>
+          {stats && <Badge>{stats.total}</Badge>}
+          <LoadingButton loading={loading} load={waiting ? submit : refresh} />
         </div>
-      </div>
-
-      <div className="flex gap-1.5 border-b hairline px-3 py-2">
-        <div className="relative min-w-0 flex-1">
-          <Search
-            size={11}
-            className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-ink-500"
-          />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && semantic) void runSemantic()
-              if (e.key === 'Escape') setQuery('')
-            }}
-            placeholder={semantic ? t('memory.search.meaning') : t('memory.search.text')}
-            className={`${inputClass} pl-6`}
-          />
-        </div>
-        {/* Two ways of searching, not a mode flag on one of them. A segmented
-            control says they are alternatives; a highlighted button did not. */}
         <Segmented<'text' | 'meaning'>
-          size="sm"
           value={semantic ? 'meaning' : 'text'}
-          onChange={(next) => {
-            const on = next === 'meaning'
-            setSemantic(on)
-            if (!on) void load()
-          }}
+          onChange={changeMode}
           options={[
-            {
-              value: 'text',
-              label: t('memory.mode.text'),
-              title: t('memory.mode.text.title'),
-            },
+            { value: 'text', label: t('memory.mode.text'), title: t('memory.mode.text.title') },
             {
               value: 'meaning',
-              label: (
-                <>
-                  <Sparkles size={10} /> {t('memory.mode.meaning')}
-                </>
-              ),
+              label: <><Sparkles size={16} /> {t('memory.mode.meaning')}</>,
               title: t('memory.mode.meaning.title'),
             },
           ]}
         />
       </div>
-
-      {stats?.needsRebuild && !reindex && (
-        <div className="flex items-start gap-2 border-b hairline bg-warn/5 px-3 py-2">
-          <AlertTriangle size={12} className="mt-0.5 shrink-0 text-warn" />
-          <div className="min-w-0 flex-1">
-            <p className="text-[11px] leading-relaxed text-ink-200">
-              {t('memory.needsRebuild', {
-                pending: stats.pending,
-                total: stats.total,
-                model: stats.model || t('memory.currentModel'),
-              })}
-            </p>
-            <Button
-              size="sm"
-              variant="primary"
-              className="mt-1.5"
-              onClick={async () => {
-                try {
-                  await memoryApi.reindex()
-                  setReindex({ running: true, done: 0, total: stats.pending, error: '' })
-                } catch (e) {
-                  toast('error', errText(e))
-                }
-              }}
-            >
-              {t('memory.rebuild')}
-            </Button>
-          </div>
-        </div>
+      {adding && (
+        <AddForm saving={saving} setSaving={setSaving} onCancel={() => setAdding(false)}
+          onSaved={embedError => {
+            setAdding(false)
+            setIssue(embedError ? { kind: 'saved', details: embedError } : null)
+            if (!embedError) toast('ok', t('memory.saved'))
+            changeMode('text')
+            setQuery('')
+            refresh()
+          }} />
       )}
+      <ToolSearch
+        value={query}
+        change={next => { setQuery(next); setSubmitted('') }}
+        submit={semantic ? submit : undefined}
+        placeholder={semantic ? t('memory.search.meaning') : t('memory.search.text')}
+      />
 
-      {reindex?.running && (
-        <div className="border-b hairline px-3 py-2">
-          <div className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 text-[11px] text-ink-300">
-              {t('memory.rebuilding', { done: reindex.done, total: reindex.total })}
+      {reindex ? (
+        <div className="am-surface" role="status">
+          <div className="am-toolbar">
+            <span className="am-copy">
+              {t('memory.rebuilding', { done: reindex.done, total: reindex.total || stats?.pending || 0 })}
             </span>
-            <Button size="sm" variant="subtle" onClick={() => void memoryApi.cancelReindex()}>
-              <X size={11} /> {t('memory.stop')}
+            <Button variant="subtle" onClick={() => void memoryApi.cancelReindex().catch(e => toast('error', errText(e)))}>
+              <X size={16} /> {t('memory.stop')}
             </Button>
           </div>
           <div className="mt-1.5 h-1 overflow-hidden rounded-capsule bg-ink-800">
-            <div
-              className="h-full bg-accent transition-[width] duration-[var(--duration-slow)]"
-              style={{
-                width: `${reindex.total ? Math.round((reindex.done / reindex.total) * 100) : 0}%`,
-              }}
-            />
+            <div className="h-full bg-accent transition-[width]" style={{
+              width: `${reindex.total ? Math.round((reindex.done / reindex.total) * 100) : 0}%`,
+            }} />
           </div>
         </div>
+      ) : recovery && (
+        <IndexRecovery issue={issue} stats={stats} revision={revision} searchError={searchError}
+          textMode={semantic ? () => changeMode('text') : undefined} retry={submit} rebuild={rebuild} />
       )}
 
-      {adding && <AddForm onDone={() => { setAdding(false); void load() }} />}
-
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {rows.length === 0 && !loading && (
-          <Empty
+      {error && !search && <ToolEmpty icon={AlertTriangle} title={t('memoryFlow.listError')} hint={error}>
+        <Button onClick={refresh}>{t('common.retry')}</Button>
+      </ToolEmpty>}
+      <div className="am-library" aria-busy={loading}>
+        {loading && <p className="am-note am-faint" role="status">{t('common.loading')}</p>}
+        {waiting && <ToolEmpty icon={Sparkles} title={t('memoryFlow.wait')} />}
+        {!rows.length && !loading && !waiting && !error && !(search && stats?.pending && !stats.embedded) && (
+          <ToolEmpty icon={Brain}
             title={query ? t('memory.noMatch') : t('memory.empty')}
-            hint={query ? t('memory.noMatch.hint') : t('memory.empty.hint')}
-          />
+            hint={query ? t('memory.noMatch.hint') : t('memory.empty.hint')} />
         )}
-        {rows.map((m) => (
-          <Row key={m.id} memory={m} score={scores[m.id]} onDeleted={() => void load()} />
+        {rows.map(m => (
+          <Row key={m.id} memory={m} model={stats?.model} score={scores[m.id]} onDeleted={refresh} />
         ))}
       </div>
     </div>
   )
 }
 
+function IndexRecovery({ issue, stats, revision, searchError, textMode, retry, rebuild }: {
+  issue: Issue | null
+  stats: MemoryStats | null
+  revision: number
+  searchError: string
+  textMode?: () => void
+  retry: () => void
+  rebuild: () => void
+}) {
+  const t = useT()
+  const phone = usePhoneLayout()
+  const [runtime, setRuntime] = useState<LLMStatus | null>()
+  useEffect(() => {
+    let active = true
+    setRuntime(undefined)
+    void llm.status().then(
+      status => { if (active) setRuntime(status) },
+      () => { if (active) setRuntime(null) },
+    )
+    return () => { active = false }
+  }, [revision, searchError])
+
+  const model = runtime?.embedModel ?? stats?.model ?? ''
+  const state = runtime === undefined ? 'checking'
+    : !runtime ? 'unknown' : !model ? 'choose'
+    : !runtime.reachable ? 'offline' : runtime.error ? 'unknown'
+    : !runtime.embedModelReady ? 'missing' : 'ready'
+  const diagnosis = state === 'offline' ? t('llm.notReachable') : state === 'missing' ? t('memoryFlow.absent')
+    : state === 'ready' ? t('memoryFlow.available') : state === 'checking' ? t('common.loading') : t('memoryFlow.unchecked')
+  const details = searchError || issue?.details || runtime?.error
+  const pending = !!stats?.pending || issue?.kind === 'saved'
+  const headline = searchError ? 'unavailable' : issue?.kind ?? 'pending'
+  return (
+    <section className="am-surface am-stack">
+      <div role="status">
+        <h3 className="am-heading">
+          {headline === 'saved' ? <CheckCircle2 size={18} /> : <AlertTriangle size={18} />}
+          {t(`memoryFlow.${headline}`)}
+        </h3>
+        {!!stats?.pending && <p className="am-copy mt-1">{t('memoryFlow.indexed', {
+          indexed: stats.embedded, total: stats.total, pending: stats.pending,
+        })}</p>}
+      </div>
+      <details className="rounded-lg bg-ink-900 px-3 py-1" open={!phone}>
+        <summary className="am-copy font-medium">
+          {['Ollama', model, diagnosis].filter(Boolean).join(' · ')}
+        </summary>
+        {runtime?.baseUrl && <code className="am-note select-text">{runtime.baseUrl}</code>}
+        <p className="am-copy mt-1 text-ink-300">{t(`memoryFlow.${state}`)}</p>
+        {state === 'missing' && /^[\w][\w./:-]*$/.test(model) &&
+          <code className="mt-1 block select-text">ollama pull {model}</code>}
+        {pending && <p className="am-copy mt-1">{t('memoryFlow.recovery')}</p>}
+        {details && <details className="am-note am-faint">
+          <summary>{t('memoryFlow.details')}</summary>
+          <code className="block max-h-24 select-text overflow-auto whitespace-pre-wrap">{details}</code>
+        </details>}
+      </details>
+      <div className="am-actions">
+        {pending && <Button variant={searchError ? 'subtle' : 'primary'} onClick={rebuild}>{t('memory.rebuild')}</Button>}
+        {textMode && <Button variant={searchError ? 'primary' : 'subtle'} onClick={textMode}>{t('memoryFlow.switch')}</Button>}
+        {searchError && <Button variant="subtle" onClick={retry}>{t('memoryFlow.retry')}</Button>}
+        <Button variant="subtle" onClick={() => window.dispatchEvent(new Event('agentmux:model-settings'))}>
+          {t('memoryFlow.settings')}
+        </Button>
+      </div>
+    </section>
+  )
+}
+
 function Row({
   memory,
+  model,
   score,
   onDeleted,
 }: {
   memory: Memory
+  model?: string
   score?: number
   onDeleted: () => void
 }) {
@@ -263,27 +332,13 @@ function Row({
   const [open, setOpen] = useState(false)
 
   return (
-    <div className="border-b hairline px-3 py-2">
+    <div className="am-surface">
       <div className="flex items-center gap-1.5">
-        <Brain size={11} className="shrink-0 text-ink-600" />
-        <button
-          onClick={() => setOpen((v) => !v)}
-          className="min-w-0 flex-1 truncate text-left text-[11px] text-ink-100 hover:text-accent"
-        >
-          {memory.title || memory.body.slice(0, 80)}
+        <Brain size={16} className="shrink-0 am-faint" />
+        <button aria-expanded={open} onClick={() => setOpen((v) => !v)} className="am-disclose">
+          <ChevronRight size={16} className={open ? 'rotate-90' : undefined} />
+          <span>{memory.title || (memory.body.length > 80 ? memory.body.slice(0, 80) + '…' : memory.body)}</span>
         </button>
-        {score !== undefined && <Badge tone="accent">{score.toFixed(2)}</Badge>}
-        <Badge>{kindKeys[memory.kind] ? t(kindKeys[memory.kind]) : memory.kind}</Badge>
-        {!memory.hasVector && (
-          <span title={t('memory.noVector.title')}>
-            <Badge tone="warn">{t('memory.noVector')}</Badge>
-          </span>
-        )}
-        {memory.redacted && (
-          <span title={t('memory.redacted.title')}>
-            <ShieldCheck size={11} className="shrink-0 text-ok" />
-          </span>
-        )}
         <button
           title={t('memory.forget')}
           onClick={async () => {
@@ -302,19 +357,33 @@ function Row({
           }}
           className={clsx(iconButtonClass, 'text-ink-400 hover:bg-ink-750 hover:text-danger')}
         >
-          <Trash2 size={12} />
+          <Trash2 size={16} />
         </button>
       </div>
-      <p
+      <div className="am-actions mt-2">
+        {score !== undefined && <Badge tone="accent">{score.toFixed(2)}</Badge>}
+        <Badge>{kindKeys[memory.kind] ? t(kindKeys[memory.kind]) : memory.kind}</Badge>
+        {(!memory.hasVector || (model !== undefined && memory.embeddingModel !== model)) && (
+          <span title={t('memory.noVector.title')}>
+            <Badge tone="warn">{t('memory.noVector')}</Badge>
+          </span>
+        )}
+        {memory.redacted && (
+          <span title={t('memory.redacted.title')}>
+            <ShieldCheck size={16} className="shrink-0 text-ok" />
+          </span>
+        )}
+      </div>
+      {(open || memory.title) && <p
         className={clsx(
-          'mt-0.5 pl-4 text-[11px] leading-relaxed whitespace-pre-wrap text-ink-400',
+          'mt-3 am-copy select-text leading-relaxed whitespace-pre-wrap text-ink-400',
           !open && 'line-clamp-2',
         )}
       >
         {memory.body}
-      </p>
+      </p>}
       {open && (
-        <p className="mt-1 pl-4 text-[10px] text-ink-600">
+        <p className="mt-3 am-note am-faint">
           {fmt.dateTime(memory.createdAt)}
           {memory.source && ` · ${memory.source}`}
           {memory.useCount > 0 && ` · ${t('memory.used', { n: memory.useCount })}`}
@@ -325,21 +394,24 @@ function Row({
   )
 }
 
-function AddForm({ onDone }: { onDone: () => void }) {
+function AddForm({ saving, setSaving, onCancel, onSaved }: {
+  saving: boolean
+  setSaving: (value: boolean) => void
+  onCancel: () => void
+  onSaved: (error: string) => void
+}) {
   const toast = useAppStore((s) => s.toast)
   const t = useT()
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
   const [kind, setKind] = useState<MemoryKind>('user_pref')
-  const [saving, setSaving] = useState(false)
-
   return (
-    <div className="space-y-1.5 border-b hairline px-3 py-2">
-      <div className="flex gap-1.5">
+    <fieldset disabled={saving} className="am-stack am-surface">
+      <div className="am-facts">
         <select
           value={kind}
           onChange={(e) => setKind(e.target.value as MemoryKind)}
-          className={`${inputClass} w-32 shrink-0`}
+          className={inputClass}
         >
           {Object.entries(kindKeys).map(([k, key]) => (
             <option key={k} value={k}>
@@ -363,25 +435,15 @@ function AddForm({ onDone }: { onDone: () => void }) {
         className={textareaClass}
       />
       <div className="flex justify-end gap-1.5">
-        <Button size="sm" onClick={onDone}>
-          {t('common.cancel')}
-        </Button>
+        <Button onClick={onCancel}>{t('common.cancel')}</Button>
         <Button
-          size="sm"
           variant="primary"
           disabled={saving || !body.trim()}
           onClick={async () => {
             setSaving(true)
             try {
               const res = await memoryApi.add({ kind, title: title.trim(), body: body.trim() })
-              // Stored but unsearchable is a real state worth naming, not a
-              // silent success: it happens whenever Ollama is not running.
-              if (res.embedError) {
-                toast('error', t('memory.savedNotEmbedded', { error: res.embedError }))
-              } else {
-                toast('ok', t('memory.saved'))
-              }
-              onDone()
+              onSaved(res.embedError)
             } catch (e) {
               toast('error', errText(e))
             } finally {
@@ -389,9 +451,9 @@ function AddForm({ onDone }: { onDone: () => void }) {
             }
           }}
         >
-          {t('memory.form.save')}
+          {t(saving ? 'common.saving' : 'memory.form.save')}
         </Button>
       </div>
-    </div>
+    </fieldset>
   )
 }

@@ -1,4 +1,5 @@
-import { Copy, Monitor, Plug, RefreshCw, TerminalSquare } from 'lucide-react'
+import { LoadingButton } from './PanelParts'
+import { Copy, Monitor, Pencil, Plug, TerminalSquare } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { servers as serverApi } from '../../lib/api'
 import { copyText } from '../../lib/clipboard'
@@ -64,56 +65,52 @@ export function DesktopHostPanel({ server }: { server: Server }) {
   const port = server.port || (server.desktopOs === 'windows' ? 3389 : 5900)
 
   return (
-    <div className="flex h-full flex-col gap-3 overflow-y-auto p-3">
-      <div>
-        <p className="flex items-center gap-1.5 text-xs font-semibold text-ink-100">
-          <Monitor size={13} /> {server.name}
-        </p>
-        <p className="mt-1 font-mono text-[10.5px] text-ink-500">
-          {protocol.toUpperCase()} · {server.host}:{port}
-        </p>
-      </div>
+    <div className="am-columns">
+      <div className="am-surface am-stack">
+        <div>
+          <p className="am-name">
+            <Monitor size={16} /> {server.name}
+          </p>
+          <p className="mt-1 font-mono am-note am-faint">
+            {protocol.toUpperCase()} · {server.host}:{port}
+          </p>
+        </div>
 
-      <Button
-        variant="primary"
-        onClick={() =>
-          openTab({
-            title: server.name,
-            kind: 'desktop',
-            serverId: server.id,
-            workspaceId: '',
-            agentId: '',
-            tmuxSession: '',
-            command: `${protocol}:${port}`,
-          })
-        }
-      >
-        <Monitor size={11} /> {t('tree.openDesktop')}
-      </Button>
-
-      <div className="rounded-card border hairline bg-ink-850 px-2.5 py-2">
-        <p className="flex items-center gap-1.5 text-[10px] font-medium text-ink-500">
-          <TerminalSquare size={11} /> {t('deskPanel.shellTitle')}
-          <span className="flex-1" />
-          <button
-            type="button"
-            onClick={() => void check()}
-            title={t('status.refreshNow')}
-            className="text-ink-500 hover:text-ink-200"
+        <div className="am-actions">
+          <Button
+            variant="primary"
+            onClick={() =>
+              openTab({
+                title: server.name,
+                kind: 'desktop',
+                serverId: server.id,
+                workspaceId: '',
+                agentId: '',
+                tmuxSession: '',
+                command: `${protocol}:${port}`,
+              })
+            }
           >
-            <RefreshCw size={10} className={checking ? 'animate-spin' : undefined} />
-          </button>
+            <Monitor size={16} /> {t('tree.openDesktop')}
+          </Button>
+          <Button onClick={() => openDialog({ kind: 'server', server })}>
+            <Pencil size={16} /> {t('serverDetail.edit')}
+          </Button>
+        </div>
+      </div>
+      <div className="am-surface">
+        <p className="am-heading">
+          <TerminalSquare size={16} /> {t('deskPanel.shellTitle')}
+          <span className="flex-1" />
+          <LoadingButton loading={checking} load={check} title={t('status.refreshNow')} />
         </p>
 
         {ssh === null ? (
-          <p className="mt-1.5 text-[11px] text-ink-500">{t('deskPanel.checking')}</p>
+          <p className="mt-1.5 am-copy am-faint">{t('deskPanel.checking')}</p>
         ) : ssh.open ? (
           <>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-ink-300">
-              {t('deskPanel.sshOpen')}
-            </p>
+            <p className="mt-1.5 am-copy leading-relaxed text-ink-300">{t('deskPanel.sshOpen')}</p>
             <Button
-              size="sm"
               className="mt-2 w-full"
               onClick={() =>
                 openDialog({
@@ -130,31 +127,30 @@ export function DesktopHostPanel({ server }: { server: Server }) {
                 })
               }
             >
-              <Plug size={11} /> {t('deskPanel.addAsSSH')}
+              <Plug size={16} /> {t('deskPanel.addAsSSH')}
             </Button>
           </>
         ) : (
           <>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-ink-400">
+            <p className="mt-1.5 am-copy leading-relaxed text-ink-400">
               {t('deskPanel.sshClosed')}
             </p>
             {server.desktopOs === 'windows' && (
               <>
-                <p className="mt-1.5 text-[10.5px] leading-relaxed text-ink-500">
+                <p className="mt-1.5 am-note leading-relaxed am-faint">
                   {t('deskPanel.installHint')}
                 </p>
-                <pre className="mt-1.5 overflow-x-auto rounded-control border hairline bg-ink-900 px-2 py-1.5 font-mono text-[10px] leading-relaxed whitespace-pre-wrap text-ink-300">
+                <pre className="mt-1.5 overflow-x-auto rounded-control border hairline bg-ink-900 px-2 py-1.5 font-mono am-note leading-relaxed whitespace-pre-wrap text-ink-300">
                   {WINDOWS_OPENSSH_INSTALL}
                 </pre>
                 <Button
-                  size="sm"
                   className="mt-1.5 w-full"
                   onClick={async () => {
                     const ok = await copyText(WINDOWS_OPENSSH_INSTALL)
                     toast(ok ? 'ok' : 'error', ok ? t('deskPanel.copied') : t('term.copyFailed'))
                   }}
                 >
-                  <Copy size={11} /> {t('deskPanel.copyInstall')}
+                  <Copy size={16} /> {t('deskPanel.copyInstall')}
                 </Button>
               </>
             )}

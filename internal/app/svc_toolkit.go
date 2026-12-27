@@ -110,7 +110,7 @@ func (t *ToolkitService) Install(serverID, toolID, methodID string) (InstallStar
 		banner := fmt.Sprintf("echo '=== AgentMux: installing %s via %s ==='", tool.Name, method.Label)
 		return t.startTyped(serverID, banner+"; "+method.Script, started)
 	}
-	full := agentkit.MethodScript(tool.Name+" via "+method.Label, method)
+	full := agentkit.MethodScript(tool, method)
 	return t.start(serverID, tool.ID, full, started)
 }
 
@@ -187,6 +187,15 @@ func (t *ToolkitService) Verify(serverID, toolID string) (agentkit.Presence, err
 	}
 	if t.core.IsWinHost(serverID) {
 		return agentkit.VerifyWindows(t.core.Run, serverID, tool)
+	}
+	if tool.Binary == "tmux" {
+		// Use the session client's exact check, not a second bash login
+		// that could make a freshly installed binary visible only here.
+		info := t.core.Tmux.Available(serverID)
+		if info.Reason == "probe_failed" {
+			return agentkit.TmuxPresence(info), fmt.Errorf("check tmux: %s", info.Error)
+		}
+		return agentkit.TmuxPresence(info), nil
 	}
 	// Two things are needed to see a freshly installed binary. A login shell,
 	// because installers write their PATH line into a profile that an SSH exec

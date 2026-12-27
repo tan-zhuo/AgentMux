@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -32,8 +31,6 @@ func teamCLI(command string) string {
 	return ""
 }
 
-var teamEnvKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-
 // A child Git command must discover the selected worktree from its cwd.
 const teamGitLocationEnv = "GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES"
 
@@ -58,7 +55,7 @@ func teamCommand(ws store.Workspace, cli string, readOnly bool) (string, error) 
 			continue
 		}
 		v := ws.Env[k]
-		if !teamEnvKey.MatchString(k) || strings.ContainsRune(v, 0) {
+		if !workspaceEnvKey.MatchString(k) || strings.ContainsRune(v, 0) {
 			return "", errors.New("invalid workspace environment variable")
 		}
 		b.WriteString(sshx.ShellQuote(k+"="+v) + " ")

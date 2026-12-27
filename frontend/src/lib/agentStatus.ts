@@ -1,5 +1,13 @@
+import type { Task } from './overview'
 import type { MsgKey, TFunc } from './i18n'
-import type { Agent, AgentStatus } from './types'
+import type { Agent, AgentStatus, StartResult } from './types'
+
+// The backend can send a command or encounter an occupied pane. Neither
+// result verifies that the CLI is authenticated or ready for an assignment.
+export function startMessage(t: TFunc, result: StartResult, host: string) {
+  if (result.error) throw new Error(result.error)
+  return result.alreadyRunning ? t('control.occupied') : t('control.startSent', { host })
+}
 
 const KEYS: Record<AgentStatus, MsgKey> = {
   running: 'agent.status.running',
@@ -31,4 +39,11 @@ export function agentActivityLabel(t: TFunc, agent: Agent): string {
     return agent.progressText || t('agent.status.running')
   }
   return agentStatusLabel(t, agent.status)
+}
+
+export function statusLabel(task: Pick<Task, 'disconnected' | 'state' | 'agent'>, t: TFunc) {
+  if (task.disconnected) return t('serverDetail.disconnected')
+  if (task.state !== 'other') return t(`overview.${task.state}`)
+  const { agent } = task
+  return agentStatusLabel(t, agent.activity === 'quiet' && agent.status === 'running' ? 'idle' : agent.status)
 }

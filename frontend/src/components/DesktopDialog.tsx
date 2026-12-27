@@ -1,4 +1,4 @@
-import clsx from 'clsx'
+import './editorForms.css'
 import { ExternalLink, Monitor, MonitorX } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { desktop as desktopApi, errText, isDesktop } from '../lib/api'
@@ -73,11 +73,16 @@ export function DesktopDialog({ server }: { server: Server }) {
   }, [server.id])
 
   const endpoint = typing ? manual : choice
-  const ready = !!endpoint && endpoint.port > 0 && !busy
+  const ready =
+    !!endpoint &&
+    Number.isInteger(endpoint.port) &&
+    endpoint.port > 0 &&
+    endpoint.port <= 65535 &&
+    !busy
 
   /** Open it here, in a pane, next to the terminals. */
   function openHere() {
-    if (!endpoint) return
+    if (!endpoint || !ready) return
     setDesktopSupport(server.id, true)
     openTab({
       title: `${server.name} · ${endpoint.protocol.toUpperCase()}`,
@@ -92,7 +97,7 @@ export function DesktopDialog({ server }: { server: Server }) {
   }
 
   async function open() {
-    if (!endpoint) return
+    if (!endpoint || !ready) return
     setBusy(true)
     try {
       const session = await desktopApi.open(server.id, endpoint)
@@ -107,7 +112,10 @@ export function DesktopDialog({ server }: { server: Server }) {
         // handing over rather than swallowing with the error.
         toast(
           'warn',
-          t('desktop.noClient', { protocol: endpoint.protocol.toUpperCase(), local: session.local }),
+          t('desktop.noClient', {
+            protocol: endpoint.protocol.toUpperCase(),
+            local: session.local,
+          }),
         )
       }
     } catch (e) {
@@ -132,87 +140,107 @@ export function DesktopDialog({ server }: { server: Server }) {
       onClose={close}
       footer={
         <>
-          {offer?.saved && (
-            <Button
-              size="sm"
-              className="mr-auto"
-              onClick={async () => {
-                await desktopApi.forget(server.id)
-                toast('info', t('desktop.forgotten'))
-                setOffer({ ...offer, saved: null })
-              }}
-            >
-              <MonitorX size={11} /> {t('desktop.forget')}
-            </Button>
-          )}
           <Button onClick={close}>{t('common.cancel')}</Button>
           {isDesktop && (
-            <Button disabled={!ready} onClick={() => void open()} title={t('desktop.openSystem.hint')}>
-              <ExternalLink size={11} /> {busy ? t('desktop.opening') : t('desktop.openSystem')}
+            <Button
+              disabled={!ready}
+              onClick={() => void open()}
+              title={t('desktop.openSystem.hint')}
+            >
+              <ExternalLink size={17} /> {busy ? t('desktop.opening') : t('desktop.openSystem')}
             </Button>
           )}
           <Button variant="primary" disabled={!ready} onClick={openHere}>
-            <Monitor size={11} /> {t('desktop.openHere')}
+            <Monitor size={17} /> {t('desktop.openHere')}
           </Button>
         </>
       }
     >
-      <div className="space-y-3">
-        <p className="text-[11px] leading-relaxed text-ink-400">{t('desktop.blurb')}</p>
+      <div className="am-editor">
+        <p className="leading-relaxed">{t('desktop.blurb')}</p>
 
-        {!offer && !error && (
-          <p className="text-[11px] text-ink-500">{t('desktop.looking')}</p>
-        )}
-        {error && <p className="text-[11px] leading-relaxed text-danger">{error}</p>}
+        {!offer && !error && <p className="am-edit-note">{t('desktop.looking')}</p>}
+        {error && <p className="leading-relaxed text-danger">{error}</p>}
         {offer && !offer.reachable && !error && (
-          <p className="text-[11px] leading-relaxed text-warn">{t('desktop.unreachable')}</p>
+          <p className="am-edit-warning">{t('desktop.unreachable')}</p>
         )}
         {offer?.reachable && rows.length === 0 && (
-          <p className="text-[11px] leading-relaxed text-warn">{t('desktop.none')}</p>
+          <p className="am-edit-warning">{t('desktop.none')}</p>
         )}
 
-        {rows.map(({ ep, why }) => {
-          const selected = !typing && !!choice && same(choice, ep)
-          return (
-            <button
-              key={`${ep.protocol}:${ep.port}`}
-              onClick={() => {
-                setChoice(ep)
-                setManual(ep)
-                setTyping(false)
-              }}
-              className={clsx(
-                'flex w-full items-center gap-2 rounded-control border px-2.5 py-2 text-left',
-                selected ? 'border-accent bg-accent/10' : 'hairline bg-ink-800 hover:border-ink-600',
-              )}
-            >
-              <Monitor size={13} className={selected ? 'text-accent' : 'text-ink-500'} />
-              <span className="min-w-0 flex-1">
-                <span className="block text-[11px] text-ink-100">
-                  {t(ep.protocol === 'rdp' ? 'desktop.rdp' : 'desktop.vnc')}
-                  <span className="ml-1.5 font-mono text-ink-500">{ep.port}</span>
+        <div className="space-y-3">
+          {rows.map(({ ep, why }) => {
+            const selected = !typing && !!choice && same(choice, ep)
+            return (
+              <button
+                key={`${ep.protocol}:${ep.port}`}
+                onClick={() => {
+                  setChoice(ep)
+                  setManual(ep)
+                  setTyping(false)
+                }}
+                className="am-edit-choice"
+                aria-pressed={selected}
+                disabled={busy}
+              >
+                <Monitor size={17} className={selected ? 'text-accent' : 'text-ink-300'} />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-ink-100">
+                    {t(ep.protocol === 'rdp' ? 'desktop.rdp' : 'desktop.vnc')}
+                    <span className="ml-1.5 font-mono text-ink-300">{ep.port}</span>
+                  </span>
+                  <span className="block am-edit-note">
+                    {t(ep.protocol === 'rdp' ? 'desktop.rdp.hint' : 'desktop.vnc.hint')}
+                  </span>
                 </span>
-                <span className="block text-[10.5px] text-ink-500">
-                  {t(ep.protocol === 'rdp' ? 'desktop.rdp.hint' : 'desktop.vnc.hint')}
-                </span>
-              </span>
-              <span className="shrink-0 text-[10px] text-ink-600">{why}</span>
-            </button>
-          )
-        })}
+                <span className="am-edit-note max-w-[35%]">{why}</span>
+              </button>
+            )
+          })}
 
-        <label className="flex cursor-default items-center gap-2">
-          <input
-            type="checkbox"
-            checked={typing}
-            onChange={(e) => setTyping(e.target.checked)}
-            className="h-3 w-3 shrink-0 accent-accent"
-          />
-          <span className="text-[11px] text-ink-200">{t('desktop.other')}</span>
-        </label>
+          {offer?.saved && (
+            <Button
+              variant="subtle"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true)
+                try {
+                  await desktopApi.forget(server.id)
+                  toast('info', t('desktop.forgotten'))
+                  setOffer({ ...offer, saved: null })
+                  const found = offer.found ?? []
+                  setDesktopSupport(server.id, found.length > 0)
+                  if (!typing && choice && !found.some((ep) => same(choice, ep))) {
+                    setChoice(found[0] ?? null)
+                    if (found[0]) setManual(found[0])
+                    else setTyping(true)
+                  }
+                } catch (e) {
+                  toast('error', errText(e))
+                } finally {
+                  setBusy(false)
+                }
+              }}
+            >
+              <MonitorX size={16} /> {t('desktop.forget')}
+            </Button>
+          )}
+        </div>
+
+        {(offer || error) && rows.length > 0 && (
+          <label className="am-edit-choice">
+            <input
+              type="checkbox"
+              checked={typing}
+              onChange={(e) => setTyping(e.target.checked)}
+              disabled={busy}
+            />
+            <span className="text-ink-200">{t('desktop.other')}</span>
+          </label>
+        )}
 
         {typing && (
-          <div className="grid grid-cols-2 gap-3">
+          <div className="am-edit-pair">
             <Field label={t('desktop.protocol')}>
               <select
                 className={inputClass}
@@ -234,13 +262,14 @@ export function DesktopDialog({ server }: { server: Server }) {
             <Field label={t('desktop.port')}>
               <input
                 type="number"
+                inputMode="numeric"
                 min={1}
                 max={65535}
                 className={inputClass}
                 value={manual.port || ''}
                 onChange={(e) => setManual((m) => ({ ...m, port: Number(e.target.value) || 0 }))}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && ready) void open()
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing && ready) openHere()
                 }}
               />
             </Field>

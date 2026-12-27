@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { getShellOrigin, isDesktop } from './webTransport'
 
 /** What the window and the pointer are, as React state. */
 function mediaStore(query: string) {
@@ -131,4 +132,12 @@ export function useKeyboardInset(): number {
   }, [])
 
   return inset
+}
+
+
+// Keep the navigation tree mounted for the life of this webview. Rotating
+// a tablet or connecting a mouse must not recreate live terminals or editors.
+const touchNavigation = touch.get()
+export function usePhoneLayout() {
+  return !isDesktop && (touchNavigation || !!getShellOrigin())
 }

@@ -1,10 +1,9 @@
 // Command icongen draws the AgentMux application icon and writes every size the
 // platforms ask for.
 //
-// The mark is a tmux split: one wide pane in the accent colour with two stacked
-// panes beside it. That is literally what the app does, and it survives being
-// shrunk to 16 pixels because it is three rectangles and nothing else — no text,
-// no thin strokes, no detail that disappears.
+// The two blue panes are the .overview-logo mark in frontend/src/index.css.
+// Desktop icons, the browser, Android launchers and splash screens share
+// this geometry. Only the padding and the tile silhouette change.
 //
 // Run it from the repository root:
 //
@@ -31,165 +30,112 @@ import (
 	"path/filepath"
 )
 
-// Canvas is drawn once at this size, then downsampled. Supersampling is what
-// gives the rounded corners clean edges without a rasterising library.
-const master = 1024
-
-var (
-	bgTop    = color.NRGBA{0x16, 0x1b, 0x26, 0xff}
-	bgBottom = color.NRGBA{0x08, 0x0a, 0x0f, 0xff}
-	rim      = color.NRGBA{0x2b, 0x33, 0x44, 0xff}
-	accent   = color.NRGBA{0x4c, 0x8d, 0xff, 0xff}
-	slate    = color.NRGBA{0x33, 0x3d, 0x52, 0xff}
-	live     = color.NRGBA{0x3d, 0xdc, 0x97, 0xff}
+// Size of the raster master. The drawing uses CSS coordinates on a 54px
+// square, with the 38px-wide logo centered at (27, 27).
+const (
+	master = 1024
+	canvas = 54.0
+	width  = 29.0
+	height = 23.0
+	radius = 5.0
 )
 
-// rrect is a rounded rectangle in canvas coordinates.
-type rrect struct{ x0, y0, x1, y1, r float64 }
+var background = color.NRGBA{0x10, 0x13, 0x19, 0xff}
+var skew = math.Tan(15 * math.Pi / 180)
 
-// covers reports whether a point is inside the rounded rectangle.
-func (b rrect) covers(x, y float64) bool {
-	if x < b.x0 || x > b.x1 || y < b.y0 || y > b.y1 {
-		return false
-	}
-	// Only the corner quadrants need the distance test.
-	cx, cy := x, y
-	switch {
-	case x < b.x0+b.r:
-		cx = b.x0 + b.r
-	case x > b.x1-b.r:
-		cx = b.x1 - b.r
-	default:
-		return true
-	}
-	switch {
-	case y < b.y0+b.r:
-		cy = b.y0 + b.r
-	case y > b.y1-b.r:
-		cy = b.y1 - b.r
-	default:
-		return true
-	}
-	dx, dy := x-cx, y-cy
-	return dx*dx+dy*dy <= b.r*b.r
+type pane struct {
+	x, y     float64
+	angle    float64
+	from, to color.NRGBA
 }
 
-type circle struct{ cx, cy, r float64 }
-
-func (c circle) covers(x, y float64) bool {
-	dx, dy := x-c.cx, y-c.cy
-	return dx*dx+dy*dy <= c.r*c.r
+var panes = []pane{
+	{8, 12, 140, color.NRGBA{0x52, 0x7f, 0xff, 255}, color.NRGBA{0x16, 0x36, 0xac, 255}},
+	{17, 19, 135, color.NRGBA{0x65, 0x8a, 0xff, 255}, color.NRGBA{0x24, 0x46, 0xee, 255}},
 }
 
-type shape interface{ covers(x, y float64) bool }
-
-// paint composites a shape onto the image with 4x4 supersampled coverage.
-func paint(img *image.NRGBA, s shape, col color.NRGBA) {
-	const ss = 4
-	b := img.Bounds()
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			hits := 0
-			for sy := 0; sy < ss; sy++ {
-				for sx := 0; sx < ss; sx++ {
-					px := float64(x) + (float64(sx)+0.5)/ss
-					py := float64(y) + (float64(sy)+0.5)/ss
-					if s.covers(px, py) {
-						hits++
-					}
-				}
-			}
-			if hits == 0 {
-				continue
-			}
-			a := float64(hits) / float64(ss*ss)
-			blend(img, x, y, col, a)
-		}
-	}
+// The CSS gradient starts and ends at the projections of opposite corners.
+func (p pane) gradient() (dx, dy float64) {
+	s, c := math.Sincos(p.angle * math.Pi / 180)
+	extent := width*s - height*c
+	return s * extent, -c * extent
 }
 
-func blend(img *image.NRGBA, x, y int, c color.NRGBA, a float64) {
-	i := img.PixOffset(x, y)
-	dst := color.NRGBA{img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3]}
-	srcA := a * float64(c.A) / 255
-	outA := srcA + float64(dst.A)/255*(1-srcA)
-	if outA <= 0 {
-		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = 0, 0, 0, 0
-		return
-	}
-	mix := func(s, d uint8) uint8 {
-		v := (float64(s)*srcA + float64(d)/255*float64(dst.A)/255*(1-srcA)*255) / outA
-		return uint8(math.Round(math.Min(255, math.Max(0, v))))
-	}
-	img.Pix[i] = mix(c.R, dst.R)
-	img.Pix[i+1] = mix(c.G, dst.G)
-	img.Pix[i+2] = mix(c.B, dst.B)
-	img.Pix[i+3] = uint8(math.Round(outA * 255))
+// Signed distance from a rounded rectangle centered at the origin. Negative
+// values are inside. A single pixel of coverage at the boundary smooths edges.
+func distance(x, y, w, h, r float64) float64 {
+	dx, dy := math.Abs(x)-w/2+r, math.Abs(y)-h/2+r
+	return math.Hypot(max(0, dx), max(0, dy)) + min(max(dx, dy), 0) - r
 }
 
-func drawIcon() *image.NRGBA {
+func clamp(v float64) float64 {
+	return max(0, min(1, v))
+}
+
+func mix(a, b color.NRGBA, t float64) color.NRGBA {
+	lerp := func(start, end uint8) uint8 {
+		return uint8(math.Round(float64(start) + t*(float64(end)-float64(start))))
+	}
+	return color.NRGBA{lerp(a.R, b.R), lerp(a.G, b.G), lerp(a.B, b.B), lerp(a.A, b.A)}
+}
+
+func drawMark() *image.NRGBA {
 	img := image.NewNRGBA(image.Rect(0, 0, master, master))
-
-	// Body: a rounded square with a top-to-bottom gradient, the shape every
-	// platform expects an app icon to be.
-	body := rrect{0, 0, master, master, master * 0.22}
-	for y := 0; y < master; y++ {
-		t := float64(y) / float64(master-1)
-		row := color.NRGBA{
-			R: uint8(float64(bgTop.R) + (float64(bgBottom.R)-float64(bgTop.R))*t),
-			G: uint8(float64(bgTop.G) + (float64(bgBottom.G)-float64(bgTop.G))*t),
-			B: uint8(float64(bgTop.B) + (float64(bgBottom.B)-float64(bgTop.B))*t),
-			A: 255,
+	const pixel = canvas / master
+	for _, p := range panes {
+		dx, dy := p.gradient()
+		for y := 0; y < master; y++ {
+			for x := 0; x < master; x++ {
+				// Inverse of skewY(-15deg) about the pane's center.
+				u := (float64(x)+0.5)*pixel - p.x - width/2
+				v := (float64(y)+0.5)*pixel - p.y - height/2 + u*skew
+				d := distance(u, v, width, height, radius)
+				if d > 5 {
+					continue
+				}
+				under := img.NRGBAAt(x, y)
+				// A soft shadow where the front pane overlaps the rear.
+				if under.A != 0 && d > -pixel {
+					shadow := clamp(0.5 - distance(u, v-2, width, height, radius)/6)
+					under = mix(under, color.NRGBA{7, 26, 80, under.A}, shadow*0.16)
+					img.SetNRGBA(x, y, under)
+				}
+				coverage := clamp(0.5 - d/pixel)
+				if coverage == 0 {
+					continue
+				}
+				t := clamp(0.5 + (u*dx+v*dy)/(dx*dx+dy*dy))
+				ink := mix(p.from, p.to, t)
+				// Inset highlight along the slanted upper edge.
+				highlight := clamp(0.5 + distance(u, v-1, width, height, radius)/1.5)
+				ink = mix(ink, color.NRGBA{255, 255, 255, 255}, highlight*0.27)
+				if under.A == 0 {
+					ink.A = uint8(math.Round(coverage * 255))
+				} else {
+					ink = mix(under, ink, coverage)
+				}
+				img.SetNRGBA(x, y, ink)
+			}
 		}
-		paint(img, rrect{0, float64(y), master, float64(y + 1), 0}, row)
 	}
-	// Clip the gradient to the rounded body by erasing everything outside it.
-	clip := image.NewNRGBA(img.Bounds())
-	paint(clip, body, color.NRGBA{255, 255, 255, 255})
-	for i := 0; i < len(img.Pix); i += 4 {
-		a := float64(clip.Pix[i+3]) / 255
-		img.Pix[i+3] = uint8(float64(img.Pix[i+3]) * a)
-	}
-
-	// A hairline rim lifts the icon off dark docks and taskbars.
-	paint(img, ringShape{outer: body, inset: master * 0.012}, rim)
-
-	// The panes. Gaps between them are the surface showing through, which is
-	// what makes three rectangles read as a split rather than one block.
-	const (
-		left   = 232.0
-		right  = 792.0
-		top    = 268.0
-		bottom = 756.0
-		gap    = 44.0
-		radius = 44.0
-	)
-	split := left + (right-left)*0.50
-	midY := top + (bottom-top)*0.5
-
-	paint(img, rrect{left, top, split - gap/2, bottom, radius}, accent)
-	paint(img, rrect{split + gap/2, top, right, midY - gap/2, radius}, slate)
-	paint(img, rrect{split + gap/2, midY + gap/2, right, bottom, radius}, slate)
-
-	// One running agent, in the pane that is doing the work.
-	paint(img, circle{left + 74, top + 74, 30}, live)
-
 	return img
 }
 
-// ringShape is the area between a rounded rect and an inset copy of itself.
-type ringShape struct {
-	outer rrect
-	inset float64
-}
-
-func (r ringShape) covers(x, y float64) bool {
-	inner := rrect{
-		r.outer.x0 + r.inset, r.outer.y0 + r.inset,
-		r.outer.x1 - r.inset, r.outer.y1 - r.inset,
-		math.Max(0, r.outer.r-r.inset),
+func drawIcon(mark *image.NRGBA, corner float64) *image.NRGBA {
+	tile := image.NewNRGBA(mark.Bounds())
+	for y := 0; y < master; y++ {
+		for x := 0; x < master; x++ {
+			d := distance(float64(x)+0.5-master/2, float64(y)+0.5-master/2, master, master, corner*master)
+			if d > 0.5 {
+				continue
+			}
+			col := background
+			col.A = uint8(math.Round(255 * clamp(0.5-d)))
+			tile.SetNRGBA(x, y, col)
+		}
 	}
-	return r.outer.covers(x, y) && !inner.covers(x, y)
+	draw.Draw(tile, tile.Bounds(), mark, image.Point{}, draw.Over)
+	return tile
 }
 
 // resize does a box-filter downsample, which is the right filter when going
@@ -324,6 +270,101 @@ func writeICO(path string, images []*image.NRGBA) error {
 	return os.WriteFile(path, out.Bytes(), 0o644)
 }
 
+func hex(c color.NRGBA) string {
+	return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
+}
+
+func writeBrowserAssets(icon *image.NRGBA) error {
+	const dir = "frontend/public"
+	for _, size := range []int{192, 512} {
+		if err := writePNG(filepath.Join(dir, fmt.Sprintf("icon-%d.png", size)), resize(icon, size)); err != nil {
+			return err
+		}
+	}
+	var svg bytes.Buffer
+	fmt.Fprintf(&svg, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %g %g">
+  <defs>
+`, canvas, canvas)
+	for i, p := range panes {
+		dx, dy := p.gradient()
+		fmt.Fprintf(&svg, `    <linearGradient id="pane%d" gradientUnits="userSpaceOnUse" x1="%.3f" y1="%.3f" x2="%.3f" y2="%.3f">
+      <stop stop-color="%s"/>
+      <stop offset="1" stop-color="%s"/>
+    </linearGradient>
+`, i, (width-dx)/2, (height-dy)/2, (width+dx)/2, (height+dy)/2, hex(p.from), hex(p.to))
+	}
+	fmt.Fprintf(&svg, `  </defs>
+  <rect width="%g" height="%g" rx="12" fill="%s"/>
+`, canvas, canvas, hex(background))
+	for i, p := range panes {
+		fmt.Fprintf(&svg, `  <rect width="%g" height="%g" rx="%g" transform="translate(%g %.3f) skewY(-15)" fill="url(#pane%d)"/>
+`, width, height, radius, p.x, p.y+width*skew/2, i)
+	}
+	svg.WriteString("</svg>\n")
+	return os.WriteFile(filepath.Join(dir, "favicon.svg"), svg.Bytes(), 0o644)
+}
+
+// Center the asset without scaling the artwork to a non-square screen.
+func centered(mark *image.NRGBA, w, h, size int, bg color.NRGBA) *image.NRGBA {
+	imageOut := image.NewNRGBA(image.Rect(0, 0, w, h))
+	if bg.A != 0 {
+		draw.Draw(imageOut, imageOut.Bounds(), image.NewUniform(bg), image.Point{}, draw.Src)
+	}
+	origin := image.Pt((w-size)/2, (h-size)/2)
+	draw.Draw(imageOut, image.Rect(0, 0, size, size).Add(origin), resize(mark, size), image.Point{}, draw.Over)
+	return imageOut
+}
+
+func writeAndroidAssets(icon, mark *image.NRGBA) error {
+	const res = "mobile/android/app/src/main/res"
+	round := drawIcon(mark, 0.5)
+	sizes := []struct {
+		density     string
+		dp          float64
+		short, long int
+	}{
+		{"mdpi", 1, 320, 480},
+		{"hdpi", 1.5, 480, 800},
+		{"xhdpi", 2, 720, 1280},
+		{"xxhdpi", 3, 960, 1600},
+		{"xxxhdpi", 4, 1280, 1920},
+	}
+	for _, size := range sizes {
+		dir := filepath.Join(res, "mipmap-"+size.density)
+		launcher := int(48 * size.dp)
+		layer := int(108 * size.dp)
+		// The 72dp drawing includes its own margin. The colored panes stay
+		// inside the 66dp safe circle even on a circular adaptive launcher.
+		foreground := centered(mark, layer, layer, int(72*size.dp), color.NRGBA{})
+		if err := writePNG(filepath.Join(dir, "ic_launcher_foreground.png"), foreground); err != nil {
+			return err
+		}
+		if err := writePNG(filepath.Join(dir, "ic_launcher.png"), resize(icon, launcher)); err != nil {
+			return err
+		}
+		if err := writePNG(filepath.Join(dir, "ic_launcher_round.png"), resize(round, launcher)); err != nil {
+			return err
+		}
+
+		// AndroidX shows the foreground directly. Keep fallback splash art
+		// in both orientations consistent with the launch theme as well.
+		portrait := centered(mark, size.short, size.long, layer, background)
+		landscape := centered(mark, size.long, size.short, layer, background)
+		if err := writePNG(filepath.Join(res, "drawable-port-"+size.density, "splash.png"), portrait); err != nil {
+			return err
+		}
+		if err := writePNG(filepath.Join(res, "drawable-land-"+size.density, "splash.png"), landscape); err != nil {
+			return err
+		}
+		if size.density == "mdpi" {
+			if err := writePNG(filepath.Join(res, "drawable", "splash.png"), landscape); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func main() {
 	iconset := flag.String("iconset", "", "also write a macOS .iconset directory here")
 	flag.Parse()
@@ -333,17 +374,13 @@ func main() {
 		panic(err)
 	}
 
-	master := drawIcon()
-
-	// A flattened copy for places that cannot handle transparency well.
-	flat := image.NewNRGBA(master.Bounds())
-	draw.Draw(flat, flat.Bounds(), &image.Uniform{color.NRGBA{0, 0, 0, 0}}, image.Point{}, draw.Src)
-	draw.Draw(flat, flat.Bounds(), master, image.Point{}, draw.Over)
+	mark := drawMark()
+	icon := drawIcon(mark, 0.22)
 
 	sizes := []int{16, 24, 32, 48, 64, 128, 256}
 	var icoImages []*image.NRGBA
 	for _, s := range sizes {
-		im := resize(master, s)
+		im := resize(icon, s)
 		icoImages = append(icoImages, im)
 		if s == 256 || s == 128 {
 			if err := writePNG(filepath.Join(outDir, fmt.Sprintf("icon-%d.png", s)), im); err != nil {
@@ -351,7 +388,7 @@ func main() {
 			}
 		}
 	}
-	if err := writePNG(filepath.Join(outDir, "icon.png"), resize(master, 512)); err != nil {
+	if err := writePNG(filepath.Join(outDir, "icon.png"), resize(icon, 512)); err != nil {
 		panic(err)
 	}
 	if err := writeICO(filepath.Join(outDir, "icon.ico"), icoImages); err != nil {
@@ -360,8 +397,16 @@ func main() {
 
 	fmt.Printf("wrote %s: icon.ico (%d sizes), icon.png, icon-256.png, icon-128.png\n", outDir, len(sizes))
 
+	if err := writeBrowserAssets(icon); err != nil {
+		panic(err)
+	}
+	if err := writeAndroidAssets(icon, mark); err != nil {
+		panic(err)
+	}
+	fmt.Println("wrote PWA icons, favicon, Android launcher and splash assets")
+
 	if *iconset != "" {
-		if err := writeIconset(*iconset, master); err != nil {
+		if err := writeIconset(*iconset, icon); err != nil {
 			panic(err)
 		}
 		fmt.Printf("wrote %s\n", *iconset)

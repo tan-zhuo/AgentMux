@@ -450,11 +450,11 @@ func CommandLine(opts ShellOptions) string {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			line.WriteString("export " + k + "=" + ShellQuote(opts.Env[k]) + "; ")
+			line.WriteString("export " + ShellQuote(k+"="+opts.Env[k]) + "; ")
 		}
 	}
 	if opts.Cwd != "" {
-		line.WriteString("cd " + ShellQuote(opts.Cwd) + " || echo 'agentmux: cannot cd to " + opts.Cwd + "' >&2; ")
+		line.WriteString("cd " + ShellQuote(opts.Cwd) + " || printf '%s\\n' " + ShellQuote("agentmux: cannot cd to "+opts.Cwd) + " >&2; ")
 	}
 
 	switch {

@@ -104,14 +104,17 @@ func (ix *Index) Invalidate() {
 }
 
 // embedOne returns a normalised vector for a single text.
-func (ix *Index) embedOne(ctx context.Context, text string) ([]float32, error) {
+func (ix *Index) embedOne(ctx context.Context, model, text string) ([]float32, error) {
+	if model == "" {
+		return nil, fmt.Errorf("no embedding model configured")
+	}
 	ix.mu.RLock()
 	emb := ix.emb
 	ix.mu.RUnlock()
 	if emb == nil {
 		return nil, fmt.Errorf("no embedder configured")
 	}
-	vecs, err := emb.Embed(ctx, ix.model(), []string{text})
+	vecs, err := emb.Embed(ctx, model, []string{text})
 	if err != nil {
 		return nil, err
 	}
@@ -131,34 +134,40 @@ func embedText(m store.Memory) string {
 	return m.Title + "\n" + m.Body
 }
 
-// Put redacts, embeds and stores one memory.
+// Put commits the redacted text before contacting the optional model. A
+// slow or unavailable embedder must not delay the durable write or make a
+// user retry the insert when just the index needs to be retried.
 func (ix *Index) Put(ctx context.Context, m store.Memory) (PutResult, error) {
 	body, bodyHit := Redact(m.Body)
 	title, titleHit := Redact(m.Title)
 	m.Body, m.Title = body, title
 	m.Redacted = bodyHit || titleHit
-
-	var res PutResult
-	if vec, err := ix.embedOne(ctx, embedText(m)); err != nil {
-		res.EmbedError = err.Error()
-	} else {
-		m.Embedding = vec
-		m.EmbeddingModel = ix.model()
-	}
-
+	// Vector metadata comes from the embedder, never from the caller.
+	m.Embedding, m.EmbeddingModel, m.Dim, m.HasVector = nil, "", 0, false
 	saved, err := ix.store.InsertMemory(m)
 	if err != nil {
 		return PutResult{}, err
 	}
-	res.Memory = saved
-
-	if len(m.Embedding) > 0 {
-		ix.mu.Lock()
-		if ix.loaded && ix.space == saved.EmbeddingModel && ix.dim == len(m.Embedding) {
-			ix.vecs = append(ix.vecs, store.VectorRow{ID: saved.ID, Vec: m.Embedding})
-		}
-		ix.mu.Unlock()
+	res := PutResult{Memory: saved}
+	model := ix.model()
+	vec, err := ix.embedOne(ctx, model, embedText(saved))
+	if err != nil {
+		res.EmbedError = err.Error()
+		return res, nil
 	}
+	if model != ix.model() {
+		res.EmbedError = "embedding model changed while saving"
+		return res, nil
+	}
+	if err := ix.store.SetMemoryVector(saved.ID, vec, model); err != nil {
+		res.EmbedError = err.Error()
+		return res, nil
+	}
+	res.Memory.Embedding, res.Memory.EmbeddingModel = vec, model
+	res.Memory.Dim, res.Memory.HasVector = len(vec), true
+	// A prior search might have cached an empty space, or Reindex might
+	// already have picked up this same text while the embedder was busy.
+	ix.Invalidate()
 	return res, nil
 }
 
@@ -167,37 +176,23 @@ func (ix *Index) Delete(id string) error {
 	if err := ix.store.DeleteMemory(id); err != nil {
 		return err
 	}
-	ix.mu.Lock()
-	defer ix.mu.Unlock()
-	for i, v := range ix.vecs {
-		if v.ID == id {
-			ix.vecs = append(ix.vecs[:i], ix.vecs[i+1:]...)
-			break
-		}
-	}
+	// Search scans a snapshot of the slice outside the lock. Do not edit
+	// that slice in place while another goroutine may still be reading it.
+	ix.Invalidate()
 	return nil
 }
 
-// ensureLoaded fills the vector cache for the current model.
+// vectors returns an immutable snapshot of the requested model space.
 //
 // Reading 30MB of blobs out of SQLite costs more than the arithmetic it feeds,
 // so it happens once rather than per search. The cache is keyed by model: a
 // change in Settings makes the next search reload rather than compare vectors
 // from two different spaces, which would return confident nonsense.
-func (ix *Index) ensureLoaded() error {
-	model := ix.model()
-
-	ix.mu.RLock()
-	ok := ix.loaded && ix.space == model
-	ix.mu.RUnlock()
-	if ok {
-		return nil
-	}
-
+func (ix *Index) vectors(model string) ([]store.VectorRow, int, error) {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
 	if ix.loaded && ix.space == model {
-		return nil
+		return ix.vecs, ix.dim, nil
 	}
 
 	// The dimension is whichever one the rows in this space already use; there
@@ -205,7 +200,7 @@ func (ix *Index) ensureLoaded() error {
 	// one more thing to keep true.
 	spaces, err := ix.store.VectorSpaces()
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
 	dim := 0
 	for _, s := range spaces {
@@ -216,15 +211,15 @@ func (ix *Index) ensureLoaded() error {
 	}
 	if dim == 0 {
 		ix.vecs, ix.dim, ix.space, ix.loaded = nil, 0, model, true
-		return nil
+		return ix.vecs, ix.dim, nil
 	}
 
 	rows, err := ix.store.LoadVectors(model, dim)
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
 	ix.vecs, ix.dim, ix.space, ix.loaded = rows, dim, model, true
-	return nil
+	return ix.vecs, ix.dim, nil
 }
 
 // Search returns the memories closest in meaning to the query text.
@@ -235,11 +230,8 @@ func (ix *Index) Search(ctx context.Context, q Query) ([]Hit, error) {
 	if q.TopK <= 0 {
 		q.TopK = 8
 	}
-	if err := ix.ensureLoaded(); err != nil {
-		return nil, err
-	}
-
-	qv, err := ix.embedOne(ctx, q.Text)
+	model := ix.model()
+	qv, err := ix.embedOne(ctx, model, q.Text)
 	if err != nil {
 		return nil, err
 	}
@@ -265,10 +257,13 @@ func (ix *Index) Search(ctx context.Context, q Query) ([]Hit, error) {
 		}
 	}
 
-	ix.mu.RLock()
-	vecs := ix.vecs
-	dim := ix.dim
-	ix.mu.RUnlock()
+	if ix.model() != model {
+		return nil, fmt.Errorf("embedding model changed during search")
+	}
+	vecs, dim, err := ix.vectors(model)
+	if err != nil {
+		return nil, err
+	}
 
 	if dim != 0 && len(qv) != dim {
 		return nil, fmt.Errorf(
@@ -337,6 +332,9 @@ func (ix *Index) Reindex(ctx context.Context, progress func(done, total int)) er
 		return nil
 	}
 
+	// Previously embedded rows are retained on cancellation or failure.
+	// Every exit must make them searchable, including after a partial batch.
+	defer ix.Invalidate()
 	done := 0
 	for start := 0; start < len(pending); start += reindexBatch {
 		if err := ctx.Err(); err != nil {
@@ -356,7 +354,13 @@ func (ix *Index) Reindex(ctx context.Context, progress func(done, total int)) er
 		if len(vecs) != len(batch) {
 			return fmt.Errorf("asked for %d embeddings, got %d", len(batch), len(vecs))
 		}
+		if ix.model() != model {
+			return fmt.Errorf("embedding model changed during rebuild")
+		}
 		for i, m := range batch {
+			if len(vecs[i]) == 0 {
+				return fmt.Errorf("model %s returned an empty embedding for item %d", model, done+i+1)
+			}
 			if err := ix.store.SetMemoryVector(m.ID, Normalise(vecs[i]), model); err != nil {
 				return err
 			}
@@ -367,7 +371,6 @@ func (ix *Index) Reindex(ctx context.Context, progress func(done, total int)) er
 		}
 	}
 
-	ix.Invalidate()
 	return nil
 }
 

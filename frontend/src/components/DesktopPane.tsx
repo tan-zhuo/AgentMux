@@ -1,4 +1,4 @@
-import { Monitor, RotateCw } from 'lucide-react'
+import { LoaderCircle, Monitor, RotateCw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { desktop as desktopApi, errText } from '../lib/api'
 import { getToken } from '../lib/webTransport'
@@ -7,7 +7,7 @@ import type { DesktopInApp, DesktopProtocol } from '../lib/types'
 import { useTouchDevice } from '../lib/useCompact'
 import { useAppStore, type Tab } from '../store/useAppStore'
 import { useT } from '../store/useI18n'
-import { Button, inputClass } from './ui'
+import './fileViews.css'
 
 /** The endpoint a desktop tab carries, stored as "rdp:3389". */
 function endpointOf(tab: Tab): { protocol: DesktopProtocol; port: number } | null {
@@ -62,6 +62,8 @@ export function DesktopPane({ tab }: { tab: Tab }) {
   const [connecting, setConnecting] = useState(!needsCredentials)
   const [error, setError] = useState('')
   const [live, setLive] = useState(false)
+  const [challenge, setChallenge] = useState<{ submit: (answer: string | null) => void } | null>(null)
+  const hostName = useAppStore(s => s.snapshot.servers.find(server => server.id === tab.serverId)?.name)
 
   // Tear the session down when the tab goes away. A viewer left running would
   // hold the host's SSH connection open for a window nobody can see.
@@ -91,24 +93,38 @@ export function DesktopPane({ tab }: { tab: Tab }) {
         const url = socketURL(session)
         const stop =
           session.protocol === 'vnc'
-            ? await startVNC(host, url, (e) => onEnded(e))
+            ? await startVNC(host, url, connected, onEnded, submit => {
+                if (!cancelled) setChallenge({ submit })
+              })
             : await startRDP(host, url, session, { username, password, domain }, (e) => onEnded(e), t)
         if (cancelled) {
           stop()
           return
         }
         teardownRef.current = stop
-        setLive(true)
-        setTabState(tab.id, { status: 'open', error: undefined })
+        if (session.protocol === 'rdp') connected()
       } catch (e) {
         if (cancelled) return
         onEnded(errText(e))
       }
     }
 
+    function connected() {
+      if (cancelled) return
+      setChallenge(null)
+      setPassword('')
+      setLive(true)
+      setTabState(tab.id, { status: 'open', error: undefined })
+    }
+
     function onEnded(reason: string) {
       if (cancelled) return
+      cancelled = true
+      teardownRef.current?.()
       teardownRef.current = null
+      host.replaceChildren()
+      setChallenge(null)
+      setPassword('')
       setLive(false)
       setConnecting(false)
       setError(reason)
@@ -124,85 +140,75 @@ export function DesktopPane({ tab }: { tab: Tab }) {
   }, [connecting, tab.id, tab.serverId])
 
   if (!endpoint) {
-    return (
-      <div className="flex h-full w-full items-center justify-center bg-ink-950 p-6 text-center">
-        <p className="text-[11px] text-danger">{t('desktop.pane.badEndpoint')}</p>
-      </div>
-    )
+    return <div className="fv-view fv-connect-scroll">
+      <p role="alert" className="fv-error">{t('desktop.pane.badEndpoint')}</p>
+    </div>
   }
 
+  const pending = connecting && !challenge
   return (
-    <div className="relative flex h-full w-full flex-col bg-black">
-      <div ref={hostRef} className="min-h-0 flex-1 overflow-hidden" />
-
+    <div className="fv-view fv-remote">
+      <div ref={hostRef} className="min-h-0 flex-1 overflow-hidden bg-black" />
       {!live && (
-        <div className="absolute inset-0 flex items-center justify-center overflow-y-auto bg-ink-950/95 p-6">
-          <div className="w-full max-w-xs space-y-2.5">
-            <p className="flex items-center gap-1.5 text-xs font-semibold text-ink-200">
-              <Monitor size={13} /> {t('desktop.pane.title', { ep: `${endpoint.protocol.toUpperCase()}:${endpoint.port}` })}
-            </p>
-
-            {error && <p className="text-[11px] leading-relaxed text-danger">{error}</p>}
-
-            {needsCredentials ? (
-              <form
-                className="space-y-2"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  setConnecting(true)
-                }}
-              >
-                <input
-                  className={inputClass}
-                  // The example, not the word: the single most common reason a
-                  // Windows host refuses an account is a name with no domain
-                  // in front of it.
-                  placeholder={t('desktop.pane.usernameHint')}
-                  value={username}
-                  autoFocus
-                  onChange={(e) => setUsername(e.target.value)}
-                />
-                <input
-                  className={inputClass}
-                  type="password"
-                  placeholder={t('desktop.pane.password')}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
-                <input
-                  className={inputClass}
-                  placeholder={t('desktop.pane.domain')}
-                  value={domain}
-                  onChange={(e) => setDomain(e.target.value)}
-                />
-                <p className="text-[10.5px] leading-relaxed text-ink-500">
-                  {t('desktop.pane.credentialsHint')}
-                </p>
-                {touch && (
-                  // Said before connecting rather than discovered afterwards:
-                  // the RDP client draws the screen but takes mouse and
-                  // keyboard only, so a finger gets taps and little else.
-                  <p className="text-[10.5px] leading-relaxed text-warn">
-                    {t('desktop.pane.touchLimited')}
-                  </p>
-                )}
-                <Button type="submit" variant="primary" className="w-full" disabled={connecting}>
-                  {connecting ? t('desktop.pane.connecting') : t('desktop.pane.connect')}
-                </Button>
-              </form>
-            ) : (
-              <div className="space-y-2">
-                <p className="text-[11px] text-ink-400">
-                  {connecting ? t('desktop.pane.connecting') : t('desktop.pane.ended')}
-                </p>
-                {!connecting && (
-                  <Button variant="primary" className="w-full" onClick={() => setConnecting(true)}>
-                    <RotateCw size={11} /> {t('desktop.pane.reconnect')}
-                  </Button>
-                )}
+        <div className="fv-connect-scroll">
+          <section className="fv-connect">
+            <header className="fv-titlebar">
+              <span className="fv-glyph" data-kind="folder"><Monitor size={21} /></span>
+              <div className="fv-name">
+                <strong className="truncate">{hostName || tab.title}</strong>
+                <small>{t('desktop.pane.title', { ep: endpoint.protocol.toUpperCase() + ':' + endpoint.port })}</small>
               </div>
-            )}
-          </div>
+            </header>
+            {error && <p role="alert" className="fv-error">{error}</p>}
+            <form onSubmit={e => {
+              e.preventDefault()
+              if (challenge) {
+                challenge.submit(password)
+                setChallenge(null)
+                setPassword('')
+              } else if (!connecting) setConnecting(true)
+            }}>
+              {needsCredentials && (
+                <label>
+                  {t('desktop.pane.username')}
+                  <input placeholder={t('desktop.pane.usernameHint')} value={username} autoFocus={!touch}
+                    autoCapitalize="none" autoComplete="username" spellCheck={false} disabled={pending}
+                    onChange={e => setUsername(e.target.value)} />
+                </label>
+              )}
+              {(needsCredentials || challenge) && (
+                <label>
+                  {t('desktop.pane.password')}
+                  <input type="password" autoComplete="off" autoFocus={!!challenge && !touch}
+                    value={password} disabled={pending} onChange={e => setPassword(e.target.value)} />
+                </label>
+              )}
+              {needsCredentials && (
+                <label>
+                  {t('desktop.pane.domain')}
+                  <input value={domain} autoCapitalize="none" spellCheck={false} disabled={pending}
+                    onChange={e => setDomain(e.target.value)} />
+                </label>
+              )}
+              {(needsCredentials || challenge) && <p className="fv-note">{t('desktop.pane.credentialsHint')}</p>}
+              {touch && needsCredentials && <p className="fv-note fv-warning">{t('desktop.pane.touchLimited')}</p>}
+              {!needsCredentials && !connecting && <p className="fv-note">{t('desktop.pane.ended')}</p>}
+              <div className="fv-custom">
+                {challenge && (
+                  <button className="fv-btn" type="button" onClick={() => {
+                    challenge.submit(null)
+                    setChallenge(null)
+                    setPassword('')
+                  }}>{t('common.cancel')}</button>
+                )}
+                <button className="fv-btn fv-primary flex-1" type="submit" disabled={pending}>
+                  {pending ? <><LoaderCircle size={17} className="animate-spin" />{t('desktop.pane.connecting')}</>
+                    : (needsCredentials || challenge) ? t('desktop.pane.connect')
+                      : <><RotateCw size={17} />{t('desktop.pane.reconnect')}</>}
+                </button>
+              </div>
+            </form>
+          </section>
         </div>
       )}
     </div>
@@ -218,7 +224,9 @@ export function DesktopPane({ tab }: { tab: Tab }) {
 async function startVNC(
   host: HTMLElement,
   url: string,
+  onConnected: () => void,
   onEnded: (reason: string) => void,
+  requestPassword: (submit: (answer: string | null) => void) => void,
 ): Promise<() => void> {
   const { default: RFB } = await import('@novnc/novnc')
 
@@ -251,24 +259,22 @@ async function startVNC(
     }
     onEnded(closed || 'the VNC session ended unexpectedly')
   }
-  const needsPassword = () => {
-    const answer = window.prompt('VNC password')
-    if (answer === null) {
-      rfb.disconnect()
-      return
-    }
-    rfb.sendCredentials({ password: answer })
-  }
+  const needsPassword = () => requestPassword(answer => {
+    if (answer === null) onEnded('')
+    else rfb.sendCredentials({ password: answer })
+  })
   const failed = (e: Event) => {
     const detail = (e as CustomEvent<{ reason: string }>).detail
     onEnded(detail?.reason || 'the VNC server refused the connection')
   }
+  rfb.addEventListener('connect', onConnected)
   rfb.addEventListener('disconnect', disconnected)
   rfb.addEventListener('credentialsrequired', needsPassword)
   rfb.addEventListener('securityfailure', failed)
 
   return () => {
     watchPane.disconnect()
+    rfb.removeEventListener('connect', onConnected)
     rfb.removeEventListener('disconnect', disconnected)
     rfb.removeEventListener('credentialsrequired', needsPassword)
     rfb.removeEventListener('securityfailure', failed)

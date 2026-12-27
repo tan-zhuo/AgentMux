@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"agentmux/internal/posixenv"
 	"agentmux/internal/sshx"
 )
 
@@ -48,10 +49,18 @@ type Pane struct {
 }
 
 // Info summarises tmux availability on a server.
-type Info struct {
-	Available bool   `json:"available"`
-	Version   string `json:"version"`
-	Error     string `json:"error"`
+type Info = posixenv.TmuxInfo
+
+// Every tmux invocation must see the same directories as the toolkit.
+// This runs on the host, after any login shell has reset PATH.
+func (c *Client) exec(serverID, command string) (sshx.ExecResult, error) {
+	res, err := c.run.Exec(serverID, posixenv.PathPrelude+command)
+	if err == nil && (res.Code == 126 || res.Code == 127) {
+		if info := c.Available(serverID); !info.Available {
+			return res, fmt.Errorf("tmux: %s", info.Error)
+		}
+	}
+	return res, err
 }
 
 // sep separates fields in tmux -F output.
@@ -67,6 +76,11 @@ const sep = "~@~"
 // q quotes a value for the remote /bin/sh.
 func q(s string) string { return sshx.ShellQuote(s) }
 
+// tmux expands formats in new names and starting directories after the
+// shell has removed its quotes. Keep a literal "#{user}" (or "#(...)")
+// in those fields. Targets and send-keys text must not be doubled.
+func qFormat(s string) string { return q(strings.ReplaceAll(s, "#", "##")) }
+
 // target builds an exact-match tmux target so a session named "web" never
 // matches "web-2" through tmux's default fnmatch behaviour.
 func target(session string, extra ...string) string {
@@ -80,17 +94,10 @@ func target(session string, extra ...string) string {
 	return t
 }
 
-// Available reports whether tmux is installed on the server.
+// Available checks that tmux is present and can actually run.
 func (c *Client) Available(serverID string) Info {
-	res, err := c.run.Exec(serverID, `tmux -V 2>/dev/null || true`)
-	if err != nil {
-		return Info{Error: err.Error()}
-	}
-	v := strings.TrimSpace(res.Stdout)
-	if v == "" {
-		return Info{Available: false, Error: "tmux is not installed or not on PATH"}
-	}
-	return Info{Available: true, Version: v}
+	res, err := c.run.Exec(serverID, posixenv.TmuxProbe)
+	return posixenv.ParseTmux(res.Stdout, res.Stderr, res.Code, err)
 }
 
 // ListSessions returns every tmux session on a server. A server with no tmux
@@ -103,7 +110,7 @@ func (c *Client) ListSessions(serverID string) ([]Session, error) {
 		"#{session_created}", "#{session_activity}", "#{session_name}",
 	}, sep)
 
-	res, err := c.run.Exec(serverID, `tmux list-sessions -F `+q(format))
+	res, err := c.exec(serverID, `tmux list-sessions -F `+q(format))
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +149,7 @@ func (c *Client) ListPanes(serverID string) ([]Pane, error) {
 		"#{session_name}", "#{window_name}", "#{pane_current_path}", "#{pane_title}",
 	}, sep)
 
-	res, err := c.run.Exec(serverID, `tmux list-panes -a -F `+q(format))
+	res, err := c.exec(serverID, `tmux list-panes -a -F `+q(format))
 	if err != nil {
 		return nil, err
 	}
@@ -170,11 +177,19 @@ func (c *Client) ListPanes(serverID string) ([]Pane, error) {
 
 // HasSession reports whether a session with the exact name exists.
 func (c *Client) HasSession(serverID, name string) (bool, error) {
-	res, err := c.run.Exec(serverID, `tmux has-session -t `+q(target(name))+` 2>/dev/null`)
+	res, err := c.exec(serverID, `tmux has-session -t `+q(target(name)))
 	if err != nil {
 		return false, err
 	}
-	return res.Code == 0, nil
+	if res.Code == 0 {
+		return true, nil
+	}
+	// Do not treat a missing executable or a socket permission error as a
+	// missing session. Reconnect would otherwise try to create a new one.
+	if res.Code == 1 && (noServer(res.Stderr) || strings.Contains(res.Stderr, "can't find session")) {
+		return false, nil
+	}
+	return false, fmt.Errorf("tmux has-session (exit %d): %s", res.Code, strings.TrimSpace(res.Stderr))
 }
 
 // NewSession creates a detached session rooted at cwd. The first pane runs the
@@ -184,11 +199,11 @@ func (c *Client) NewSession(serverID, name, cwd string) error {
 	if strings.ContainsAny(name, ":.") {
 		return fmt.Errorf("tmux session name %q cannot contain ':' or '.'", name)
 	}
-	cmd := `tmux new-session -d -s ` + q(name)
+	cmd := `tmux new-session -d -s ` + qFormat(name)
 	if cwd != "" {
-		cmd += ` -c ` + q(cwd)
+		cmd += ` -c ` + qFormat(cwd)
 	}
-	res, err := c.run.Exec(serverID, cmd)
+	res, err := c.exec(serverID, cmd)
 	if err != nil {
 		return err
 	}
@@ -208,9 +223,9 @@ func (c *Client) NewWindowExec(serverID, session, window, command string) error 
 		return fmt.Errorf("tmux session name %q cannot contain ':' or '.'", session)
 	}
 	script := `if tmux has-session -t ` + q(target(session)) + ` 2>/dev/null; then ` +
-		`tmux new-window -t ` + q(target(session)) + ` -n ` + q(window) + ` ` + q(command) +
-		`; else tmux new-session -d -s ` + q(session) + ` -n ` + q(window) + ` ` + q(command) + `; fi`
-	res, err := c.run.Exec(serverID, script)
+		`tmux new-window -t ` + q(target(session)) + ` -n ` + qFormat(window) + ` ` + q(command) +
+		`; else tmux new-session -d -s ` + qFormat(session) + ` -n ` + qFormat(window) + ` ` + q(command) + `; fi`
+	res, err := c.exec(serverID, script)
 	if err != nil {
 		return err
 	}
@@ -222,7 +237,7 @@ func (c *Client) NewWindowExec(serverID, session, window, command string) error 
 
 // KillSession terminates a session and everything running inside it.
 func (c *Client) KillSession(serverID, name string) error {
-	res, err := c.run.Exec(serverID, `tmux kill-session -t `+q(target(name)))
+	res, err := c.exec(serverID, `tmux kill-session -t `+q(target(name)))
 	if err != nil {
 		return err
 	}
@@ -237,7 +252,7 @@ func (c *Client) RenameSession(serverID, from, to string) error {
 	if strings.ContainsAny(to, ":.") {
 		return fmt.Errorf("tmux session name %q cannot contain ':' or '.'", to)
 	}
-	res, err := c.run.Exec(serverID, `tmux rename-session -t `+q(target(from))+` `+q(to))
+	res, err := c.exec(serverID, `tmux rename-session -t `+q(target(from))+` `+qFormat(to))
 	if err != nil {
 		return err
 	}
@@ -255,7 +270,7 @@ func (c *Client) SendText(serverID, tgt, text string, pressEnter bool) error {
 	if pressEnter {
 		cmd += ` && tmux send-keys -t ` + q(tgt) + ` Enter`
 	}
-	res, err := c.run.Exec(serverID, cmd)
+	res, err := c.exec(serverID, cmd)
 	if err != nil {
 		return err
 	}
@@ -267,7 +282,7 @@ func (c *Client) SendText(serverID, tgt, text string, pressEnter bool) error {
 
 // SendKey sends a named key such as "C-c", "Escape" or "Up" to a pane.
 func (c *Client) SendKey(serverID, tgt, key string) error {
-	res, err := c.run.Exec(serverID, `tmux send-keys -t `+q(tgt)+` `+q(key))
+	res, err := c.exec(serverID, `tmux send-keys -t `+q(tgt)+` `+q(key))
 	if err != nil {
 		return err
 	}
@@ -284,7 +299,7 @@ func (c *Client) CapturePane(serverID, tgt string, lines int) (string, error) {
 		lines = 200
 	}
 	cmd := `tmux capture-pane -p -J -t ` + q(tgt) + ` -S -` + strconv.Itoa(lines)
-	res, err := c.run.Exec(serverID, cmd)
+	res, err := c.exec(serverID, cmd)
 	if err != nil {
 		return "", err
 	}
@@ -297,9 +312,8 @@ func (c *Client) CapturePane(serverID, tgt string, lines int) (string, error) {
 // AttachCommand is the remote command that attaches a PTY to a session. It is
 // run inside an sshx PTY session rather than through Exec.
 func AttachCommand(name string) string {
-	// -A creates the session if it vanished; -D detaches other clients so two
-	// AgentMux windows do not fight over the same terminal size.
-	return `tmux attach-session -t ` + sshx.ShellQuote(target(name))
+	// PTYs use their own shell on initial attachment and reconnection.
+	return posixenv.PathPrelude + `exec tmux attach-session -t ` + q(target(name))
 }
 
 // Target exposes the exact-match target syntax to other packages.
@@ -308,7 +322,7 @@ func Target(session string, extra ...string) string { return target(session, ext
 func noServer(stderr string) bool {
 	s := strings.ToLower(stderr)
 	return strings.Contains(s, "no server running") ||
-		strings.Contains(s, "error connecting to") ||
+		(strings.Contains(s, "error connecting to") && strings.Contains(s, "no such file")) ||
 		strings.Contains(s, "no current session")
 }
 

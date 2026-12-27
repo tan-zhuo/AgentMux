@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="{{.Lang}}"{{if .Light}} class="light"{{end}}>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{.Title}} · AgentMux</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #101319; --surface: #171b23; --line: #303744; --text: #f2f5fc;
+    --muted: #a1adc2; --accent: #94b5ff; --error: #ffa0a0;
+  }
+  .light {
+    color-scheme: light;
+    --bg: #f4f6fa; --surface: #fff; --line: #dae0eb; --text: #172134;
+    --muted: #55647b; --accent: #2753cf; --error: #b52232;
+  }
+  * { box-sizing: border-box }
+  body { background: var(--bg); color: var(--text); font: 14px/1.6 system-ui, sans-serif;
+    margin: 0; min-height: 100vh; padding: 24px 16px; display: grid; place-items: center }
+  main { width: min(480px,100%); min-width: 0; overflow-wrap: anywhere }
+  header { font-size: 23px; font-weight: 700; letter-spacing: -.7px; display: flex;
+    align-items: center; justify-content: center; gap: 12px; margin-bottom: 28px }
+  header span { position: relative; width: 38px; height: 36px }
+  header span::before, header span::after { content: ""; position: absolute; top: 3px; left: 0;
+    width: 29px; height: 23px; border-radius: 7px; transform: skewY(-15deg);
+    background: linear-gradient(135deg,#527fff,#1636ac) }
+  header span::after { left: 9px; top: 10px; background: linear-gradient(135deg,#658aff,#2446ee) }
+  section { background: var(--surface); padding: clamp(18px,5vw,30px);
+    border: 1px solid var(--line); border-radius: 20px }
+  h1 { font-size: 22px; line-height: 1.35; margin: 0 0 10px }
+  p { color: var(--muted); margin: 0 0 18px }
+  code { display: block; background: var(--bg); padding: 12px; border-radius: 10px; font-size: 13px }
+  summary { cursor: pointer; padding: 12px 0; color: var(--accent) }
+  details code { max-height: 28vh; overflow-y: auto; white-space: pre-wrap }
+  footer { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px }
+  button { cursor: pointer; background: transparent; color: inherit; font: inherit; font-weight: 600;
+    min-height: 44px; flex: 1 0 auto; border-radius: 11px; border: 1px solid var(--line); padding: 8px 16px }
+  button:first-child { background: #365fe0; border-color: transparent; color: #fff }
+  button:hover { filter: brightness(1.12); border-color: var(--accent) }
+  button:disabled { opacity: .65; cursor: wait }
+  [role=alert] { color: var(--error); margin: 12px 0 0 }
+</style>
+</head>
+<body>
+<main>
+  <header><span aria-hidden="true"></span>AgentMux</header>
+  <section>
+    <h1>{{.Title}}</h1>
+    <p>{{.Hint}}</p>
+    <code>{{.Addr}}</code>
+    <details><summary>{{.Details}}</summary><code tabindex="0">{{.Error}}</code></details>
+    <footer>
+      <button id="retry" autofocus>{{.Retry}}</button>
+      <button id="local" hidden>{{.Local}}</button>
+    </footer>
+    <p role="alert" hidden>{{.Failed}}</p>
+  </section>
+</main>
+<script>
+  const retry = document.getElementById('retry')
+  const local = document.getElementById('local')
+  const error = document.querySelector('[role=alert]')
+  retry.onclick = () => { retry.disabled = true; location.reload() }
+  const back = new URLSearchParams(location.hash.slice(1)).get('back') || localStorage.getItem('agentmux.back')
+  if (back) {
+    local.hidden = false
+    local.onclick = async () => {
+      local.disabled = true
+      error.hidden = true
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 8000)
+      try {
+        const response = await fetch(back + '&mode=local', {signal: controller.signal})
+        if (!response.ok) error.hidden = false
+      } catch {
+        error.hidden = false
+      } finally {
+        clearTimeout(timer)
+        local.disabled = false
+      }
+    }
+  }
+</script>
+</body>
+</html>

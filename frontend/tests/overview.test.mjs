@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { allTasks, cliName, collectTasks, filterTasks, taskState } from '../src/lib/overview.ts'
+import { allTasks, cliName, collectTasks, desktopTasks, filterTasks, phoneTasks, taskState, validFilters } from '../src/lib/overview.ts'
 
 test('live activity takes priority over unread flags and quiet does not imply completion', () => {
   const running = { status: 'running', attention: '' }
@@ -71,4 +71,53 @@ test('a disconnected host keeps its tasks without presenting cached prompts as l
   assert.equal(groups.get('p2')[0].state, 'other')
   assert.equal(waiting.length, 2)
   assert.deepEqual(filterTasks(tasks({}), allTasks).waiting, [])
+})
+
+test('phone inbox shows the three oldest prompts, without duplicates or empty projects', () => {
+  const list = tasks()
+  list.push({ ...list[0], agent: { ...list[0].agent, id: 'another', waitingSince: 300 } })
+  const { waiting, queue, remaining } = phoneTasks(list, allTasks)
+  assert.equal(waiting.length, 4)
+  assert.deepEqual(queue.map(t => t.agent.id), ['older', 'newer', 'another'])
+  assert.deepEqual([...remaining.keys()], ['p1'])
+  assert.deepEqual(remaining.get('p1').map(t => t.agent.id), ['unknown', 'active', 'review'])
+})
+
+test('filtered phone results keep all the selected prompts in their projects', () => {
+  const { counts, queue, remaining } = phoneTasks(tasks(), { ...allTasks, state: 'waiting' })
+  assert.equal(counts.working, 1)
+  assert.equal(queue.length, 0)
+  assert.deepEqual(remaining.get('p1').map(t => t.agent.id), ['unknown', 'newer'])
+  assert.equal(remaining.get('p2')[0].agent.id, 'older')
+})
+
+test('desktop queue and project rows partition the filtered tasks without duplicates', () => {
+  const { counts, waiting, remaining, selectedTask } = desktopTasks(tasks(), allTasks, 'older')
+  assert.equal(selectedTask.agent.id, 'older')
+  assert.deepEqual(waiting.map(t => t.agent.id), ['older', 'newer', 'unknown'])
+  assert.deepEqual([...remaining.keys()], ['p1'])
+  const ids = [...waiting, ...[...remaining.values()].flat()].map(t => t.agent.id)
+  assert.equal(ids.length, counts.all)
+  assert.equal(new Set(ids).size, counts.all)
+})
+
+test('desktop details cannot select a filtered-out task or show an offline prompt as live', () => {
+  const live = desktopTasks(tasks(), { ...allTasks, project: 'p1' }, 'older')
+  assert.equal(live.selectedTask, undefined)
+  assert.equal(live.waiting[0].agent.id, 'newer')
+  const offline = desktopTasks(tasks({}), allTasks, 'older')
+  assert.equal(offline.waiting.length, 0)
+  assert.equal(offline.selectedTask.disconnected, true)
+  assert.equal(offline.selectedTask.state, 'other')
+})
+
+test('removing resources clears stale filters while keeping the visible search and status', () => {
+  const filters = { ...allTasks, project: 'p2', host: 'remote', cli: 'Codex', query: 'Web', state: 'waiting' }
+  const snapshot = { projects: [{ id: 'p2' }], servers: [{ id: 'remote' }] }
+  assert.equal(validFilters(filters, snapshot, tasks({})), filters)
+  const local = tasks().filter(t => t.host.id === 'local')
+  const next = validFilters(filters, { projects: [{ id: 'p1' }], servers: [{ id: 'local' }] }, local)
+  assert.deepEqual(next, { ...filters, project: '', host: '' })
+  assert.equal(desktopTasks(local, next).waiting.length, 2)
+  assert.deepEqual(validFilters(filters, snapshot, []), { ...filters, cli: '' })
 })

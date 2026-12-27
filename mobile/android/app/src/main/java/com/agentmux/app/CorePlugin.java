@@ -86,6 +86,7 @@ public class CorePlugin extends Plugin {
                 SSLSocketFactory factory = ctx.getSocketFactory();
                 try (SSLSocket sock = (SSLSocket) factory.createSocket()) {
                     sock.connect(new InetSocketAddress(host, port), 4000);
+                    sock.setSoTimeout(4000);
                     sock.startHandshake();
                     Certificate[] chain = sock.getSession().getPeerCertificates();
                     if (chain.length == 0) {

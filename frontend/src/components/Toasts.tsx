@@ -1,78 +1,51 @@
-import clsx from 'clsx'
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react'
+import { useMemo } from 'react'
 import { usePresenceList } from '../lib/motion'
-import { useAppStore, type Toast } from '../store/useAppStore'
+import { useKeyboardInset, usePhoneLayout } from '../lib/useCompact'
+import { useAppStore } from '../store/useAppStore'
+import { useDialogs } from '../store/useDialogs'
 import { useT } from '../store/useI18n'
-import { iconButtonClass } from './ui'
-import type { MsgKey } from '../lib/i18n'
+import './feedback.css'
 
-const toneStyle: Record<
-  Toast['tone'],
-  { icon: typeof Info; accent: string; tint: string; label: MsgKey }
-> = {
-  ok: { icon: CheckCircle2, accent: 'text-ok', tint: 'bg-ok/12', label: 'toast.done' },
-  error: { icon: XCircle, accent: 'text-danger', tint: 'bg-danger/12', label: 'toast.failed' },
-  warn: { icon: AlertTriangle, accent: 'text-warn', tint: 'bg-warn/12', label: 'toast.warning' },
-  info: { icon: Info, accent: 'text-accent', tint: 'bg-accent/12', label: 'toast.note' },
-}
+const tones = {
+  ok: { icon: CheckCircle2, label: 'toast.done' },
+  error: { icon: XCircle, label: 'toast.failed' },
+  warn: { icon: AlertTriangle, label: 'toast.warning' },
+  info: { icon: Info, label: 'toast.note' },
+} as const
 
-/**
- * Notifications sit above the status bar, right-aligned.
- *
- * Each one slides in from the edge the way a macOS notification does and
- * slips back out when it is dismissed, rather than popping in and blinking
- * away. The body is on its own line rather than inline with the icon so long
- * messages — a remote error, a path — wrap into a readable block instead of a
- * narrow ragged column beside the glyph.
- */
 export function Toasts() {
   const t = useT()
-  const toasts = useAppStore((s) => s.toasts)
-  const dismiss = useAppStore((s) => s.dismissToast)
-  const shown = usePresenceList(toasts, (toast) => toast.id)
+  const toasts = useAppStore(s => s.toasts)
+  const dismiss = useAppStore(s => s.dismissToast)
+  const phone = usePhoneLayout()
+  const inset = useKeyboardInset()
+  const editing = useDialogs(s => !!s.dialog)
+  const messages = useMemo(() => {
+    // A connection error stays visible above an open host editor. Routine
+    // confirmations from the previous step should leave phone forms clear.
+    const list = phone && editing ? toasts.filter(t => t.tone === 'error' || t.tone === 'warn') : toasts
+    return list.slice(phone || editing ? -1 : -3)
+  }, [phone, editing, toasts])
+  const shown = usePresenceList(messages, toast => toast.id)
 
   if (!shown.length) return null
   return (
-    <div className="pointer-events-none fixed right-4 bottom-10 z-70 flex w-[22rem] flex-col gap-2">
-      {shown.map(({ item: toast, exiting }) => {
-        const style = toneStyle[toast.tone]
-        const Icon = style.icon
+    <div className="am-notices" style={phone && inset ? { bottom: inset + 12 } : undefined}>
+      {shown.map(({ item, exiting }) => {
+        const { icon: Icon, label } = tones[item.tone]
         return (
-          <div
-            key={toast.id}
-            role="status"
-            className={clsx(
-              'material overflow-hidden rounded-card shadow-sheet',
-              exiting ? 'animate-toast-out pointer-events-none' : 'animate-toast-in pointer-events-auto',
-            )}
-          >
-            <div className="flex items-start gap-2.5 px-3 py-2.5">
-              {/* The glyph sits in a tinted tile, the way an app icon sits in
-                  a notification — it gives the eye a place to land before
-                  the text. */}
-              <span
-                className={clsx(
-                  'flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px]',
-                  style.tint,
-                  style.accent,
-                )}
-              >
-                <Icon size={14} />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className={clsx('text-[11px] font-semibold', style.accent)}>
-                  {t(style.label)}
-                </p>
-                <p className="mt-0.5 text-xs leading-relaxed break-words text-ink-200">{toast.text}</p>
-              </div>
-              <button
-                onClick={() => dismiss(toast.id)}
-                aria-label={t('toast.dismiss')}
-                className={clsx(iconButtonClass, '-mr-1 text-ink-500 hover:bg-ink-800 hover:text-ink-100')}
-              >
-                <X size={12} />
-              </button>
+          <div key={item.id} data-tone={item.tone} inert={exiting}
+            className={'am-notice ' + (exiting ? 'animate-toast-out' : 'animate-toast-in')}>
+            <Icon aria-hidden size={19} />
+            <div role={item.tone === 'error' ? 'alert' : 'status'} aria-atomic="true">
+              <strong>{t(label)}</strong>
+              <p>{item.text}</p>
             </div>
+            <button type="button" aria-label={t('toast.dismiss')}
+              onMouseDown={e => e.preventDefault()} onClick={() => dismiss(item.id)}>
+              <X size={16} />
+            </button>
           </div>
         )
       })}

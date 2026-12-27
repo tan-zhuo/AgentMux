@@ -21,11 +21,12 @@ var errTeamDisabled = errors.New("enable orchestration before using teams")
 // One coordinator per Core, shared by all web and desktop service instances.
 // A coordinator can dispatch several independent workers concurrently.
 type teamControl struct {
-	mu     sync.Mutex
-	id     string
-	cancel context.CancelFunc
-	closed bool
-	wg     sync.WaitGroup
+	mu           sync.Mutex
+	id           string
+	cancel       context.CancelFunc
+	closed       bool
+	wg           sync.WaitGroup
+	worktreeAdds map[string]chan struct{}
 }
 
 func (c *teamControl) begin(id string, limit time.Duration) (context.Context, func(), error) {
@@ -41,6 +42,7 @@ func (c *teamControl) begin(id string, limit time.Duration) (context.Context, fu
 		cancel()
 		c.mu.Lock()
 		c.cancel, c.id = nil, ""
+		c.worktreeAdds = nil
 		c.mu.Unlock()
 		c.wg.Done()
 	}, nil

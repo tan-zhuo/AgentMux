@@ -52,6 +52,7 @@ import type {
   MemoryHit,
   MemoryQuery,
   MemoryStats,
+  ReindexStatus,
   PutResult,
   LLMConfig,
   LLMModel,
@@ -101,7 +102,12 @@ export const servers = {
   /** The OS this build runs on, for offering only the host flavours it has. */
   platform: () => call<string>('ServerService', 'Platform'),
   remove: (id: string) => call<void>('ServerService', 'Delete', id),
-  test: (id: string) => call<Probe>('ServerService', 'Test', id),
+  test: async (id: string) => {
+    const probe = await call<Probe>('ServerService', 'Test', id)
+    // Keep an already open host detail in sync with a manual connection test.
+    if (probe.tmux) window.dispatchEvent(new CustomEvent('agentmux:tmux-check', { detail: { id, info: probe.tmux } }))
+    return probe
+  },
   connect: (id: string) => call<void>('ServerService', 'Connect', id),
   disconnect: (id: string) => call<void>('ServerService', 'Disconnect', id),
   /** Whether a host is also listening on the SSH port — asked of desktop hosts,
@@ -372,6 +378,7 @@ export const memory = {
   remove: (id: string) => call<void>('MemoryService', 'Delete', id),
   stats: () => call<MemoryStats>('MemoryService', 'Stats'),
   reindex: () => call<void>('MemoryService', 'Reindex'),
+  reindexState: () => call<ReindexStatus>('MemoryService', 'ReindexState'),
   cancelReindex: () => call<void>('MemoryService', 'CancelReindex'),
 }
 

@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { t } from '../store/useI18n'
+import { PhoneBrand } from './phone/PhoneBrand'
 import { Button } from './ui'
 
 interface State {
@@ -33,21 +34,22 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
     if (!error) return this.props.children
 
     return (
-      <div className="flex h-full w-full flex-col bg-ink-900 p-6 text-ink-200">
-        <h1 className="text-sm font-semibold text-danger">{t('crash.title')}</h1>
-        <p className="mt-1 max-w-2xl text-xs leading-relaxed text-ink-400">{t('crash.body')}</p>
+      <div className="desk am-recovery">
+        <PhoneBrand />
+        <h1 className="mt-6 text-xl font-semibold text-danger">{t('crash.title')}</h1>
+        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-ink-300">{t('crash.body')}</p>
 
-        <pre className="mt-4 max-h-40 shrink-0 overflow-auto rounded-card border border-danger/30 bg-danger/5 px-3 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-danger">
+        <pre className="mt-4 max-h-40 shrink-0 overflow-auto rounded-card border border-danger/30 bg-danger/5 px-3 py-2 font-mono text-[13px] leading-relaxed whitespace-pre-wrap text-danger">
           {error.message || String(error)}
         </pre>
 
         {stack && (
-          <pre className="mt-2 min-h-0 flex-1 overflow-auto rounded-card border hairline bg-ink-850 px-3 py-2 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap text-ink-500">
+          <pre className="mt-2 min-h-0 flex-1 overflow-auto rounded-card border hairline bg-ink-850 px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap text-ink-300">
             {stack.trim()}
           </pre>
         )}
 
-        <div className="mt-4 flex gap-2">
+        <div className="mt-4 flex flex-wrap gap-2">
           <Button variant="primary" onClick={() => window.location.reload()}>
             {t('crash.reload')}
           </Button>

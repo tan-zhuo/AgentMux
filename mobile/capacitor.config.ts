@@ -1,9 +1,7 @@
 import type { CapacitorConfig } from '@capacitor/cli'
 
-// The Android app is a thin WebView shell: a local connect page asks for the
-// address of a running `agentmux --serve` once, remembers it, and navigates
-// there. Nothing is baked in at build time, so one CI-built APK works for
-// every user and every server.
+// The bundled connection page starts the local Go service or joins a remote
+// one. The service provides the phone UI and keeps SSH sessions alive.
 const config: CapacitorConfig = {
   appId: 'com.agentmux.app',
   appName: 'AgentMux',
@@ -20,7 +18,7 @@ const config: CapacitorConfig = {
     androidScheme: 'http',
   },
   android: {
-    backgroundColor: '#080a0f',
+    backgroundColor: '#101319',
   },
 }
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"agentmux/internal/posixenv"
 	"agentmux/internal/sshx"
 	"agentmux/internal/store"
 	"github.com/google/uuid"
@@ -34,7 +35,7 @@ func (c *Core) teamGit(ctx context.Context, ws store.Workspace, script, input st
 	if err != nil {
 		return "", errors.New("team workspace host is unavailable")
 	}
-	cmd := `set -eu
+	cmd := posixenv.PathPrelude + `set -eu
 unset ` + teamGitLocationEnv + `
 export LC_ALL=C GIT_TERMINAL_PROMPT=0 GIT_NO_REPLACE_OBJECTS=1
 dir=` + sshx.ShellQuote(dir) + `
@@ -90,6 +91,29 @@ func (c *Core) teamGitID(ctx context.Context, ws store.Workspace, command string
 	return id, nil
 }
 
+// Git scans sibling metadata under .git/worktrees while adding a tree.
+// Concurrent adds can observe an unfinished commondir (Git exits 128).
+// Worktrees at different paths can share this directory, so gate only
+// the add step per host. Patch application and CLI execution stay parallel.
+func (c *teamControl) acquireWorktreeAdd(ctx context.Context, host string) (func(), error) {
+	c.mu.Lock()
+	if c.worktreeAdds == nil {
+		c.worktreeAdds = make(map[string]chan struct{})
+	}
+	slot := c.worktreeAdds[host]
+	if slot == nil {
+		slot = make(chan struct{}, 1)
+		c.worktreeAdds[host] = slot
+	}
+	c.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case slot <- struct{}{}:
+		return func() { <-slot }, nil
+	}
+}
+
 // Each destination is reserved exactly once, even if an earlier attempt
 // stopped halfway through. A conflict leaves the worktree for inspection.
 func (c *Core) teamWorktree(ctx context.Context, ws store.Workspace, base, key string, patches []string) (store.Workspace, error) {
@@ -98,13 +122,18 @@ func (c *Core) teamWorktree(ctx context.Context, ws store.Workspace, base, key s
 		return ws, errors.New("invalid team worktree ID or base commit")
 	}
 	dest := path.Join(path.Dir(path.Clean(ws.RemotePath)), ".agentmux-team-"+key)
+	release, err := c.teams.acquireWorktreeAdd(ctx, ws.ServerID)
+	if err != nil {
+		return ws, err
+	}
 	_, err = c.teamGit(ctx, ws, `
 if [ "$(git rev-parse --verify 'HEAD^{commit}')" != `+base+` ]; then exit 101; fi
 dest=`+sshx.ShellQuote(dest)+`
 mkdir -m 700 "$dest" || exit 102
 git -c core.hooksPath=/dev/null -c submodule.recurse=false -c worktree.useRelativePaths=false worktree add --detach --quiet -- "$dest" `+base, "")
+	release()
 	if err != nil {
-		return ws, err
+		return ws, fmt.Errorf("creating an isolated worktree next to the repository: %w", err)
 	}
 	ws.RemotePath = dest
 	for i, patch := range patches {

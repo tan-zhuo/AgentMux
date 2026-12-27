@@ -12,7 +12,6 @@ import {
   Palette,
   Play,
   Plus,
-  Radio,
   Rows2,
   Server,
   Sparkles,
@@ -22,6 +21,8 @@ import {
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { agents as agentApi, errText } from '../lib/api'
+import { cliName } from '../lib/overview'
+import { modalKey } from '../lib/modal'
 import { themes } from '../lib/themes'
 import { isDesktopKind, isLocalKind } from '../lib/types'
 import { MAX_PANES, refreshServerAgents, useAppStore } from '../store/useAppStore'
@@ -30,6 +31,10 @@ import { useT } from '../store/useI18n'
 import { useTheme } from '../store/useTheme'
 import { usePresence } from '../lib/motion'
 import type { MsgKey } from '../lib/i18n'
+import { startMessage } from '../lib/agentStatus'
+import { openOverview, openTools } from './desktop/navigation'
+import { usePhoneLayout } from '../lib/useCompact'
+import { useTools } from './useTools'
 import { Kbd } from './ui'
 
 type Section = 'actions' | 'themes' | 'hosts' | 'agents'
@@ -45,6 +50,7 @@ interface Command {
   id: string
   label: string
   hint?: string
+  keywords?: string
   icon: typeof Bot
   /** Which heading the row sits under. The list is long, and a heading tells
    *  the eye whether it is looking at something to do or somewhere to go. */
@@ -63,7 +69,9 @@ export function CommandPalette() {
   const snapshot = useAppStore((s) => s.snapshot)
   const openTab = useAppStore((s) => s.openTab)
   const select = useAppStore((s) => s.select)
-  const setRightPanel = useAppStore((s) => s.setRightPanel)
+  const phone = usePhoneLayout()
+  const groups = useTools()
+  const setRightPanel = overview && !phone ? openTools : useAppStore.getState().setRightPanel
   const toast = useAppStore((s) => s.toast)
   const openDialog = useDialogs((s) => s.open)
   const setTheme = useTheme((s) => s.setTheme)
@@ -71,14 +79,16 @@ export function CommandPalette() {
 
   const [query, setQuery] = useState('')
   const [cursor, setCursor] = useState(0)
+  const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
-    if (live) {
+    if (live && open) {
+      inputRef.current?.focus()
       setQuery('')
       setCursor(0)
     }
-  }, [live])
+  }, [live, open])
 
   const commands = useMemo<Command[]>(() => {
     const wsById = new Map(snapshot.workspaces.map((w) => [w.id, w]))
@@ -88,7 +98,11 @@ export function CommandPalette() {
         label: t(overview ? 'overview.workspace' : 'overview.title'),
         icon: overview ? TerminalSquare : LayoutGrid,
         section: 'actions',
-        run: () => useAppStore.getState().setOverview(!overview),
+        run: () => {
+          if (overview) useAppStore.getState().setOverview(false)
+          else if (phone) window.dispatchEvent(new Event('phone:home'))
+          else openOverview()
+        },
       },
       {
         id: 'new-server',
@@ -125,7 +139,7 @@ export function CommandPalette() {
         hint: t('palette.addLocalHost.hint'),
         icon: Laptop,
         section: 'actions',
-        run: () => openDialog({ kind: 'server' }),
+        run: () => openDialog({ kind: 'server', initialKind: 'local' }),
       },
       {
         id: 'split-pane',
@@ -171,15 +185,14 @@ export function CommandPalette() {
           s.setSplitAxis(s.splitAxis === 'cols' ? 'rows' : 'cols')
         },
       },
-      {
-        id: 'broadcast',
-        label: t('palette.broadcast'),
-        icon: Radio,
-        section: 'actions',
-        run: () => setRightPanel('broadcast'),
-      },
     ]
 
+    for (const group of groups) {
+      for (const { id, label, icon } of group.entries) {
+        const keywords = id === 'broadcast' ? t('palette.broadcast') : undefined
+        out.push({ id: 'tool:' + id, label, icon, keywords, section: 'actions', run: () => setRightPanel(id) })
+      }
+    }
     for (const theme of themes) {
       out.push({
         id: `theme:${theme.id}`,
@@ -315,14 +328,14 @@ export function CommandPalette() {
       out.push({
         id: `start:${a.id}`,
         label: t('palette.start', { name: a.name }),
-        hint: a.command,
+        hint: cliName(a.command),
         icon: Play,
         section: 'agents',
         run: async () => {
           try {
-            await agentApi.start(a.id)
+            const result = await agentApi.start(a.id)
+            toast('info', startMessage(t, result, snapshot.servers.find(s => s.id === ws.serverId)?.name ?? ws.name))
             await refreshServerAgents(ws.serverId)
-            toast('ok', t('toast.agentStartedShort', { name: a.name }))
           } catch (e) {
             toast('error', errText(e))
           }
@@ -342,14 +355,18 @@ export function CommandPalette() {
     }
 
     // Splitting or closing panes behind the overview would be invisible.
-    return overview ? out.filter((c) => !['split-pane', 'close-pane', 'zoom-pane', 'flip-split'].includes(c.id)) : out
-  }, [overview, snapshot, openDialog, openTab, select, setRightPanel, setTheme, toast, t])
+    return out.filter(({ id }) => {
+      if (phone && id === 'add-local-host') return false
+      if (overview || phone) return !['split-pane', 'close-pane', 'zoom-pane', 'flip-split'].includes(id)
+      return true
+    })
+  }, [overview, phone, groups, snapshot, openDialog, openTab, select, setRightPanel, setTheme, toast, t])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q) return commands.slice(0, 40)
     return commands
-      .filter((c) => `${c.label} ${c.hint ?? ''}`.toLowerCase().includes(q))
+      .filter((c) => `${c.label} ${c.hint ?? ''} ${c.keywords ?? ''}`.toLowerCase().includes(q))
       .slice(0, 40)
   }, [commands, query])
 
@@ -363,7 +380,7 @@ export function CommandPalette() {
   return (
     <div
       className={clsx(
-        'fixed inset-0 z-60 flex items-start justify-center bg-black/40 p-3 pt-10 backdrop-blur-[3px] sm:p-24',
+        'app-palette fixed inset-0 z-60 flex items-start justify-center bg-black/40 p-3 pt-10 backdrop-blur-[3px] sm:p-24',
         // Inert while it fades, like the sheet below: Escape and then a click
         // on the status bar should reach the status bar.
         exiting ? 'animate-fade-out pointer-events-none' : 'animate-fade-in',
@@ -372,10 +389,14 @@ export function CommandPalette() {
     >
       <div
         onClick={(e) => e.stopPropagation()}
+        inert={exiting}
+        tabIndex={-1}
+        aria-label={t('nav.palette')}
+        onKeyDown={e => modalKey(e, () => setOpen(false))}
         role="dialog"
         aria-modal="true"
         className={clsx(
-          'material flex max-h-[60vh] w-full max-w-xl flex-col overflow-hidden rounded-sheet shadow-sheet',
+          'am-palette',
           exiting ? 'animate-sheet-out pointer-events-none' : 'animate-sheet-in',
         )}
       >
@@ -384,16 +405,18 @@ export function CommandPalette() {
         <div className="flex items-center gap-3 border-b hairline px-4">
           <Search size={17} className="shrink-0 text-ink-500" strokeWidth={2.2} />
           <input
-            autoFocus
+            ref={inputRef}
+            aria-label={t('palette.placeholder')}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value)
               setCursor(0)
             }}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || !live) return
               if (e.key === 'ArrowDown') {
                 e.preventDefault()
-                setCursor((c) => Math.min(c + 1, filtered.length - 1))
+                setCursor((c) => Math.max(0, Math.min(c + 1, filtered.length - 1)))
               } else if (e.key === 'ArrowUp') {
                 e.preventDefault()
                 setCursor((c) => Math.max(c - 1, 0))
@@ -404,8 +427,6 @@ export function CommandPalette() {
                   setOpen(false)
                   void cmd.run()
                 }
-              } else if (e.key === 'Escape') {
-                setOpen(false)
               }
             }}
             placeholder={t('palette.placeholder')}
@@ -419,6 +440,7 @@ export function CommandPalette() {
               onClick={() => {
                 setQuery('')
                 setCursor(0)
+                inputRef.current?.focus()
               }}
               aria-label={t('tree.clear')}
               className="pressable flex h-4 w-4 items-center justify-center rounded-capsule bg-ink-600 text-ink-900 hover:bg-ink-500 touch:relative touch:before:absolute touch:before:-inset-2.5"
@@ -426,6 +448,7 @@ export function CommandPalette() {
               <X size={10} strokeWidth={3} />
             </button>
           )}
+          <button className="am-cancel-search" onClick={() => setOpen(false)}>{t('common.cancel')}</button>
         </div>
         <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-2 py-1.5">
           {filtered.map((c, i) => {
@@ -436,7 +459,7 @@ export function CommandPalette() {
                 {heading && (
                   <p
                     className={clsx(
-                      'px-2.5 pb-1 text-[10.5px] font-semibold tracking-wide text-ink-500 uppercase',
+                      'px-2.5 pb-1 text-xs font-semibold text-ink-300 uppercase',
                       i === 0 ? 'pt-1' : 'pt-2.5',
                     )}
                   >
@@ -449,37 +472,12 @@ export function CommandPalette() {
                     setOpen(false)
                     void c.run()
                   }}
-                  className={clsx(
-                    // Spotlight fills the row under the cursor rather than
-                    // tinting it, which is what makes the selection legible at a
-                    // glance while the list is scrolling under the keyboard.
-                    'flex h-8 w-full items-center gap-2.5 rounded-[8px] px-2 text-left text-xs',
-                    // A list row for a finger: 44px, with the type and the
-                    // glyph tile a step larger so the row does not look empty.
-                    'touch:h-11 touch:rounded-[10px] touch:text-[13px]',
-                    'transition-colors duration-[var(--duration-quick)]',
-                    i === cursor ? 'bg-accent text-white' : 'text-ink-200',
-                  )}
+                  className="am-command"
+                  aria-current={i === cursor ? 'true' : undefined}
                 >
-                  <span
-                    className={clsx(
-                      'flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[6px] touch:h-7 touch:w-7',
-                      i === cursor ? 'bg-white/18 text-white' : 'bg-ink-800 text-ink-400',
-                    )}
-                  >
-                    <Icon size={13} />
-                  </span>
-                  <span className="shrink-0 font-medium">{c.label}</span>
-                  {c.hint && (
-                    <span
-                      className={clsx(
-                        'min-w-0 flex-1 truncate text-[11px] touch:text-xs',
-                        i === cursor ? 'text-white/70' : 'text-ink-500',
-                      )}
-                    >
-                      {c.hint}
-                    </span>
-                  )}
+                  <Icon size={18} />
+                  <span className="min-w-0 truncate font-medium" title={c.label}>{c.label}</span>
+                  {c.hint && <small className="min-w-0 flex-1 truncate">{c.hint}</small>}
                 </button>
               </div>
             )
@@ -492,7 +490,7 @@ export function CommandPalette() {
         </div>
         {/* The key legend macOS puts at the foot of a palette. Only where
             there is a keyboard: a phone has nothing to press. */}
-        <div className="hidden h-8 shrink-0 items-center gap-4 border-t hairline px-4 text-[10.5px] text-ink-500 sm:flex">
+        <div className="hidden h-10 shrink-0 items-center gap-4 border-t hairline px-4 text-xs text-ink-300 sm:flex">
           <span className="flex items-center gap-1">
             <Kbd>↑</Kbd>
             <Kbd>↓</Kbd>

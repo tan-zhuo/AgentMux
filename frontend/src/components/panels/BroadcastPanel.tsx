@@ -1,3 +1,4 @@
+import { ToolEmpty, ToolSearch } from './PanelParts'
 import clsx from 'clsx'
 import { Bot, CheckCircle2, Layers, Radio, XCircle } from 'lucide-react'
 import { useState } from 'react'
@@ -5,7 +6,7 @@ import { agents as agentApi, errText } from '../../lib/api'
 import type { BroadcastTarget, Receipt } from '../../lib/types'
 import { targetKey, useAppStore } from '../../store/useAppStore'
 import { useT } from '../../store/useI18n'
-import { Button, Empty, StatusDot, iconButtonClass, textareaClass } from '../ui'
+import { Button, StatusDot, textareaClass } from '../ui'
 
 /** Sends one instruction to many recipients and shows a receipt for each, so a
  *  fan-out is verifiable instead of hopeful. */
@@ -17,6 +18,7 @@ export function BroadcastPanel() {
   const toast = useAppStore((s) => s.toast)
   const t = useT()
 
+  const [query, setQuery] = useState('')
   const [message, setMessage] = useState('')
   const [execute, setExecute] = useState(true)
   const [sending, setSending] = useState(false)
@@ -67,7 +69,7 @@ export function BroadcastPanel() {
 
   async function send() {
     const text = message.trim()
-    if (!text || !targets.length) return
+    if (sending || !text || !targets.length) return
     setSending(true)
     setReceipts([])
     try {
@@ -77,7 +79,7 @@ export function BroadcastPanel() {
       if (failed)
         toast('warn', t('broadcast.someReceived', { n: rs.length - failed, total: rs.length }))
       else toast('ok', t('broadcast.allReceived', { n: rs.length }))
-      setMessage('')
+      if (failed < rs.length) setMessage('')
     } catch (e) {
       toast('error', errText(e))
     } finally {
@@ -85,147 +87,150 @@ export function BroadcastPanel() {
     }
   }
 
+  const agents = snapshot.agents.map((a) => ({ agentId: a.id, serverId: '', session: '' }))
+  const selected = new Set(targets.map(targetKey))
+  const choices = [
+    ...targets.filter((target) => !target.agentId || !agentById.has(target.agentId)),
+    ...agents,
+  ]
+  const matches = choices
+    .map((target) => ({ target, ...describe(target) }))
+    .filter((d) =>
+      [d.name, d.session, d.server].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
+    )
+
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between border-b hairline px-3 py-2">
-        <span className="flex items-center gap-1.5 text-[11px] font-semibold text-ink-300">
-          <Radio size={11} /> {t('panel.broadcast')}
-        </span>
-        {/* The count is a label, not a control. Giving it a pill made it a
-            short box sitting in a row of taller buttons, which is what read as
-            uneven — so it is plain text and the two real buttons match. */}
-        <div className="flex items-center gap-1.5">
-          <span
-            className={clsx(
-              'text-[10.5px] tabular-nums',
-              targets.length ? 'text-accent' : 'text-ink-500',
-            )}
-          >
+    <div className="am-columns">
+      <section className="am-surface am-stack">
+        <div className="am-toolbar">
+          <h3 className="am-heading">
+            <Bot size={18} />
+            {t('broadcast.recipients')}
+          </h3>
+          <span className="am-note text-accent tabular-nums">
             {t('broadcast.selected', { n: targets.length })}
           </span>
-          <Button
-            size="sm"
-            disabled={!snapshot.agents.length}
-            onClick={() =>
-              setTargets(snapshot.agents.map((a) => ({ agentId: a.id, serverId: '', session: '' })))
-            }
-          >
+        </div>
+        <div className="am-actions">
+          <Button disabled={sending || !agents.length} onClick={() => setTargets(agents)}>
             {t('broadcast.allAgents')}
           </Button>
-          <Button size="sm" disabled={!targets.length} onClick={() => setTargets([])}>
+          <Button
+            variant="subtle"
+            disabled={sending || !targets.length}
+            onClick={() => setTargets([])}
+          >
             {t('broadcast.none')}
           </Button>
         </div>
-      </div>
-
-      <div className="max-h-44 min-h-0 overflow-y-auto border-b hairline">
-        {targets.length === 0 ? (
-          <div className="px-3 py-3 text-[11px] leading-relaxed text-ink-500">
-            <p>{t('broadcast.empty')}</p>
-            <ul className="mt-1.5 space-y-1">
-              <li className="flex gap-2">
-                <Bot size={12} className="mt-px shrink-0" />
-                <span>{t('broadcast.empty.agents')}</span>
-              </li>
-              <li className="flex gap-2">
-                <Layers size={12} className="mt-px shrink-0" />
-                <span>{t('broadcast.empty.sessions')}</span>
-              </li>
-            </ul>
-          </div>
-        ) : (
-          targets.map((target) => {
-            const d = describe(target)
-            return (
-              <div
-                key={targetKey(target)}
-                title={`${d.server} · ${d.session}`}
-                className="flex items-center gap-2 px-3 py-1 text-[11px]"
-              >
-                {d.isAgent ? (
-                  <StatusDot status={d.status ?? 'unknown'} />
-                ) : (
-                  <Layers size={11} className="shrink-0 text-ink-500" />
-                )}
-                <span className="min-w-0 flex-1 truncate text-ink-200">{d.name}</span>
-                {d.server && (
-                  <span className="max-w-[40%] shrink-0 truncate text-ink-500">{d.server}</span>
-                )}
-                <button
-                  onClick={() => toggleTarget(target)}
-                  className={clsx(iconButtonClass, 'text-ink-600 hover:bg-ink-800 hover:text-danger')}
-                  title={t('broadcast.remove')}
-                >
-                  <XCircle size={12} />
-                </button>
-              </div>
-            )
-          })
+        {(query || choices.length > 5) && (
+          <ToolSearch value={query} change={setQuery} placeholder={t('files.search')} />
         )}
-      </div>
-
-      <div className="shrink-0 border-b hairline px-3 py-2">
-        <textarea
-          value={message}
-          onChange={(e) => setMessage(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send()
-          }}
-          rows={3}
-          placeholder={t('broadcast.placeholder')}
-          className={clsx(textareaClass, 'resize-none font-mono')}
-        />
-        <div className="mt-1.5 flex items-center justify-between">
-          <label className="flex items-center gap-1.5 text-[11px] text-ink-400">
-            <input
-              type="checkbox"
-              checked={execute}
-              onChange={(e) => setExecute(e.target.checked)}
-              className="h-3 w-3 accent-accent"
-            />
-            {t('broadcast.pressEnter')}
-          </label>
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={sending || !targets.length || !message.trim()}
-            onClick={() => void send()}
-          >
-            <Radio size={11} />{' '}
-            {sending
-              ? t('broadcast.sending')
-              : serverCount > 1
-                ? t('broadcast.sendAcross', { n: targets.length, servers: serverCount })
-                : t('broadcast.send', { n: targets.length })}
-          </Button>
-        </div>
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {receipts.length === 0 ? (
-          <Empty title={t('broadcast.noReceipts')} hint={t('broadcast.noReceipts.hint')} />
-        ) : (
-          <>
-            <p className="px-3 py-1.5 text-[11px] font-semibold text-ink-300">
-              {t('broadcast.receipts', { ok: okCount, total: receipts.length })}
-            </p>
-            {receipts.map((r, i) => (
-              <div key={`${r.agentId}-${r.agentName}-${i}`} className="flex items-start gap-2 px-3 py-1 text-[11px]">
-                {r.ok ? (
-                  <CheckCircle2 size={12} className="mt-0.5 shrink-0 text-ok" />
-                ) : (
-                  <XCircle size={12} className="mt-0.5 shrink-0 text-danger" />
-                )}
-                <span className="shrink-0 text-ink-200">{r.agentName || r.agentId}</span>
-                <span
-                  className={clsx('min-w-0 flex-1 truncate', r.ok ? 'text-ink-600' : 'text-danger')}
-                >
-                  {r.ok ? r.target : r.error}
+        <div className="am-select">
+          {matches.map(({ target, name, server, isAgent, status, session }) => (
+            <label key={targetKey(target)} className="am-link" title={`${server} · ${session}`}>
+              <input
+                type="checkbox"
+                disabled={sending}
+                checked={selected.has(targetKey(target))}
+                onChange={() => toggleTarget(target)}
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium">{name}</span>
+                <span className="am-note am-faint block truncate">
+                  {[server, isAgent && session].filter(Boolean).join(' · ')}
                 </span>
-              </div>
-            ))}
-          </>
-        )}
+              </span>
+              {isAgent ? <StatusDot status={status ?? 'unknown'} /> : <Layers size={16} />}
+            </label>
+          ))}
+          {!matches.length && (
+            <p className="am-faint">
+              {query ? t('files.search.noMatch', { q: query }) : t('broadcast.empty')}
+            </p>
+          )}
+        </div>
+        <p className="am-note am-faint">{t('broadcast.sessionsHint')}</p>
+      </section>
+
+      <div className="am-stack">
+        <section className="am-surface am-stack">
+          <h3 className="am-heading">
+            <Radio size={18} />
+            {t('broadcast.instruction')}
+          </h3>
+          <textarea
+            aria-label={t('broadcast.instruction')}
+            value={message}
+            disabled={sending}
+            onChange={(e) => setMessage(e.target.value)}
+            onKeyDown={(e) => {
+              if (!e.nativeEvent.isComposing && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault()
+                void send()
+              }
+            }}
+            rows={5}
+            placeholder={t('broadcast.placeholder')}
+            className={textareaClass}
+          />
+          <div className="am-toolbar">
+            <label className="am-option">
+              <input
+                type="checkbox"
+                checked={execute}
+                disabled={sending}
+                onChange={(e) => setExecute(e.target.checked)}
+              />
+              {t('broadcast.pressEnter')}
+            </label>
+            <Button
+              variant="primary"
+              disabled={sending || !targets.length || !message.trim()}
+              onClick={() => void send()}
+            >
+              <Radio size={16} />
+              {sending
+                ? t('broadcast.sending')
+                : serverCount > 1
+                  ? t('broadcast.sendAcross', { n: targets.length, servers: serverCount })
+                  : t('broadcast.send', { n: targets.length })}
+            </Button>
+          </div>
+        </section>
+        <section className="am-surface" aria-live="polite">
+          {receipts.length === 0 ? (
+            <ToolEmpty
+              icon={CheckCircle2}
+              title={sending ? t('broadcast.sending') : t('broadcast.noReceipts')}
+              hint={sending ? undefined : t('broadcast.noReceipts.hint')}
+            />
+          ) : (
+            <>
+              <h3 className="am-heading mb-3">
+                {t('broadcast.receipts', { ok: okCount, total: receipts.length })}
+              </h3>
+              {receipts.map((r, i) => (
+                <div
+                  key={`${r.agentId}-${r.agentName}-${i}`}
+                  className="am-record flex items-start gap-2"
+                >
+                  {r.ok ? (
+                    <CheckCircle2 size={16} className="mt-0.5 text-ok" />
+                  ) : (
+                    <XCircle size={16} className="mt-0.5 text-danger" />
+                  )}
+                  <div>
+                    <p>{r.agentName || r.agentId}</p>
+                    <p className={clsx('am-note', r.ok ? 'am-faint' : 'text-danger')}>
+                      {r.ok ? r.target : r.error}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </>
+          )}
+        </section>
       </div>
     </div>
   )

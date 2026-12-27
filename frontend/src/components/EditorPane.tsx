@@ -1,19 +1,34 @@
 import clsx from 'clsx'
-import { RotateCcw, Save } from 'lucide-react'
+import { FileCode2, FileWarning, FolderOpen, LoaderCircle, RotateCcw, Save } from 'lucide-react'
 import type * as Monaco from 'monaco-editor'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { errText, files as filesApi } from '../lib/api'
+import type { Theme } from '../lib/themes'
 import type { FileContent } from '../lib/types'
 import { useAppStore, type Tab } from '../store/useAppStore'
 import { confirmAction } from '../store/useConfirm'
 import { t as tr, useT } from '../store/useI18n'
 import { useTheme } from '../store/useTheme'
-import { Button, Empty } from './ui'
+import './fileViews.css'
 
 /** The lazily-loaded editor module. Monaco is four megabytes of JavaScript; it
  *  is fetched the first time a file is opened rather than at startup, so the
  *  app still comes up in a blink for people who never edit anything. */
 type EditorModule = typeof import('../lib/monaco')
+
+// Monaco paints its own surface. Read the pane's resolved ink ramp so that
+// it follows the workspace even when the terminal has a custom palette.
+function editorTheme(theme: Theme, host: HTMLElement) {
+  const style = getComputedStyle(host)
+  const colors = { ...theme.colors }
+  for (const key of Object.keys(colors) as (keyof typeof colors)[]) {
+    const value = style.getPropertyValue('--color-' + key).trim()
+    if (/^#[0-9a-f]{6}$/i.test(value)) colors[key] = value
+  }
+  colors['ink-600'] = colors['ink-500']
+  const terminal = { ...theme.terminal, blue: colors.accent, green: colors.ok, yellow: colors.warn }
+  return { ...theme, colors, terminal }
+}
 
 /**
  * A remote file open in the VS Code editor core.
@@ -35,6 +50,9 @@ export function EditorPane({ tab, active }: { tab: Tab; active: boolean }) {
    *  keystroke would mean copying the whole file out of the model to answer a
    *  yes/no question, which on a large file is felt as lag while typing. */
   const savedVersionRef = useRef(0)
+  const writing = useRef(false)
+  const browser = useAppStore(s => s.tabs.find(other =>
+    other.kind === 'files' && other.serverId === tab.serverId && other.workspaceId === tab.workspaceId)?.id)
 
   const theme = useTheme((s) => s.theme)
   const toast = useAppStore((s) => s.toast)
@@ -43,36 +61,40 @@ export function EditorPane({ tab, active }: { tab: Tab; active: boolean }) {
 
   const [mod, setMod] = useState<EditorModule | null>(null)
   const [file, setFile] = useState<FileContent | null>(null)
-  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  const [error, setError] = useState<string | null>(null)
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [reloading, setReloading] = useState(false)
   const [lines, setLines] = useState(0)
 
+  const ready = !!mod && !!file
   const path = tab.command ?? ''
   const name = baseName(path)
 
   const save = useCallback(async () => {
     const model = modelRef.current
     const saved = savedRef.current
-    if (!model || !saved) return
+    if (!model || !saved || writing.current || reloading || model.getAlternativeVersionId() === savedVersionRef.current) return
+    writing.current = true
     setSaving(true)
-    try {
-      const written = await filesApi.write(
-        tab.serverId,
-        saved.path,
-        model.getValue(),
-        saved.modTime,
-        saved.crlf,
-      )
+    const write = async (expected: number) => {
+      // The user can keep typing during the request. Only the version that
+      // was actually sent to the host becomes the new saved baseline.
+      const version = model.getAlternativeVersionId()
+      const written = await filesApi.write(tab.serverId, saved.path, model.getValue(), expected, saved.crlf)
+      if (modelRef.current !== model) return
       savedRef.current = written
-      savedVersionRef.current = model.getAlternativeVersionId()
-      // The status line follows the file on disk, which just changed size.
-      setFile((prev) =>
-        prev ? { ...prev, size: written.size, modTime: written.modTime, mode: written.mode } : prev,
-      )
-      setDirty(false)
+      savedVersionRef.current = version
+      setFile(written)
+      setDirty(model.getAlternativeVersionId() !== version)
+    }
+    try {
+      await write(saved.modTime)
+      if (modelRef.current !== model) return
       toast('ok', t('editor.saved', { name: baseName(saved.path) }))
     } catch (e) {
+      if (modelRef.current !== model) return
       const msg = errText(e)
       // A conflict is not a failure to write, it is a decision to make.
       if (!msg.includes('changed on the server')) {
@@ -87,118 +109,131 @@ export function EditorPane({ tab, active }: { tab: Tab; active: boolean }) {
         confirmLabel: t('editor.conflict.overwrite'),
         cancelLabel: t('editor.conflict.keepEditing'),
       })
-      if (!overwrite) return
+      if (!overwrite || modelRef.current !== model) return
       try {
         // modTime 0 skips the check on the way back down.
-        const forced = await filesApi.write(tab.serverId, saved.path, model.getValue(), 0, saved.crlf)
-        savedRef.current = forced
-        savedVersionRef.current = model.getAlternativeVersionId()
-        setFile((prev) =>
-          prev ? { ...prev, size: forced.size, modTime: forced.modTime, mode: forced.mode } : prev,
-        )
-        setDirty(false)
+        await write(0)
         toast('warn', t('editor.overwrote', { name: baseName(saved.path) }))
       } catch (e2) {
         toast('error', errText(e2))
       }
     } finally {
+      writing.current = false
       setSaving(false)
     }
-  }, [tab.serverId, toast, t])
+  }, [tab.serverId, toast, t, reloading])
 
   // The save closure changes as state does, so the keybinding reads it from a
   // ref rather than being torn down and rebuilt on every render.
   const saveRef = useRef(save)
   saveRef.current = save
 
+  // A retry starts a fresh initial open. Once mounted, the editor and its
+  // model live for this tab's lifetime. Saving, reloading and switching tabs
+  // never take the initialization path or replace an unsaved buffer.
   useEffect(() => {
+    if (!hostRef.current) return
+    const host = hostRef.current
     let cancelled = false
-    import('../lib/monaco')
-      .then((m) => !cancelled && setMod(m))
-      .catch((e) => !cancelled && setError(errText(e)))
-    return () => {
-      cancelled = true
-    }
-  }, [])
+    let observer: ResizeObserver | undefined
 
-  useEffect(() => {
-    let cancelled = false
-    filesApi
-      .read(tab.serverId, path)
-      .then((f) => !cancelled && setFile(f))
-      .catch((e) => !cancelled && setError(errText(e)))
-    return () => {
-      cancelled = true
-    }
-  }, [tab.serverId, path])
-
-  // Create the editor once both the module and the host element exist.
-  useEffect(() => {
-    if (!mod || !hostRef.current || editorRef.current) return
-    const { monaco } = mod
-    const editor = monaco.editor.create(hostRef.current, {
-      value: '',
-      language: 'plaintext',
-      theme: mod.defineTheme(theme),
-      automaticLayout: true,
-      fontFamily:
-        "'JetBrains Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
-      fontSize: 12.5,
-      lineHeight: 1.55,
-      minimap: { enabled: true, renderCharacters: false },
-      scrollBeyondLastLine: false,
-      renderWhitespace: 'selection',
-      smoothScrolling: true,
-      tabSize: 2,
-      detectIndentation: true,
-      bracketPairColorization: { enabled: true },
-      padding: { top: 8, bottom: 8 },
-      scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10 },
-    })
-    editorRef.current = editor
-
-    // Bound on the editor, not the document, so Ctrl+S only saves the file you
-    // are looking at and only while the caret is in it.
-    editor.addAction({
-      id: 'agentmux.save',
-      // Read once, when the editor is built: Monaco keeps its own copy of the
-      // action, and a language change re-labels it on the next open.
-      label: tr('editor.saveAction'),
-      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS],
-      run: () => void saveRef.current(),
-    })
-
-    return () => {
-      editor.dispose()
+    function dispose() {
+      observer?.disconnect()
+      editorRef.current?.dispose()
       modelRef.current?.dispose()
       editorRef.current = null
       modelRef.current = null
+      savedRef.current = null
+      // An exception in Monaco's constructor can leave partial markup.
+      host.replaceChildren()
     }
-    // theme is read once here; a later change goes through setTheme below.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mod])
 
-  // Attach the file once it and the editor are both ready.
-  useEffect(() => {
-    if (!mod || !file || !editorRef.current || modelRef.current) return
-    const { monaco } = mod
-    savedRef.current = file
-    const model = monaco.editor.createModel(file.content, mod.languageFor(file.path))
-    modelRef.current = model
-    editorRef.current.setModel(model)
-    savedVersionRef.current = model.getAlternativeVersionId()
-    setLines(model.getLineCount())
-    const sub = model.onDidChangeContent(() => {
-      // Undoing back to the saved state restores the saved version id, so this
-      // correctly reports "not dirty" again rather than staying stuck on.
-      setDirty(model.getAlternativeVersionId() !== savedVersionRef.current)
-      setLines(model.getLineCount())
-    })
-    return () => sub.dispose()
-  }, [mod, file])
+    async function open() {
+      if (cancelled) return
+      setFile(null)
+      setError(null)
+      setTabState(tab.id, { status: 'opening', error: undefined })
+      try {
+        const [module, initial] = await Promise.all([
+          import('../lib/monaco'),
+          filesApi.read(tab.serverId, path),
+        ])
+        if (cancelled) return
+        const { monaco } = module
+        const model = monaco.editor.createModel(initial.content, module.languageFor(initial.path))
+        modelRef.current = model
+        const editor = monaco.editor.create(host, {
+          model,
+          theme: module.defineTheme(editorTheme(useTheme.getState().theme, host)),
+          automaticLayout: true,
+          fontFamily:
+            "'JetBrains Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+          fontSize: host.closest('.phone-root') ? 16 : 14,
+          lineHeight: 22,
+          lineNumbersMinChars: 3,
+          minimap: { enabled: true, renderCharacters: false },
+          scrollBeyondLastLine: false,
+          renderWhitespace: 'selection',
+          smoothScrolling: true,
+          tabSize: 2,
+          detectIndentation: true,
+          bracketPairColorization: { enabled: true },
+          padding: { top: 8, bottom: 8 },
+          scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10 },
+        })
+        editorRef.current = editor
+        let narrow: boolean | undefined
+        observer = new ResizeObserver(([entry]) => {
+          const width = entry.contentRect.width
+          if (cancelled || !width || narrow === (width < 640)) return
+          narrow = width < 640
+          editor.updateOptions({
+            minimap: { enabled: !narrow },
+            wordWrap: narrow ? 'on' : 'off',
+            folding: !narrow,
+            glyphMargin: !narrow,
+          })
+        })
+        observer.observe(host)
+        editor.addAction({
+          id: 'agentmux.save',
+          label: tr('editor.saveAction'),
+          keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS],
+          run: () => void saveRef.current(),
+        })
+        savedRef.current = initial
+        savedVersionRef.current = model.getAlternativeVersionId()
+        // The model owns this listener until dispose(). Undoing back to the
+        // saved version restores the clean state, including after a retry.
+        model.onDidChangeContent(() => {
+          setDirty(model.getAlternativeVersionId() !== savedVersionRef.current)
+          setLines(model.getLineCount())
+        })
+        setLines(model.getLineCount())
+        setMod(module)
+        setFile(initial)
+        setTabState(tab.id, { status: 'open', error: undefined })
+      } catch (e) {
+        if (cancelled) return
+        dispose()
+        const message = errText(e)
+        setError(message)
+        setTabState(tab.id, { status: 'error', error: message })
+      }
+    }
+
+    // Skip requests for a tab removed in the same commit.
+    queueMicrotask(() => void open())
+    return () => {
+      cancelled = true
+      dispose()
+    }
+  }, [attempt, path, tab.id, tab.serverId, setTabState])
 
   useEffect(() => {
-    if (mod && editorRef.current) mod.monaco.editor.setTheme(mod.defineTheme(theme))
+    if (mod && editorRef.current && hostRef.current) {
+      mod.monaco.editor.setTheme(mod.defineTheme(editorTheme(theme, hostRef.current)))
+    }
   }, [mod, theme])
 
   // Background tabs stay in the DOM at full size, just hidden, so Monaco's
@@ -206,10 +241,10 @@ export function EditorPane({ tab, active }: { tab: Tab; active: boolean }) {
   // front covers the case where the window was resized while this tab was
   // behind another one.
   useEffect(() => {
-    if (!active || !editorRef.current) return
+    if (!active || !ready || !editorRef.current) return
     editorRef.current.layout()
-    editorRef.current.focus()
-  }, [active, mod, file])
+    if (!hostRef.current?.closest('.phone-root')) editorRef.current.focus()
+  }, [active, ready])
 
   // The tab title carries the dirty mark, so an unsaved file is visible even
   // when its tab is in the background — and the flag lets closeTab ask before
@@ -228,63 +263,76 @@ export function EditorPane({ tab, active }: { tab: Tab; active: boolean }) {
       })
       if (!ok) return
     }
+    const model = modelRef.current
+    if (!model || writing.current || reloading) return
+    setReloading(true)
+    editorRef.current?.updateOptions({ readOnly: true })
     try {
       const fresh = await filesApi.read(tab.serverId, path)
+      if (model !== modelRef.current) return
       savedRef.current = fresh
-      modelRef.current?.setValue(fresh.content)
-      savedVersionRef.current = modelRef.current?.getAlternativeVersionId() ?? 0
+      model.setValue(fresh.content)
+      savedVersionRef.current = model.getAlternativeVersionId()
       setFile(fresh)
       setDirty(false)
     } catch (e) {
       toast('error', errText(e))
+    } finally {
+      editorRef.current?.updateOptions({ readOnly: false })
+      setReloading(false)
     }
   }
 
-  if (error) {
-    return (
-      <div className="flex h-full w-full flex-col bg-ink-950">
-        <Empty title={t('editor.cannotOpen', { name })} hint={error} />
-      </div>
-    )
-  }
-
-  const ready = !!mod && !!file
-
   return (
-    <div className="flex h-full w-full flex-col bg-ink-950">
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b hairline bg-ink-900 px-2.5">
-        <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-300" title={path}>
-          {path}
-          {dirty && <span className="ml-1.5 text-warn">●</span>}
-        </span>
-        {ready && (
-          <span className="hidden shrink-0 text-[10.5px] text-ink-600 lg:block">
-            {mod.languageFor(path)} · {t('editor.lines', { n: lines })} · {file.mode}
-            {file.crlf && ' · CRLF'}
-          </span>
-        )}
-        <Button size="sm" onClick={() => void reload()} title={t('editor.reload.title')}>
-          <RotateCcw size={11} /> {t('editor.reload')}
-        </Button>
-        <Button
-          size="sm"
-          variant="primary"
-          disabled={!dirty || saving}
-          onClick={() => void save()}
-          title={t('editor.save.title')}
-        >
-          <Save size={11} /> {saving ? t('common.saving') : t('common.save')}
-        </Button>
+    <div className="fv-view fv-editor">
+      <div className="fv-titlebar">
+        {browser ? (
+          <button className="fv-icon fv-folder" title={t('phone.files')} aria-label={t('phone.files')}
+            onClick={() => useAppStore.getState().setActiveTab(browser)}><FolderOpen size={19} /></button>
+        ) : <span className="fv-glyph" data-kind="source"><FileCode2 size={18} /></span>}
+        <div className="fv-name">
+          <strong className="truncate">{dirty && <span className="fv-warning">● </span>}{name}</strong>
+          <small className="truncate" title={path}>{path}</small>
+        </div>
+        {ready && <>
+          <button className="fv-btn fv-reload" disabled={saving || reloading} onClick={() => void reload()}
+            aria-label={t('editor.reload')} title={t('editor.reload.title')}>
+            <RotateCcw size={16} className={reloading ? 'animate-spin' : undefined} /><span>{t('editor.reload')}</span>
+          </button>
+          <button className="fv-btn fv-primary" disabled={!dirty || saving || reloading}
+            onClick={() => void save()} title={t('editor.save.title')}>
+            <Save size={16} /> {saving ? t('common.saving') : t('common.save')}
+          </button>
+        </>}
       </div>
-
       <div className="relative min-h-0 flex-1">
         <div ref={hostRef} className={clsx('h-full w-full', !ready && 'invisible')} />
-        {!ready && (
-          <div className="absolute inset-0 flex items-center justify-center text-[11px] text-ink-500">
-            {t('editor.opening', { name })}
-          </div>
-        )}
+        {!ready && <div className="fv-editor-placeholder">
+          {error !== null ? (
+            <section>
+              <div role="alert">
+                <FileWarning size={27} aria-hidden />
+                <strong>{t('editor.cannotOpen', { name })}</strong>
+                {error && <p>{error}</p>}
+              </div>
+              <button className="fv-btn fv-primary" onClick={() => setAttempt(n => n + 1)}>
+                <RotateCcw size={16} /> {t('common.retry')}
+              </button>
+            </section>
+          ) : (
+            <section role="status">
+              <LoaderCircle className="animate-spin" size={25} aria-hidden />
+              <span>{t('editor.opening', { name })}</span>
+            </section>
+          )}
+        </div>}
       </div>
+      {ready && <footer className="fv-editor-info">
+        <span className="min-w-0 flex-1 truncate">{mod.languageFor(path)}</span>
+        <span>{t('editor.lines', { n: lines })}</span>
+        <span>{file.crlf ? 'CRLF' : 'LF'}</span>
+        <code>{file.mode}</code>
+      </footer>}
     </div>
   )
 }
