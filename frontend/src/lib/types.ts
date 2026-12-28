@@ -99,6 +99,8 @@ export type AgentActivity = 'working' | 'input' | 'quiet' | ''
 export type AgentAttention = 'input' | 'done' | ''
 
 export interface Agent {
+  employeeNo: number
+  archived: boolean
   id: string
   workspaceId: string
   name: string

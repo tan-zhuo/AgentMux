@@ -10,11 +10,12 @@ import type { OrchConfig } from '../lib/types'
 import { ORCH_CONFIG_CHANGED, changeOrchestration, confirmExecution, confirmStop } from '../lib/teamControl'
 import { cliName, type Task } from '../lib/overview'
 import {
-  assignmentsFor, canPlan, eligible, hasReview, initialTeam, reuseTeam,
+  assignmentsFor, attemptExchanges, canPlan, eligible, hasReview, initialTeam, reuseTeam, workflowFailure, type Attempt,
   type Assignment, type AssignmentDrafts, type TaskStatus, type TeamInfo, type TeamRequest,
   type TeamRun, type TeamStatus,
 } from '../lib/team'
-import { useFmt, useT } from '../store/useI18n'
+import { handoffText } from './rooms/handoffText'
+import { useFmt, useI18n, useT } from '../store/useI18n'
 import { Button, textareaClass } from './ui'
 import { CliMark } from './desktop/CliMark'
 import { TeamPower, RunNotice } from './desktop/TeamControls'
@@ -88,6 +89,24 @@ function Patch({ run, number }: { run: TeamRun; number: number }) {
   )
 }
 
+function HandoffReport({ run, attempt }: { run: TeamRun; attempt: Attempt }) {
+  const t = useT()
+  const repair = attempt.repair
+  const tx = handoffText(useI18n(s => s.lang))
+  const member = (n: number) => '#' + n + ' ' + run.tasks[n - 1]?.agentName
+  return <>
+    {attempt.dialogue?.map(turn => <div className="tm-questions" key={turn.atMs}>
+      <h4>{member(turn.from)} → {member(turn.to)} · {tx(turn.kind)} · {tx('round', turn.round)}</h4>
+      <p>{turn.text}</p>
+    </div>)}
+    {attemptExchanges(attempt).map((turn, i) => <div className="tm-questions" key={i}>
+      <h4>{t('room.wQuestion', { name: run.tasks[turn.step - 1].agentName })} · {t('room.wQuestionIndex', { n: i + 1 })}</h4>
+      <p>{turn.question}</p><p>{turn.answer || t(attempt.status === 'running' ? 'room.wWait' : 'room.wNoReply')}</p>
+    </div>)}
+    {repair && <h4 className="text-warn">{t('room.wRepairTo', { n: repair.round })} #{repair.step} {run.tasks[repair.step - 1].agentName}</h4>}
+  </>
+}
+
 function TaskReport({ run, index, act, busy }: { run: TeamRun; index: number; act: Action; busy: boolean }) {
   const t = useT()
   const fmt = useFmt()
@@ -105,15 +124,17 @@ function TaskReport({ run, index, act, busy }: { run: TeamRun; index: number; ac
         {!!task.startedAt && <span><Clock size={14} />{fmt.time(task.startedAt)}{task.endedAt ? ' – ' + fmt.time(task.endedAt) : ''}</span>}
       </div>
       <div className="tm-brief">
+        {run.workflow && <h4>#{index + 1} {run.workflow.steps[index].name} · {run.workflow.name}</h4>}
         <h4>{t('team.instruction')}</h4>
         <p>{task.instruction}</p>
+        <HandoffReport run={run} attempt={task}/>
         {task.feedback && <><h4>{t('team.feedback')}</h4><p>{task.feedback}</p></>}
       </div>
       {task.result && <section className="tm-output">
         <h4><FileText size={17} />{t('team.result')}</h4>
         <p>{task.result}</p>
       </section>}
-      {task.error && <p role="alert" className="tm-failure">{task.error}</p>}
+      {task.error && <p role="alert" className="tm-failure">{workflowFailure(task.error, t)}</p>}
       {task.status === 'blocked' && <p className="tm-failure">{t('flow.blocked', {
         tasks: task.dependsOn.filter(n => run.tasks[n - 1]?.status !== 'done').map(n => '#' + n).join(', '),
       })}</p>}
@@ -123,9 +144,11 @@ function TaskReport({ run, index, act, busy }: { run: TeamRun; index: number; ac
       {task.patchBytes > 0 && <Patch key={'patch-' + task.attempt} run={run} number={index + 1} />}
       {task.previous?.map((a, i) => (
         <details key={i} className="tm-fold">
-          <summary><History size={17} />{t('team.attempt', { n: i + 1 })}<ChevronRight size={17} /></summary>
+          <summary><History size={17} />{t('team.attempt', { n: a.attempt || i + 1 })}
+            {a.repair && <small>{t('room.wReturned')}</small>}<ChevronRight size={17} /></summary>
+          <HandoffReport run={run} attempt={a}/>
           {a.result && <p>{a.result}</p>}
-          {a.error && <p className="tm-failure">{a.error}</p>}
+          {a.error && !a.repair && <p className="tm-failure">{workflowFailure(a.error, t)}</p>}
           {a.worktree && <code>{a.worktree}</code>}
         </details>
       ))}
@@ -187,17 +210,18 @@ function Detail({ run, act, busy, enabled, copy, enable, scroll, assignments, se
   const done = run.tasks.filter((a) => a.status === 'done').length
   const final = hasReview(run.mode, run.tasks) ? run.tasks.at(-1) : undefined
   const coordinator = run.tasks.find((a) => a.agentId === run.planner)
-  const hint = draft ? t(!enabled ? 'team.disabled' : incomplete ? 'team.desktopInstructions' : 'team.desktopCheck')
+  const replied = run.chat && run.status === 'accepted'
+  const hint = replied ? t('room.replied') : draft ? t(!enabled ? 'team.disabled' : incomplete ? 'team.desktopInstructions' : 'team.desktopCheck')
     : run.status === 'running' ? t('team.cancelHint') : run.status === 'review' ? t('team.reviewHintDone') : t(`team.${run.status}`)
   return (
     <>
       <div ref={scroll} className="dt-scroll dt-results">
-        <Steps current={draft ? 1 : ['review', 'accepted'].includes(run.status) ? 3 : 2} edit={draft && !busy ? copy : undefined} />
+        {!run.chat && <Steps current={draft ? 1 : ['review', 'accepted'].includes(run.status) ? 3 : 2} edit={draft && !busy ? copy : undefined} />}
         <div className="dt-grid">
           <div className="dt-left">
             <div className="dt-line">
               <h2>{t('team.goal')}</h2>
-              <Status status={run.status} />
+              {replied ? <span className="text-ok">{t('room.replied')}</span> : <Status status={run.status} />}
             </div>
             <p className="dt-request">{run.goal}</p>
             <div className="dt-line">
@@ -208,7 +232,7 @@ function Detail({ run, act, busy, enabled, copy, enable, scroll, assignments, se
               const edit = assignments[i]
               const update = (patch: Partial<Assignment>) => setAssignments(assignments.map((a, j) => i === j ? { ...a, ...patch } : a))
               return (
-                <article className="dt-task" key={task.agentId} tabIndex={-1} ref={el => { rows.current[i] = el }}>
+                <article className="dt-task" key={task.stage ?? task.agentId} tabIndex={-1} ref={el => { rows.current[i] = el }}>
                   <div className="flex items-center gap-3">
                     <CliMark cli={task.cli} />
                     <div className="min-w-0 flex-1">
@@ -227,7 +251,7 @@ function Detail({ run, act, busy, enabled, copy, enable, scroll, assignments, se
                         {run.tasks.slice(0, i).map((dep, j) => {
                           const on = edit.dependsOn.includes(j + 1)
                           return (
-                            <button key={dep.agentId} className="team-dep" title={dep.agentName} aria-pressed={on}
+                            <button key={dep.stage ?? dep.agentId} className="team-dep" title={dep.agentName} aria-pressed={on}
                               onClick={() => update({ dependsOn: on ? edit.dependsOn.filter((v) => v !== j + 1) : [...edit.dependsOn, j + 1] })}>
                               {on && <Check size={13} />}#{j + 1}
                             </button>
@@ -254,7 +278,7 @@ function Detail({ run, act, busy, enabled, copy, enable, scroll, assignments, se
             <h2>{t(draft ? 'team.preview' : 'team.summary')}</h2>
             {draft && <p>{t('team.approveHint')}</p>}
             {run.tasks.map((a, i) =>
-              <button className="dt-progress" key={a.agentId} onClick={() => {
+              <button className="dt-progress" key={a.stage ?? a.agentId} onClick={() => {
                 const row = rows.current[i]
                 if (!row) return
                 row.scrollIntoView({ block: 'start' })
@@ -492,7 +516,7 @@ export function TeamCenter({ tasks, linked, projectId, agentId, onProject, activ
             onChange={(e) => { const id = e.target.value; if (id) act(() => teams.get(id)) }}>
             <option disabled value="">{t(history.length ? 'team.history' : 'team.empty')}</option>
             {history.map((r) => (
-              <option key={r.id} value={r.id}>{t(`team.${r.status}`)} · {r.goal.slice(0, 48)} · {fmt.dateTime(r.updatedAt / 1000)}</option>
+              <option key={r.id} value={r.id}>{r.chat && t('room.talk') + ' · '}{t(`team.${r.status}`)} · {r.goal.slice(0, 48)} · {fmt.dateTime(r.updatedAt / 1000)}</option>
             ))}
           </select>
         </label>

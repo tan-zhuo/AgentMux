@@ -1,0 +1,184 @@
+.emp-card {
+  --emp-pad: 22px;
+  container: employee / inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--am-size);
+  color: var(--am-text);
+  line-height: 1.5;
+}
+.emp-card svg { flex: none; }
+.emp-card button { cursor: pointer; }
+.emp-card button:focus-visible { outline: 2px solid var(--am-accent); outline-offset: -2px; }
+.emp-head, .emp-tools, .emp-edit, .emp-close, .emp-actions, .emp-actions button, .emp-manager, .emp-row {
+  display: flex;
+  align-items: center;
+}
+.emp-head {
+  --presence: var(--am-muted);
+  gap: 16px;
+  padding: 13px var(--emp-pad);
+  flex: none;
+  background: radial-gradient(ellipse at 9% 0%, var(--am-tint), transparent 90%),
+    linear-gradient(180deg, color-mix(in srgb, var(--am-accent) 5%, transparent), transparent);
+}
+.emp-head[data-presence=active] { --presence: var(--am-ok); }
+.emp-head[data-presence=member] .emp-status { --presence: var(--am-accent); }
+.emp-head[data-presence=member] .emp-photo::after { display: none; }
+.emp-photo { display: flex; position: relative; flex: none; }
+.emp-card .rw-avatar { border-radius: 50%; }
+.emp-photo .rw-avatar { box-shadow: 0 0 0 3px var(--am-surface), 0 5px 13px #172e5a21; }
+.emp-photo::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 1px auto;
+  width: 17px;
+  height: 17px;
+  border: 3px solid var(--am-surface);
+  border-radius: 50%;
+  background: var(--presence);
+}
+.emp-identity {
+  display: grid;
+  grid-template-columns: minmax(0, auto) auto;
+  flex: 1;
+  justify-content: start;
+  align-items: center;
+  min-width: 0;
+  gap: 4px 9px;
+}
+.emp-identity h2, .emp-identity p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.emp-card .emp-identity h2 { color: var(--am-fg); font-size: 21px; font-weight: 670; letter-spacing: -.02em; }
+.emp-identity p { grid-column: 1 / -1; }
+.emp-status {
+  white-space: nowrap;
+  color: var(--presence);
+  background: color-mix(in srgb, var(--presence) 10%, var(--am-surface));
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 560;
+  padding: 2px 7px;
+}
+.emp-tools { flex-direction: column; align-items: flex-end; flex: none; }
+.emp-close, .emp-edit {
+  justify-content: center;
+  gap: 6px;
+  border-radius: var(--am-radius);
+  min-height: var(--am-hit);
+  color: var(--am-muted);
+}
+.emp-close { width: var(--am-hit); margin-right: -7px; }
+.emp-edit { font-size: 13px; color: var(--am-accent); padding: 0 6px; margin-right: -6px; }
+.emp-scroll {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-inline: var(--emp-pad);
+  user-select: text;
+}
+.emp-scroll > dl { padding-block: 12px 17px; }
+.emp-scroll section { border-top: 1px solid var(--am-line); padding-block: 15px 17px; }
+.emp-scroll h3 { margin-bottom: 10px; font-size: 15px; font-weight: 640; color: var(--am-fg); }
+.emp-fields {
+  display: grid;
+  grid-template-columns: fit-content(38%) minmax(0, 1fr);
+  gap: 9px 22px;
+}
+.emp-fields dt, .emp-muted, .emp-count { color: var(--am-muted); font-size: 13px; }
+.emp-fields dt { min-width: 4em; padding-top: 1px; }
+.emp-manager { gap: 7px; }
+.emp-duty { white-space: pre-wrap; }
+.emp-fields code { display: block; font-size: 12px; color: var(--am-muted); margin-top: 2px; }
+.emp-row {
+  gap: 10px;
+  margin-inline: -7px;
+  width: calc(100% + 14px);
+  border-radius: var(--am-radius);
+  min-height: max(40px, var(--am-hit));
+  text-align: left;
+  padding: 5px 7px;
+}
+.emp-symbol {
+  --symbol: var(--am-accent);
+  width: 27px;
+  height: 27px;
+  flex: none;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  color: var(--symbol);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.emp-symbol[data-resource=department] { --symbol: var(--am-ok); }
+.emp-symbol[data-resource=skills] { --symbol: var(--am-warn); }
+.emp-symbol[data-resource=memory] { --symbol: color-mix(in srgb, #9761fd 70%, var(--am-fg)); }
+.emp-count { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; }
+.emp-empty { padding-right: 32px; }
+.emp-row > svg { color: var(--am-muted); }
+.emp-row[aria-expanded=true] > svg { transform: rotate(90deg); }
+.emp-titles {
+  margin: 0 0 5px 13px;
+  padding: 3px 8px 3px 23px;
+  font-size: 13px;
+  border-left: 1px solid var(--am-line);
+}
+.emp-titles li { padding-block: 3px; }
+.emp-titles button { color: var(--am-accent); margin-left: 10px; min-height: var(--am-hit); }
+.emp-actions {
+  flex: none;
+  gap: 10px;
+  padding: 14px var(--emp-pad) 16px;
+  border-top: 1px solid var(--am-line);
+}
+.emp-actions button {
+  gap: 7px;
+  flex: 1;
+  justify-content: center;
+  min-width: 0;
+  min-height: max(41px, var(--am-hit));
+  padding: 6px;
+  border-radius: var(--am-radius);
+  border: 1px solid var(--am-line);
+  font-weight: 560;
+}
+.emp-actions .emp-chat { color: white; background: var(--am-primary); border-color: transparent; }
+@media (hover: hover) {
+  .emp-close:hover, .emp-edit:hover, .emp-actions button:not(.emp-chat):hover, button.emp-row:hover {
+    background-color: color-mix(in srgb, var(--am-fg) 6%, transparent);
+  }
+  .emp-chat:hover { filter: brightness(1.08); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .emp-row > svg { transition: transform .14s ease-out; }
+  .emp-card button { transition: background-color .15s, filter .15s; }
+}
+@container employee (max-width: 385px) {
+  .emp-head, .emp-scroll, .emp-actions { --emp-pad: 16px; }
+  .emp-head { gap: 12px; padding-block: 7px; }
+  .emp-edit { margin-right: -7px; width: var(--am-hit); padding: 0; }
+  .emp-edit span { display: none; }
+  .emp-edit svg { width: 17px; height: 17px; }
+  .emp-fields { column-gap: 14px; }
+  .emp-actions { gap: 8px; padding-block: 12px; font-size: 13px; align-items: stretch; }
+}
+@container employee (max-width: 350px) {
+  .emp-identity { grid-template-columns: minmax(0, 1fr); row-gap: 3px; }
+  .emp-status { grid-row: 3; justify-self: start; }
+  .emp-identity p { font-size: 13px; }
+}
+@container employee (max-width: 320px) {
+  .emp-actions svg { display: none; }
+  .emp-row { gap: 6px; }
+  .emp-empty { padding-right: 28px; }
+  .emp-count { font-size: 12px; }
+}
+@media (max-height: 430px) {
+  .emp-head { padding-block: 4px; }
+  .emp-tools { flex-direction: row-reverse; align-items: center; gap: 6px; }
+  .emp-edit span { display: none; }
+  .emp-edit { width: var(--am-hit); }
+  .emp-actions { padding-block: 6px; }
+}

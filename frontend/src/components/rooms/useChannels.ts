@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { errText, on, rooms, teams } from '../../lib/api'
+import { errText, on, rooms, teams, type RoomPreview } from '../../lib/api'
 import { combineMessages, emptyDirectory, type RoomDirectory, type RoomMessage } from '../../lib/rooms'
-import type { TeamRun, TeamStatus } from '../../lib/team'
+import type { TeamRun } from '../../lib/team'
 
 export type Edit = { view: 'people' | 'group' | 'member' | 'department'; id: string }
 export type Channels = ReturnType<typeof useChannels>
 
-// Show the latest active or actionable run for each room on the rail and
-// mobile switcher. Only summaries are needed outside the open conversation.
-function useRoomStatuses(active: boolean) {
-  const [statuses, setStatuses] = useState(new Map<string, TeamStatus>())
+// Fetch all snippets in a single request. Coalesce bursts when several agents
+// finish together, and refresh after reconnecting even when the room is closed.
+function useRoomPreviews(active: boolean) {
+  const [previews, setPreviews] = useState(new Map<string, RoomPreview>())
   useEffect(() => {
     let live = true
     let sequence = 0
@@ -17,38 +17,37 @@ function useRoomStatuses(active: boolean) {
     async function load() {
       const version = ++sequence
       try {
-        const latest = new Map<string, TeamStatus>()
-        for (const run of await teams.list()) {
-          if (run.roomId && !latest.has(run.roomId) && ['running', 'failed', 'review', 'draft'].includes(run.status)) {
-            latest.set(run.roomId, run.status)
-          }
-        }
-        if (live && version === sequence) setStatuses(latest)
+        const latest = await rooms.previews()
+        if (live && version === sequence) setPreviews(new Map(latest.map(item => [item.roomId, item])))
       } catch {
-        if (live && version === sequence) setStatuses(new Map())
+        if (live && version === sequence) setPreviews(new Map())
       }
     }
     const refresh = () => {
       clearTimeout(timer)
-      timer = window.setTimeout(load, 180)
+      timer = window.setTimeout(load, 160)
     }
-    if (active) refresh()
-    const stop = on('team:changed', refresh)
+    void load()
+    const offTeam = on('team:changed', refresh)
+    const offRoom = on('rooms:changed', refresh)
+    const poll = active ? window.setInterval(refresh, 60000) : undefined
     window.addEventListener('agentmux:stream-resumed', refresh)
     window.addEventListener('focus', refresh)
     return () => {
       live = false
       clearTimeout(timer)
-      stop()
+      clearInterval(poll)
+      offRoom()
+      offTeam()
       window.removeEventListener('agentmux:stream-resumed', refresh)
       window.removeEventListener('focus', refresh)
     }
   }, [active])
-  return statuses
+  return previews
 }
 
 export function useChannels(active: boolean) {
-  const statuses = useRoomStatuses(active)
+  const previews = useRoomPreviews(active)
   const [directory, setDirectory] = useState(emptyDirectory)
   const [loaded, ready] = useState(false)
   const [error, setError] = useState('')
@@ -95,7 +94,7 @@ export function useChannels(active: boolean) {
     const selected = roomId || id
     pick(value.groups.some(g => g.id === selected) ? selected : 'all')
   }
-  return { id, directory, statuses, loaded, error, edit, pick, setEdit, save, linked, link, retry: () => refresh(v => v + 1) }
+  return { id, directory, previews, loaded, error, edit, pick, setEdit, save, linked, link, retry: () => refresh(v => v + 1) }
 }
 
 // Fetch messages at the channel boundary, and fetch each linked report only
@@ -109,6 +108,8 @@ export function useRoomFeed(id: string, active: boolean) {
   const [paging, setPaging] = useState(false)
   const [stamp, stampAt] = useState(0)
   const [reload, refresh] = useState(0)
+  // This ref lives for the room, across the progress and chat tab remounts.
+  const jumpTarget = useRef('')
   const pending = useRef(new Set<string>())
   const cache = useRef(new Map<string, TeamRun>())
   const receive = useCallback((run: TeamRun) => {
@@ -130,6 +131,7 @@ export function useRoomFeed(id: string, active: boolean) {
       await Promise.all(ids.slice(start, start + 4).map(lookup))
     }
   }, [id, lookup])
+  const oldest = useRef(0)
   const newest = useRef(0)
   const more = async () => {
     if (paging || !messages.length) return
@@ -137,6 +139,7 @@ export function useRoomFeed(id: string, active: boolean) {
     try {
       const rows = await rooms.messages(id, messages[0].id)
       await merge(rows)
+      if (rows.length) oldest.current = rows[0].id
       setOlder(rows.length === 50)
     } catch (e) { setError(errText(e)) }
     finally { setPaging(false) }
@@ -146,6 +149,7 @@ export function useRoomFeed(id: string, active: boolean) {
     let live = true
     let reading = false
     let queued = false
+    let recover = true
     let timer: number
     const load = async () => {
       if (!live) return
@@ -156,15 +160,18 @@ export function useRoomFeed(id: string, active: boolean) {
         const rows = await rooms.messages(id)
         if (!live) return
         if (!newest.current) setOlder(rows.length === 50)
-        // Fill a gap if more than one page arrived while disconnected.
+        // On reconnect, also recover missed reactions on loaded older pages.
+        const until = recover ? oldest.current : newest.current
+        recover = false
         let page = rows
-        while (newest.current && page.length === 50 && page[0].id > newest.current) {
+        while (until && page.length === 50 && page[0].id > until) {
           page = await rooms.messages(id, page[0].id)
           if (!live) return
           rows.unshift(...page)
         }
         const recent = new Set(rows.map(row => row.runId))
         await merge(rows)
+        if (!oldest.current && rows.length) oldest.current = rows[0].id
         if (rows.length) newest.current = rows[rows.length - 1].id
         // Events for an older, paged-in run can arrive while reading the
         // latest page. Keep the pending flag until its lookup succeeds.
@@ -181,6 +188,7 @@ export function useRoomFeed(id: string, active: boolean) {
           setError('')
         }
       } catch (e) {
+        recover = true
         if (live) setError(errText(e))
       } finally {
         reading = false
@@ -194,22 +202,30 @@ export function useRoomFeed(id: string, active: boolean) {
     }
     void load()
     const off = on<string>('rooms:changed', key => { if (key === id) void load() })
+    const offReaction = on<{ roomId: string; messageId: number }>('rooms:reaction', ({ roomId, messageId }) => {
+      if (roomId !== id || !oldest.current || messageId < oldest.current || messageId > newest.current) return
+      void rooms.message(id, messageId).then(row => {
+        if (live) setMessages(old => combineMessages(old, [row], id))
+      }).catch(() => { if (live) { recover = true; void load() } })
+    })
     const offTeam = on<string>('team:changed', key => {
       if (cache.current.has(key) || reading) {
         if (cache.current.has(key)) pending.current.add(key)
         void load()
       }
     })
-    window.addEventListener('agentmux:stream-resumed', load)
-    window.addEventListener('focus', load)
+    const resume = () => { recover = true; void load() }
+    window.addEventListener('agentmux:stream-resumed', resume)
+    window.addEventListener('focus', resume)
     return () => {
       live = false
       clearTimeout(timer)
       off()
       offTeam()
-      window.removeEventListener('agentmux:stream-resumed', load)
-      window.removeEventListener('focus', load)
+      offReaction()
+      window.removeEventListener('agentmux:stream-resumed', resume)
+      window.removeEventListener('focus', resume)
     }
   }, [id, active, lookup, merge, reload])
-  return { messages, runs, error, stamp, loading, older, more, paging, receive, merge, refresh: () => refresh(n => n + 1) }
+  return { messages, runs, error, stamp, loading, older, more, paging, receive, merge, jumpTarget, refresh: () => refresh(n => n + 1) }
 }

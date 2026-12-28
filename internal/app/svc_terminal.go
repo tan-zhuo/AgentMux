@@ -132,6 +132,8 @@ func (t *TerminalService) attachSession(serverID, session string, cols, rows int
 // AttachAgent attaches to the tmux session backing an agent, creating it first
 // if the session vanished.
 func (t *TerminalService) AttachAgent(agentID string, cols, rows int) (sshx.ShellInfo, error) {
+	t.core.staffMu.RLock()
+	defer t.core.staffMu.RUnlock()
 	ag, err := t.core.Store.GetAgent(agentID)
 	if err != nil {
 		return sshx.ShellInfo{}, err

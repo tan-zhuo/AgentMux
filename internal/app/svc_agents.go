@@ -1,6 +1,7 @@
 package app
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"path"
@@ -54,6 +55,12 @@ func (a *AgentService) Store() *store.Store { return a.core.Store }
 // the agentmux/{project}/{agent} convention, and a session still carrying that
 // convention follows the agent when it is renamed — see sessionAfterRename.
 func (a *AgentService) Save(ag store.Agent) (store.Agent, error) {
+	a.core.staffMu.Lock()
+	defer a.core.staffMu.Unlock()
+	// Do this before sessionAfterRename, which may change live tmux state.
+	if err := a.checkEmployeeName(ag); err != nil {
+		return store.Agent{}, err
+	}
 	if strings.TrimSpace(ag.TmuxSession) == "" {
 		projectName, err := a.projectNameFor(ag.WorkspaceID)
 		if err != nil {
@@ -76,6 +83,11 @@ func (a *AgentService) Save(ag store.Agent) (store.Agent, error) {
 // Delete removes an agent definition. The remote tmux session is left running
 // on purpose — deleting a row in the desktop app must never kill remote work.
 func (a *AgentService) Delete(id string) error {
+	a.core.staffMu.Lock()
+	defer a.core.staffMu.Unlock()
+	if _, err := a.core.Store.GetAgent(id); errors.Is(err, store.ErrArchived) {
+		return err
+	}
 	if err := a.core.Store.DeleteAgent(id); err != nil {
 		return err
 	}
@@ -200,6 +212,8 @@ type StartResult struct {
 // Start ensures the agent's tmux session exists and launches its command in it.
 // Starting an already-running agent is a no-op rather than a double launch.
 func (a *AgentService) Start(agentID string) (StartResult, error) {
+	a.core.staffMu.RLock()
+	defer a.core.staffMu.RUnlock()
 	ag, ws, err := a.resolve(agentID)
 	if err != nil {
 		return StartResult{AgentID: agentID, Error: err.Error()}, err
@@ -587,12 +601,25 @@ func (a *AgentService) LaunchInDirRequest(serverID, dir, command, requestID stri
 
 	a.core.launchMu.Lock()
 	defer a.core.launchMu.Unlock()
+	a.core.staffMu.RLock()
+	defer a.core.staffMu.RUnlock()
+	name := base + " · " + cli + " · " + requestID[len(requestID)-8:]
+	if _, err := a.core.Store.QuickLaunch(requestID); errors.Is(err, sql.ErrNoRows) {
+		if err := a.checkEmployeeName(store.Agent{Name: name}); err != nil {
+			return QuickLaunch{}, err
+		}
+	} else if err != nil {
+		return QuickLaunch{}, err
+	}
 	rec, err := a.core.Store.PrepareQuickLaunch(store.QuickLaunchRecord{
 		RequestID: requestID, ServerID: serverID, Dir: dir, Command: command,
-		Name:    base + " · " + cli + " · " + requestID[len(requestID)-8:],
+		Name:    name,
 		Session: "agentmux/" + Slug(base) + "-" + requestID,
 	}, base)
 	if err != nil {
+		return QuickLaunch{}, err
+	}
+	if _, err := a.core.Store.GetAgent(rec.AgentID); err != nil {
 		return QuickLaunch{}, err
 	}
 	defer a.publish()

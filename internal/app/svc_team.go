@@ -16,8 +16,9 @@ import (
 )
 
 type TeamMember struct {
-	AgentID string `json:"agentId"`
-	Role    string `json:"role"`
+	ProjectDocs map[string]int `json:"projectDocs,omitempty"`
+	AgentID     string         `json:"agentId"`
+	Role        string         `json:"role"`
 	// A room confirmation can stay open while another client moves an
 	// agent. Display names and checkout paths can match on multiple hosts.
 	ProjectID   string `json:"projectId,omitempty"`
@@ -26,11 +27,12 @@ type TeamMember struct {
 }
 
 type TeamRequest struct {
-	Goal    string       `json:"goal"`
-	Mode    string       `json:"mode"`
-	Planner string       `json:"planner"` // manual, ollama or a selected agent ID
-	Git     bool         `json:"git"`
-	Members []TeamMember `json:"members"`
+	Workflow *WorkflowSpec `json:"workflow,omitempty"`
+	Goal     string        `json:"goal"`
+	Mode     string        `json:"mode"`
+	Planner  string        `json:"planner"` // manual, ollama or a selected agent ID
+	Git      bool          `json:"git"`
+	Members  []TeamMember  `json:"members"`
 
 	// A room draft is already arranged in the user's intended order.
 	// Creating it never starts a CLI or sends its contents to a model.
@@ -48,6 +50,12 @@ type TeamAssignment struct {
 }
 
 type TeamTask struct {
+	ActiveStep int                `json:"activeStep,omitempty"`
+	Dialogue   []HandoffTurn      `json:"dialogue,omitempty"`
+	Exchanges  []WorkflowExchange `json:"exchanges,omitempty"`
+	Repair     *WorkflowRepair    `json:"repair,omitempty"`
+	Stage      int                `json:"stage,omitempty"`
+	Exchange   *WorkflowExchange  `json:"exchange,omitempty"`
 	TeamMember
 	TeamAssignment
 	AgentName  string        `json:"agentName"`
@@ -63,22 +71,32 @@ type TeamTask struct {
 	PatchBytes int           `json:"patchBytes"`
 	StartedAt  int64         `json:"startedAt"`
 	EndedAt    int64         `json:"endedAt"`
+	EndedAtMS  int64         `json:"endedAtMs,omitempty"`
 	Previous   []TeamAttempt `json:"previous"`
 }
 
 type TeamAttempt struct {
-	Worktree string `json:"worktree"`
-	Result   string `json:"result"`
-	Error    string `json:"error"`
+	Dialogue  []HandoffTurn      `json:"dialogue,omitempty"`
+	Exchanges []WorkflowExchange `json:"exchanges,omitempty"`
+	Repair    *WorkflowRepair    `json:"repair,omitempty"`
+	Exchange  *WorkflowExchange  `json:"exchange,omitempty"`
+	Status    string             `json:"status,omitempty"`
+	Worktree  string             `json:"worktree"`
+	Result    string             `json:"result"`
+	Error     string             `json:"error"`
+	EndedAtMS int64              `json:"endedAtMs,omitempty"`
+	Attempt   int                `json:"attempt,omitempty"`
 }
 
 type TeamRun struct {
+	Workflow *WorkflowSpec `json:"workflow,omitempty"`
 	store.TeamInfo
-	Planner string     `json:"planner"`
-	Mode    string     `json:"mode"`
-	Git     bool       `json:"git"`
-	Base    string     `json:"base"`
-	Tasks   []TeamTask `json:"tasks"`
+	Planner string         `json:"planner"`
+	Mode    string         `json:"mode"`
+	Git     bool           `json:"git"`
+	Base    string         `json:"base"`
+	Tasks   []TeamTask     `json:"tasks"`
+	ReplyTo *RoomChatQuote `json:"replyTo,omitempty"`
 }
 
 // Targets and patches are never client-provided, never emitted to SSE, and
@@ -87,7 +105,8 @@ type teamRecord struct {
 	TeamRun
 	Targets           []string
 	Patches           []string
-	directoryRevision int // only used to authorize the initial room message
+	directoryRevision int        // only used to authorize the initial room message
+	chatHistory       []chatTurn // rebuilt from explicit links before each dispatch
 }
 
 func (o *OrchService) TeamRuns() ([]store.TeamInfo, error) { return o.core.Store.ListTeams() }
@@ -119,6 +138,9 @@ func (o *OrchService) loadTeam(id string) (teamRecord, error) {
 	if err = json.Unmarshal([]byte(payload), &r); err != nil {
 		return r, err
 	}
+	// The list index is only a projection. Use the encrypted snapshot to
+	// decide which execution and retry rules apply to this record.
+	info.Chat = r.Chat
 	r.TeamInfo = info
 	if info.Status == "cancelled" {
 		r.interrupt()
@@ -131,6 +153,7 @@ func (o *OrchService) saveTeam(r *teamRecord) error {
 	if err != nil {
 		return err
 	}
+	r.TeamInfo.RoomReply = latestRoomReply(r.TeamRun)
 	i, err := o.core.Store.SaveTeamForRoom(r.TeamInfo, string(raw), r.directoryRevision)
 	if err != nil {
 		return err
@@ -179,6 +202,14 @@ func (o *OrchService) TeamPlan(req TeamRequest) (TeamRun, error) {
 	if req.Goal == "" || utf8.RuneCountInString(req.Goal) > 4000 {
 		return TeamRun{}, errors.New("provide a goal (1–4000 characters)")
 	}
+	if req.Workflow != nil {
+		if req.RoomID == "" {
+			return TeamRun{}, errors.New("workflows require a room")
+		}
+		if err := req.Workflow.validate(n); err != nil {
+			return TeamRun{}, err
+		}
+	}
 	var dir RoomDirectory
 	if req.RoomID != "" {
 		if !roomText(req.Goal, 4000, true) {
@@ -209,7 +240,7 @@ func (o *OrchService) TeamPlan(req TeamRequest) (TeamRun, error) {
 	r := teamRecord{
 		TeamRun: TeamRun{
 			TeamInfo: store.TeamInfo{ID: uuid.NewString(), Goal: req.Goal, Status: "draft", RoomID: req.RoomID},
-			Mode:     req.Mode, Planner: req.Planner, Git: req.Git,
+			Workflow: req.Workflow, Mode: req.Mode, Planner: req.Planner, Git: req.Git,
 		},
 		Patches:           make([]string, n),
 		directoryRevision: dir.Revision,
@@ -218,7 +249,7 @@ func (o *OrchService) TeamPlan(req TeamRequest) (TeamRun, error) {
 	workspaces := make([]store.Workspace, n)
 	planner := -1
 	for i, m := range req.Members {
-		if seen[m.AgentID] || utf8.RuneCountInString(m.Role) > 120 {
+		if (seen[m.AgentID] && req.Workflow == nil) || !roomText(m.Role, 120, false) {
 			return TeamRun{}, errors.New("choose distinct agents and use roles up to 120 characters")
 		}
 		seen[m.AgentID] = true
@@ -234,9 +265,27 @@ func (o *OrchService) TeamPlan(req TeamRequest) (TeamRun, error) {
 			if m.WorkspaceID != ws.ID || m.ProjectID != ws.ProjectID || m.ServerID != ws.ServerID {
 				return TeamRun{}, fmt.Errorf("member %d moved, refresh the project, host and workspace before planning", i+1)
 			}
+			if err = dir.checkProjectVersions(m); err != nil {
+				return TeamRun{}, fmt.Errorf("member %d: %w", i+1, err)
+			}
 			target, _, err = o.roomTaskContext(dir, req.RoomID, m.AgentID, ws.ProjectID, target)
 			if err != nil {
 				return TeamRun{}, fmt.Errorf("member %d: %w", i+1, err)
+			}
+		}
+		if req.Workflow != nil {
+			t.Stage = i + 1
+			p, err := dir.member(req.RoomID, m.AgentID)
+			if err != nil {
+				return TeamRun{}, fmt.Errorf("member %d: %w", i+1, err)
+			}
+			// The approved room target already binds p.DepartmentID. Launch,
+			// retry and every clarification recheck it via resolveTeamTask.
+			if dept := req.Workflow.Steps[i].DepartmentID; dept != "" && p.DepartmentID != dept {
+				return TeamRun{}, fmt.Errorf("member %d is not in the selected department", i+1)
+			}
+			if p.Nickname != "" {
+				t.AgentName = p.Nickname
 			}
 		}
 		t.DependsOn = []int{}

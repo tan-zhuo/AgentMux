@@ -114,7 +114,8 @@ func teamEndpoint(t *testing.T, o *OrchService, name, home string) store.Server 
 	return server
 }
 
-func TestTeamAcrossSSHFixtures(t *testing.T) {
+func newSSHTeam(t *testing.T, fixture string) (*OrchService, TeamRequest) {
+	t.Helper()
 	o, req, initial := newTeamServiceTest(t)
 	req.Members, req.Planner = nil, "manual"
 	for _, cli := range []string{"codex", "claude", "gemini"} {
@@ -124,7 +125,7 @@ func TestTeamAcrossSSHFixtures(t *testing.T) {
 		if err := os.Mkdir(bin, 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(bin, cli), []byte(sshTeamCLI), 0700); err != nil {
+		if err := os.WriteFile(filepath.Join(bin, cli), []byte(fixture), 0700); err != nil {
 			t.Fatal(err)
 		}
 		ws, err := o.core.Store.SaveWorkspace(store.Workspace{ProjectID: initial.ProjectID, ServerID: server.ID,
@@ -147,6 +148,11 @@ func TestTeamAcrossSSHFixtures(t *testing.T) {
 		}
 		req.Members = append(req.Members, TeamMember{AgentID: agent.ID})
 	}
+	return o, req
+}
+
+func TestTeamAcrossSSHFixtures(t *testing.T) {
+	o, req := newSSHTeam(t, sshTeamCLI)
 	for _, git := range []bool{false, true} {
 		req.Git = git
 		draft, err := o.TeamPlan(req)

@@ -78,7 +78,8 @@ export function removeDepartment(directory: RoomDirectory, department: RoomDepar
   const departments = directory.departments.filter(d => d.id !== department.id)
     .map(d => d.parentId === department.id ? { ...d, parentId: department.parentId } : d)
   const profiles = directory.profiles.map(p => p.departmentId === department.id ? { ...p, departmentId: '' } : p)
-  return { ...directory, departments, profiles }
+  const knowledge = directory.knowledge?.filter(doc => doc.departmentId !== department.id)
+  return { ...directory, departments, profiles, ...(knowledge && { knowledge }) }
 }
 
 export function canUseSkill(skill: Skill, projectId: string, agentCommand: string) {

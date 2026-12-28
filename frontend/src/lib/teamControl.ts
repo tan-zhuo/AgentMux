@@ -1,7 +1,9 @@
 import { orch, teams } from './api'
-import { retryNumbers, type Assignment, type TeamRun } from './team'
+import { possibleReturns, retryNumbers, type Assignment, type TeamRun } from './team'
+import { edgeText } from '../components/rooms/edgeText'
+import { extraCalls, questionLimit, workflowText } from './workflow'
 import { confirmAction } from '../store/useConfirm'
-import { t } from '../store/useI18n'
+import { t, useI18n } from '../store/useI18n'
 
 export const ORCH_CONFIG_CHANGED = 'agentmux:orchestration-config'
 
@@ -35,17 +37,53 @@ type Act = (job: () => Promise<TeamRun>) => void
 export async function confirmExecution(run: TeamRun, assignments: Assignment[], act: Act,
   retry?: { number: number; feedback: string }) {
   const numbers = retry ? retryNumbers(run.tasks, retry.number) : run.tasks.map((_, i) => i + 1)
+  const tx = workflowText(useI18n.getState().lang)
+  const et = edgeText(useI18n.getState().lang)
+  const spec = run.workflow
+  const used = run.tasks.reduce((sum, task) => sum + (task.previous?.filter(p => p.repair).length ?? 0), 0)
+  const left = Math.max(0, (spec?.maxRepairs ?? 0) - used)
+  const q = spec ? questionLimit(spec) : 0
+  const scope = retry ? [...numbers, ...possibleReturns(run, numbers, left)] : numbers
+  // These extra original-workspace calls can involve people outside
+  // the set of tasks that are being retried, including a third reviewer.
+  const handoffs = scope.flatMap(number => {
+    const step = spec?.steps[number - 1]
+    const rules = step?.handoffs?.map(h => {
+      const reviewer = run.tasks.find(other => other.agentId === h.reviewerId)
+      const sender = run.tasks[h.from - 1]
+      const calls = extraCalls(h)
+      return [
+        '#' + h.from + ' ' + sender.agentName + ' → #' + number, et(h.mode),
+        calls && et('calls', calls), calls && sender.hostName,
+        reviewer && [et('approver'), reviewer.agentName, reviewer.hostName, reviewer.path, et('exposed')].join(' · '),
+        h.criteria,
+      ].filter(Boolean).join(' · ')
+    }) ?? []
+    return rules.concat(step?.returnRules?.map(r =>
+      ['#' + number + ' ↩ #' + r.to, et('returns') + ' ' + r.limit, r.criteria].filter(Boolean).join(' · ')) ?? [])
+  })
   const ok = await confirmAction({
     title: t(retry ? 'flow.confirmRetry' : 'flow.confirm', { n: numbers.length }),
     message: t(run.git ? 'flow.git' : 'flow.direct'),
-    points: numbers.map(number => {
-      const task = run.tasks[number - 1]
-      const permission = t(assignments[number - 1].readOnly ? 'team.readOnly' : 'team.write')
-      return [`#${number} ${task.agentName}`, task.role, permission, task.hostName, task.path].filter(Boolean).join(' · ')
-    }),
+    points: [
+      ...(spec ? [spec.name, spec.rules, q ? tx('questions') + ' ' + q + ' · ' + tx('cost', 2 * q) : '',
+        spec.maxRepairs ? tx('returnsLeft') + ' ' + left + ' · ' + tx('repairCost') : ''].filter(Boolean) : []),
+      ...(handoffs.length ? [et('cost'), ...handoffs] : []),
+      ...scope.map(number => {
+        const task = run.tasks[number - 1]
+        const stage = run.workflow?.steps[number - 1]
+        const permission = t(assignments[number - 1].readOnly ? 'team.readOnly' : 'team.write')
+        return [
+          !numbers.includes(number) && tx('ifReturned'),
+          `#${number} ${task.agentName}`, stage?.name, stage?.gate && t('room.wGateHint'),
+          !!stage?.repairTo?.length && tx('returnTo') + ' ' + stage.repairTo.map(n => '#' + n).join(' / '),
+          task.role, permission, task.hostName, task.path,
+        ].filter(Boolean).join(' · ')
+      }),
+    ],
     reassurance: t('flow.permission'),
     confirmLabel: t(retry ? 'team.retry' : 'team.dispatch'),
-    tone: numbers.some(n => !assignments[n - 1].readOnly) ? 'warning' : 'info',
+    tone: scope.some(n => !assignments[n - 1].readOnly) ? 'warning' : 'info',
   })
   if (ok) act(() => retry ? teams.retry(run, retry.number, retry.feedback) : teams.start(run, assignments))
 }

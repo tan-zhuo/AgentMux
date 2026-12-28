@@ -787,6 +787,8 @@ function AgentDialog({ held }: { held: NonNullable<Dialog> }) {
   const initialWs =
     existing?.workspaceId ?? presetWorkspace ?? snapshot.workspaces[0]?.id ?? ''
   const [form, setForm] = useState<Agent>({
+    employeeNo: existing?.employeeNo ?? 0,
+    archived: existing?.archived ?? false,
     id: existing?.id ?? '',
     workspaceId: initialWs,
     name: existing?.name ?? '',

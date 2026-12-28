@@ -1,4 +1,6 @@
-import type { Assignment, TeamInfo, TeamRequest, TeamRun } from './team'
+import type { WorkflowTemplate } from './workflow'
+import type { StaffHire } from './staff'
+import type { Assignment, RoomChatRequest, TeamInfo, TeamRequest, TeamRun } from './team'
 import { Call, Events } from '@wailsio/runtime'
 import { httpCall, isDesktop, sseOn } from './webTransport'
 
@@ -402,11 +404,42 @@ export const skills = {
   tools: () => call<ToolMeta[]>('SkillService', 'Tools'),
 }
 
+export interface RoomPreview {
+  sticker?: string
+  roomId: string
+  at: number
+  text: string
+  agentId?: string
+  name?: string
+  status?: TeamInfo['status']
+}
+
+type WorkflowLibrary = { revision: number; templates: WorkflowTemplate[] }
+
 export const rooms = {
+  hire: (input: StaffHire) => call<Agent>('OrchService', 'RoomHire', input),
+  hireBatch: (rows: StaffHire[]) => call<Agent[]>('OrchService', 'RoomHireBatch', rows),
+  archived: () => call<Agent[]>('OrchService', 'RoomArchived'),
+  setArchived: (id: string, archived: boolean) => call<Agent>('OrchService', 'RoomSetArchived', id, archived),
+  workflows: () => call<WorkflowLibrary>('OrchService', 'RoomWorkflows'),
+  saveWorkflows: (revision: number, templates: WorkflowTemplate[]) =>
+    call<WorkflowLibrary>('OrchService', 'SaveRoomWorkflows', revision, templates),
+  resourceTitles: (agentId: string) => call<{ skillTitles: string[]; memoryTitles: string[] }>('OrchService', 'RoomResourceTitles', agentId),
+  sticker: (room: string, id: string) => call<RoomMessage>('OrchService', 'RoomSticker', room, id),
+  stickerLibrary: () => call<string[]>('OrchService', 'RoomStickerLibrary'),
+  stickerImage: (id: string) => call<string>('OrchService', 'RoomStickerImage', id),
+  addSticker: (image: string) => call<string>('OrchService', 'RoomAddSticker', image),
+  removeSticker: (id: string) => call<void>('OrchService', 'RoomRemoveSticker', id),
+  message: (room: string, id: number) => call<RoomMessage>('OrchService', 'RoomMessage', room, id),
+  react: (message: RoomMessage, agent: string, attempt: number, emoji: string, selected: boolean, stage = 0) =>
+    stage ? call<RoomMessage>('OrchService', 'RoomStepReact', message.roomId, message.id, agent, attempt, stage, emoji, selected) :
+      call<RoomMessage>('OrchService', 'RoomReact', message.roomId, message.id, agent, attempt, emoji, selected),
+  previews: () => call<RoomPreview[]>('OrchService', 'RoomPreviews'),
   directory: () => call<RoomDirectory>('OrchService', 'RoomDirectory'),
   save: (directory: RoomDirectory) => call<RoomDirectory>('OrchService', 'SaveRoomDirectory', directory),
   messages: (id: string, before = 0) => call<RoomMessage[]>('OrchService', 'RoomMessages', id, before),
   post: (id: string, text: string) => call<RoomMessage>('OrchService', 'RoomPost', id, text),
+  chat: (request: RoomChatRequest) => call<TeamRun>('OrchService', 'RoomChat', request),
 }
 
 export const teams = {

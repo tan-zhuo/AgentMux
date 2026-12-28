@@ -61,7 +61,10 @@ type Core struct {
 	// SSH port forward instead of the local pipe.
 	// Serialises quick-launch recovery across service instances sharing this core.
 	launchMu sync.Mutex
-	teams    teamControl
+	// Serialize name/profile changes. Start and terminal attachment take
+	// shared access so the last session check cannot race an archive.
+	staffMu sync.RWMutex
+	teams   teamControl
 
 	remoteMuxMu sync.Mutex
 	remoteMux   map[string]*natmux.Client

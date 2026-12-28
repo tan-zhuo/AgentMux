@@ -94,7 +94,7 @@ func TestRoomRegistryAndPersistence(t *testing.T) {
 		}
 		return string(result)
 	}
-	if got := call(reader, "RoomDirectory"); got != `{"revision":0,"profiles":[],"groups":[],"departments":[]}` {
+	if got := call(reader, "RoomDirectory"); got != `{"revision":0,"profiles":[],"groups":[],"departments":[],"projectKnowledge":[]}` {
 		t.Fatal(got)
 	}
 	g := RoomGroup{ID: uuid.NewString(), Name: "Delivery", MemberIDs: []string{a, b}, LeaderID: b}
@@ -128,6 +128,32 @@ func TestRoomRegistryAndPersistence(t *testing.T) {
 	if m, err := other.RoomMessages(g.ID, 0); err != nil || len(m) != 1 || m[0].Text != "@Leader status?" {
 		t.Fatalf("reopened notes: %v %v", m, err)
 	}
+	// A second device sees the same selections and can undo them. Events
+	// carry identifiers only, independent of the selected sticker or emoji.
+	var sticker store.RoomMessage
+	if err := json.Unmarshal([]byte(call(writer, "RoomSticker", g.ID, "fox-16")), &sticker); err != nil || sticker.Sticker != "fox-16" {
+		t.Fatalf("invalid sticker RPC response: %+v %v", sticker, err)
+	}
+	expectChange(g.ID)
+	for _, selectIt := range []bool{true, false} {
+		sender, viewer := writer, reader
+		if !selectIt {
+			sender, viewer = reader, writer
+		}
+		result := call(sender, "RoomReact", g.ID, sticker.ID, "", 0, "❤️", selectIt)
+		expectChange(g.ID)
+		expected, _ := json.Marshal(map[string]any{"roomId": g.ID, "messageId": sticker.ID})
+		if !events.Scan() || events.Text() != `data: {"name":"rooms:reaction","data":`+string(expected)+"}" || !events.Scan() || events.Text() != "" {
+			t.Fatalf("invalid reaction event: %q, %v", events.Text(), events.Err())
+		}
+		if call(viewer, "RoomMessage", g.ID, sticker.ID) != result || strings.Contains(result, "❤️") != selectIt {
+			t.Fatalf("out-of-sync selection: %s", result)
+		}
+		persisted, err := other.RoomMessage(g.ID, sticker.ID)
+		if err != nil || persisted.Sticker != "fox-16" || (len(persisted.Reactions) > 0) != selectIt {
+			t.Fatalf("reopened message: %+v %v", persisted, err)
+		}
+	}
 	next.Groups = nil
 	if _, err := other.SaveRoomDirectory(next); err != nil {
 		t.Fatal(err)
@@ -137,6 +163,9 @@ func TestRoomRegistryAndPersistence(t *testing.T) {
 	}
 	if _, err := o.RoomMessages(g.ID, 0); err == nil {
 		t.Fatal("read from deleted room")
+	}
+	if _, err := o.RoomReact(g.ID, sticker.ID, "", 0, "👍", true); err == nil {
+		t.Fatal("reacted to deleted sticker")
 	}
 	if _, err := o.RoomMessages("all", -1); err == nil {
 		t.Fatal("negative cursor accepted")

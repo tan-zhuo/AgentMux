@@ -1,16 +1,45 @@
 import type { Task } from './overview'
+import type { TFunc } from './i18n'
 
 export type TeamMode = 'parallel' | 'pipeline' | 'review'
 export type TeamStatus = 'draft' | 'running' | 'review' | 'accepted' | 'failed' | 'cancelled'
 export type TaskStatus = 'pending' | 'running' | 'done' | 'failed' | 'blocked' | 'cancelled'
 export interface TeamMember {
+  projectDocs?: Record<string, number>
   agentId: string
   role: string
   projectId?: string
   workspaceId?: string
   serverId?: string
 }
+export interface HandoffRule {
+  from: number
+  mode: 'direct' | 'clarify' | 'confirm' | 'review'
+  rounds?: number
+  criteria?: string
+  reviewerId?: string
+}
+export interface ReturnRule { to: number; limit: number; criteria?: string }
+export interface HandoffTurn {
+  from: number
+  to: number
+  kind: 'restate' | 'correct' | 'confirm' | 'approve' | 'dispute' | 'blocked'
+  text: string
+  round: number
+  atMs: number
+  source: number
+  sourceAttempt: number
+}
+export interface WorkflowSpec {
+  name: string
+  rules: string
+  clarify?: boolean
+  maxQuestions?: number
+  maxRepairs?: number
+  steps: { name: string; gate: boolean; repairTo?: number[]; departmentId?: string; handoffs?: HandoffRule[]; returnRules?: ReturnRule[] }[]
+}
 export interface TeamRequest {
+  workflow?: WorkflowSpec
   roomId?: string
   directoryRevision?: number
   assignments?: Assignment[]
@@ -27,8 +56,34 @@ export interface Assignment {
   readOnly: boolean
 }
 
-export interface Attempt { result: string; error: string; worktree: string }
+export interface RoomReplyRef { stage?: number; runId: string; agentId: string; attempt: number }
+export interface RoomChatRequest {
+  roomId: string
+  directoryRevision: number
+  goal: string
+  member: TeamMember
+  hostName: string
+  path: string
+  cli: string
+  replyTo?: RoomReplyRef
+}
+
+export interface Clarification { step: number; question: string; answer: string; questionAtMs?: number; answerAtMs?: number }
+export interface Attempt {
+  dialogue?: HandoffTurn[]
+  exchange?: Clarification
+  exchanges?: Clarification[]
+  repair?: { step: number; round: number; attempt: number }
+  result: string
+  error: string
+  worktree: string
+  attempt?: number
+  endedAtMs?: number
+  status?: TaskStatus
+}
 export interface TeamTask extends TeamMember, Assignment, Attempt {
+  stage?: number
+  activeStep?: number
   agentName: string
   hostName: string
   path: string
@@ -43,6 +98,7 @@ export interface TeamTask extends TeamMember, Assignment, Attempt {
 }
 
 export interface TeamInfo {
+  chat?: boolean
   roomId?: string
   id: string
   revision: number
@@ -52,11 +108,48 @@ export interface TeamInfo {
 }
 
 export interface TeamRun extends TeamInfo {
+  workflow?: WorkflowSpec
+  replyTo?: RoomReplyRef & { author: string; text: string }
   mode: TeamMode
   planner: string
   git: boolean
   base: string
   tasks: TeamTask[]
+}
+
+export function attemptExchanges(attempt: Attempt) {
+  return attempt.exchanges?.length ? attempt.exchanges : attempt.exchange ? [attempt.exchange] : []
+}
+
+export function workflowFailure(reason: string, t: TFunc) {
+  if (reason === 'workflow return limit reached for this connection') return t('room.wReturnLimit')
+  const handoff = reason?.match(/^handoff failed: (#\d+ → #\d+): (.+)$/)
+  if (handoff) {
+    const messages = new Map([
+      ['confirmation limit reached without agreement', t('room.wNoAgreement')],
+      ['reviewer disputed the handoff', t('room.wDisputed')],
+      ['a participant reported a blocker', t('room.wBlockedTurn')],
+      ['invalid handoff response or reference', t('room.wInvalidTurn')],
+      ['private content in handoff message', t('room.wPrivateTurn')],
+      ['source report is empty or truncated', t('room.wIncompleteReport')],
+    ])
+    const detail = handoff[2].includes('target changed') ? t('desk.targetChanged') : messages.get(handoff[2])
+    return handoff[1] + ' · ' + (detail || handoff[2])
+  }
+  if (reason?.startsWith('workflow review requires')) return t('room.wGateFailed')
+  if (reason === 'workflow automatic repair limit reached') return t('room.wRepairLimit')
+  if (reason === 'workflow question limit reached') return t('room.wQuestionLimit')
+  if (reason === 'handoff answer exceeds 2000 characters') return t('room.wLongAnswer')
+  if (reason === 'duplicate handoff question') return t('room.wQuestionRepeated')
+  return reason
+}
+
+// A workflow worker yields to a direct predecessor during a clarification.
+// No second worker is active on the asking host until the answer returns.
+export function executingAgent(run: TeamRun, task: TeamTask) {
+  if (task.activeStep) return run.tasks[task.activeStep - 1]?.agentId ?? task.agentId
+  if (task.exchange && !task.exchange.answer) return run.tasks[task.exchange.step - 1]?.agentId ?? task.agentId
+  return task.agentId
 }
 
 export function eligible(task: Task) {
@@ -120,6 +213,26 @@ export function retryNumbers(tasks: Pick<Assignment, 'dependsOn'>[], number: num
     if (task.dependsOn.some(d => selected.has(d))) selected.add(i + 1)
   })
   return [...selected]
+}
+
+// A retry may reach an earlier writer via an approved QA return. Include
+// these conditional targets in the permission confirmation as well.
+export function possibleReturns(run: TeamRun, numbers: number[], left: number) {
+  const selected = new Set(numbers)
+  const targets: number[] = []
+  for (let i = 0; i < left; i++) {
+    const before = selected.size
+    for (const n of [...selected]) {
+      for (const destination of run.workflow?.steps[n - 1].repairTo ?? []) {
+        for (const s of retryNumbers(run.tasks, destination)) {
+          if (!selected.has(s)) targets.push(s)
+          selected.add(s)
+        }
+      }
+    }
+    if (selected.size === before) break
+  }
+  return targets.sort((a, b) => a - b)
 }
 
 // The mode describes a preset only. Editing the dependency links can remove

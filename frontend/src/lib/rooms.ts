@@ -1,3 +1,4 @@
+import { employeeCode } from './staff.ts'
 import type { Task } from './overview'
 import type { Assignment } from './team'
 
@@ -20,13 +21,31 @@ export interface RoomGroup {
   memberIds: string[]
 }
 export interface RoomDepartment { id: string; name: string; parentId: string }
+export interface RoomKnowledge {
+  projectId?: string
+  version?: number
+  editedAt?: number
+  history?: RoomKnowledge[]
+  id: string
+  title: string
+  body: string
+  departmentId: string
+  enabled: boolean
+}
 export interface RoomDirectory {
+  // Separate array so an older client can never treat a project document as company knowledge.
+  projectKnowledge?: RoomKnowledge[]
+  knowledge?: RoomKnowledge[]
   revision: number
   profiles: RoomProfile[]
   groups: RoomGroup[]
   departments: RoomDepartment[]
 }
+export interface RoomReaction { stage?: number; agentId?: string; attempt?: number; emoji: string }
 export interface RoomMessage {
+  sticker?: string
+  reactions?: RoomReaction[]
+  reactionRevision?: number
   id: number
   roomId: string
   text: string
@@ -49,7 +68,16 @@ export interface Person extends Task {
   name: string
   profile?: RoomProfile
   department: string
+  knowledge: RoomKnowledge[]
   leads: boolean
+}
+
+export function knowledgeLabel(doc: RoomKnowledge) {
+  return doc.projectId ? doc.title + ' · v' + doc.version : doc.title
+}
+
+export function projectDocumentVersions(person: Person): Record<string, number> {
+  return Object.fromEntries(person.knowledge.filter(d => d.projectId).map(d => [d.id, d.version ?? 0]))
 }
 
 export function participants(tasks: Task[], directory: RoomDirectory, roomId: string): Person[] {
@@ -64,6 +92,10 @@ export function participants(tasks: Task[], directory: RoomDirectory, roomId: st
     return {
       ...a, id, profile, name: profile?.nickname || a.agent.name,
       department: departments.get(profile?.departmentId ?? '') ?? '',
+      knowledge: [
+        ...(directory.knowledge ?? []).filter(doc => doc.enabled && !doc.projectId && (!doc.departmentId || doc.departmentId === profile?.departmentId)),
+        ...(directory.projectKnowledge ?? []).filter(doc => doc.enabled && doc.projectId && doc.projectId === a.project.id && !doc.departmentId),
+      ],
       leads: group?.leaderId ? group.leaderId === id : heads.has(id)
         || /^(leader|ceo|vp|组长|組長|主管|リーダー)$/i.test(profile?.title?.trim() ?? ''),
     }
@@ -74,8 +106,12 @@ const leader = /^(组长|組長|leader|リーダー)$/i
 
 export function matchesMention(people: Person[], query: string) {
   const q = query.toLowerCase().trim()
+  if (/^#[0-9]+$/.test(q)) {
+    const exact = people.filter(p => p.agent.employeeNo === Number(q.slice(1)))
+    if (exact.length) return exact
+  }
   if (leader.test(q)) return people.filter(p => p.leads || p.name.toLowerCase() === q)
-  return people.filter(p => [p.name, p.agent.name, p.profile?.title, p.department, p.host.name, p.project.name]
+  return people.filter(p => [p.name, employeeCode(p.agent.employeeNo), p.agent.name, p.profile?.title, p.department, p.host.name, p.project.name]
     .some(v => v?.toLowerCase().includes(q)))
 }
 
@@ -85,7 +121,8 @@ export function parseMentions(text: string, people: Person[]) {
   const ids = new Set<string>()
   const unresolved: string[] = []
   const body = text.replace(/(^|\s)[@＠]([^\s，。！？、,!?;]*)/gu, (_, space: string, token: string) => {
-    const candidates = token ? people.filter(p => (leader.test(token) && p.leads)
+    const candidates = /^#[0-9]+$/.test(token) ? people.filter(p => p.agent.employeeNo === Number(token.slice(1))) :
+      token ? people.filter(p => (leader.test(token) && p.leads)
       || p.name.toLowerCase() === token.toLowerCase()) : []
     if (candidates.length === 1) ids.add(candidates[0].id)
     else unresolved.push(token)
@@ -117,6 +154,14 @@ export function assignments(steps: Step[], goal: string): Assignment[] | null {
 
 export function combineMessages(a: RoomMessage[], b: RoomMessage[], room: string) {
   const items = new Map<number, RoomMessage>()
-  for (const item of [...a, ...b]) if (item.roomId === room) items.set(item.id, item)
+  for (const item of [...a, ...b]) {
+    if (item.roomId !== room) continue
+    const prior = items.get(item.id)
+    // Team and reaction updates arrive independently, sometimes out of order.
+    if (!prior) { items.set(item.id, item); continue }
+    const freshest = (prior.reactionRevision ?? 0) > (item.reactionRevision ?? 0) ? prior : item
+    const revision = Math.max(prior.runRevision ?? 0, item.runRevision ?? 0)
+    items.set(item.id, revision ? { ...freshest, runRevision: revision } : freshest)
+  }
   return [...items.values()].sort((x, y) => x.id - y.id)
 }

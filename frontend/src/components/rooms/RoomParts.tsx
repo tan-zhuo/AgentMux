@@ -1,11 +1,14 @@
-import { AtSign, ChevronRight, Hash, Library, Network, Pencil, Plus, Search, Users, X, Zap } from 'lucide-react'
+import { employeeCode } from '../../lib/staff'
+import { AtSign, Network, Pencil, Plus, Search, Users, X } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { modalKey } from '../../lib/modal'
+import { stickerTitle } from '../../lib/expressions'
 import { statusLabel } from '../../lib/agentStatus'
 import { matchesMention, type Person } from '../../lib/rooms'
-import { useT } from '../../store/useI18n'
+import { useFmt, useT } from '../../store/useI18n'
 import { useConfirm } from '../../store/useConfirm'
 import type { Channels } from './useChannels'
+import './roomLinks.css'
 
 export function Avatar({ person, size = 36 }: { person: Pick<Person, 'id' | 'name' | 'profile'>; size?: number }) {
   const color = Array.from(person.id).reduce((hash, c) => (hash * 31 + c.charCodeAt(0)) % 8, 0)
@@ -15,19 +18,43 @@ export function Avatar({ person, size = 36 }: { person: Pick<Person, 'id' | 'nam
 
 export function RoomLinks({ channels, open, selected }: { channels: Channels; open: () => void; selected: boolean }) {
   const t = useT()
+  const fmt = useFmt()
+  const { directory, previews } = channels
+  const profiles = new Map(directory.profiles.map(p => [p.agentId, p]))
+  const groups = [...directory.groups].sort((a, b) => (previews.get(b.id)?.at ?? 0) - (previews.get(a.id)?.at ?? 0))
+  const today = fmt.date(Date.now() / 1000)
   return <section className="rw-links">
     <h2>{t('room.groups')}
       <button className="d-icon" aria-label={t('room.create')} title={t('room.create')}
         onClick={() => { open(); channels.setEdit({ view: 'group', id: '' }) }}><Plus size={16} /></button>
     </h2>
-    {[{ id: 'all', name: t('room.all') }, ...channels.directory.groups].map(group =>
-      <button key={group.id} className="d-nav-item" aria-pressed={selected && channels.id === group.id}
+    {[{ id: 'all', name: t('room.all'), topic: t('room.topic'), memberIds: [] }, ...groups].map(group => {
+      const latest = previews.get(group.id)
+      const sender = latest?.agentId ? profiles.get(latest.agentId)?.nickname || latest.name : t('room.me')
+      const summary = latest ? [sender, latest.sticker ? '[' + stickerTitle(latest.sticker, t) + ']' : latest.text].filter(Boolean).join(' · ') :
+        group.topic || t('room.members') + ' · ' + group.memberIds.length
+      const timestamp = latest && latest.at / 1000
+      const current = selected && channels.id === group.id
+      const faces = group.memberIds.map(id => profiles.get(id)?.avatar).filter(Boolean).slice(0, 4)
+      return <button key={group.id} className="d-nav-item rw-channel" aria-pressed={current}
         title={group.name} onClick={() => { channels.pick(group.id); open() }}>
-        <Hash size={16} /><span>{group.name}</span>
-        {channels.statuses.has(group.id) && <small data-status={channels.statuses.get(group.id)}>
-          {t(`team.${channels.statuses.get(group.id)!}`)}
-        </small>}
-      </button>)}
+        {group.id === 'all' ? <span className="rw-channel-all"><Users size={18}/></span> :
+          faces.length > 1 ? <span className="rw-channel-faces" aria-hidden>{faces.map((face, i) => <b key={i}>{face}</b>)}</span> :
+          <Avatar size={33} person={{ id: group.id, name: group.name }}/>}
+        <span className="rw-channel-info">
+          <span className="rw-channel-title">
+            <strong>{group.name}</strong>
+            {timestamp != null && <time dateTime={new Date(timestamp * 1000).toISOString()} title={fmt.dateTime(timestamp)}>
+              {fmt.date(timestamp) === today ? fmt.shortTime(timestamp) : fmt.shortDate(timestamp)}
+            </time>}
+          </span>
+          <span className="rw-channel-summary">
+            <span>{summary}</span>
+            {latest?.status && <small data-status={latest.status}>{t(`team.${latest.status}`)}</small>}
+          </span>
+        </span>
+      </button>
+    })}
   </section>
 }
 
@@ -71,7 +98,8 @@ export function SheetTitle({ title, close, busy }: { title: string; close: () =>
   </header>
 }
 
-export function MemberList({ people, inspect, mention, edit, manage }: {
+export function MemberList({ people, activity, inspect, mention, edit, manage }: {
+  activity: ReadonlyMap<string, string>
   people: Person[]; inspect: (p: Person) => void; mention: (p: Person) => void; edit: (id: string) => void; manage: () => void
 }) {
   const t = useT()
@@ -92,12 +120,13 @@ export function MemberList({ people, inspect, mention, edit, manage }: {
       {Array.from(groups, ([id, members]) => <section key={id}>
         {(id || groups.size > 1) && <h3>{members[0].department || t('overview.other')} · {members.length}</h3>}
         {members.map(p => {
-          const title = [p.name, p.profile?.title, p.project.name, p.host.name, p.workspace.remotePath, statusLabel(p, t)].filter(Boolean).join(' · ')
+          const live = activity.get(p.id)
+          const title = [p.name, employeeCode(p.agent.employeeNo), p.profile?.title, live, p.project.name, p.host.name, p.workspace.remotePath, t('overview.terminal') + ' · ' + statusLabel(p, t)].filter(Boolean).join(' · ')
           return <div className="rw-person" key={p.id}>
             <button className="rw-person-name" title={title} onClick={() => inspect(p)}>
-              <span className="rw-face"><Avatar person={p} /><i data-activity={p.disconnected ? 'offline' : p.state} /></span>
-              <span className="rw-meta"><strong>{p.name}</strong>
-                <small>{[p.profile?.title || (p.leads && t('room.leader')) || p.cli, p.host.name].filter(Boolean).join(' · ')}</small>
+              <span className="rw-face"><Avatar person={p} /><i data-activity={live ? 'room' : p.disconnected ? 'offline' : p.state} /></span>
+              <span className="rw-meta"><strong>{p.name}<span className="rw-staff-id">{employeeCode(p.agent.employeeNo)}</span></strong>
+                <small data-live={!!live}>{[live || p.profile?.title || (p.leads && t('room.leader')) || p.cli, p.host.name].filter(Boolean).join(' · ')}</small>
               </span>
             </button>
             <button className="rw-icon rw-mention" title={'@' + p.name} aria-label={'@' + p.name} onClick={() => mention(p)}><AtSign /></button>
@@ -107,24 +136,5 @@ export function MemberList({ people, inspect, mention, edit, manage }: {
       </section>)}
       {!matches.length && <p className="rw-note">{t(people.length ? 'room.noMatch' : 'room.empty')}</p>}
     </div>
-  </div>
-}
-
-export function Knowledge({ people, manage, library }: {
-  people: Person[]; manage: (id: string) => void; library: (panel: 'skills' | 'memory') => void
-}) {
-  const t = useT()
-  return <div className="rw-knowledge">
-    <h2>{t('room.library')}</h2>
-    {(['memory', 'skills'] as const).map(key => <button key={key} className="rw-resource" onClick={() => library(key)}>
-      {key === 'skills' ? <Zap /> : <Library />}
-      <span><strong>{t(`tools.${key}`)}</strong><small>{t(key === 'memory' ? 'room.memoryHint' : 'room.skillHint')}</small></span><ChevronRight />
-    </button>)}
-    <h2>{t('room.settings')}</h2><p className="rw-note">{t('room.perMember')}</p>
-    {people.map(p => <button className="rw-resource" key={p.id} onClick={() => manage(p.id)}>
-      <Avatar person={p}/><span><strong>{p.name}</strong>
-        <small>{t('room.resources', { n: p.profile?.skillIds?.length ?? 0, k: p.profile?.memoryIds?.length ?? 0 })}</small></span><Pencil size={16}/>
-    </button>)}
-    {!people.length && <p className="rw-note"><Users size={16}/>{t('room.empty')}</p>}
   </div>
 }

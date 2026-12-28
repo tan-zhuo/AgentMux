@@ -143,6 +143,8 @@ export interface Fmt {
   dateTime: (epochSeconds: number) => string
   /** Clock time only, for things that happened today. */
   time: (epochSeconds: number) => string
+  shortTime: (epochSeconds: number) => string
+  shortDate: (epochSeconds: number) => string
   /** Calendar date only. */
   date: (epochSeconds: number) => string
   /** Numbers, grouped the way the language groups them. */
@@ -172,11 +174,15 @@ export function makeFmt(lang: Lang, tz: string): Fmt {
   }
   const dateTime = safe({ dateStyle: 'medium', timeStyle: 'medium' })
   const time = safe({ timeStyle: 'medium' })
+  const shortTime = safe({ timeStyle: 'short' })
+  const shortDate = safe({ month: 'numeric', day: 'numeric' })
   const date = safe({ dateStyle: 'medium' })
   const number = new Intl.NumberFormat(locale)
   return {
     dateTime: (s) => dateTime.format(s * 1000),
     time: (s) => time.format(s * 1000),
+    shortTime: (s) => shortTime.format(s * 1000),
+    shortDate: (s) => shortDate.format(s * 1000),
     date: (s) => date.format(s * 1000),
     number: (v) => number.format(v),
     zone,

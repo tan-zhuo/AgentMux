@@ -1,0 +1,22 @@
+.rca-body { padding: 17px 21px; }
+.rca-body .rw-note { line-height: 1.65; margin-block: 5px 10px; }
+.rca-body .rw-note svg { color: var(--am-ok); }
+.rca-doc, .rca-heading, .rca-person { display: flex; gap: 9px; align-items: center; }
+.rca-doc { padding: 10px 12px; background: var(--am-tint); color: var(--am-accent); border-radius: 9px; overflow-wrap: anywhere; margin-bottom: 10px; }
+.rca-label { display: block; font-weight: 600; margin-top: 18px; }
+.rca-speaker { display: block; margin-top: 7px; width: 100%; min-height: var(--am-hit); padding: 8px 10px; border-radius: 8px; background: var(--am-bg); border: 1px solid var(--am-line); font-weight: 450; text-overflow: ellipsis; }
+.rca-heading { margin: 17px 0 9px; }
+.rca-heading b { margin-left: auto; color: var(--am-accent); font-size: 13px; font-variant-numeric: tabular-nums; }
+.rca-body .rw-filter { margin-bottom: 10px; }
+.rca-person { padding: 8px 10px; border: 1px solid transparent; border-radius: 10px; cursor: pointer; margin-bottom: 4px; }
+.rca-person:hover { background: var(--rw-hover); }
+.rca-person[data-selected=true] { background: var(--am-tint); }
+.rca-person[data-disabled=true] { opacity: .65; cursor: default; }
+.rca-person:focus-within { border-color: var(--am-accent); }
+.rca-person strong small { display: inline; font-weight: 400; }
+.rca-receiver { flex: none; width: 17px; height: 17px; accent-color: var(--am-primary); cursor: inherit; }
+@media (max-width: 520px) {
+  .rca-body { padding: 13px; }
+  .rca-speaker { min-height: 44px; }
+  .rca-heading { flex-wrap: wrap; }
+}

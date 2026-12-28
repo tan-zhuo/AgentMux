@@ -1,0 +1,35 @@
+.rw-log { flex: none; min-width: 0; }
+.rw-activity-row, .rw-person-name { min-width: 0; }
+.rw-hub .rw-face [data-activity=room], .rw-hub .rw-person small[data-live=true] { color: var(--am-accent); }
+.rw-reply-message .rw-balloon { transform-origin: left bottom; }
+.rw-own .rw-balloon { transform-origin: right bottom; }
+@media (prefers-reduced-motion: no-preference) {
+  .rw-face [data-activity=room] { animation: rw-live 1.7s ease-out infinite; }
+  .rw-log, .rw-summary-head, .rw-roster, .rk-section, .rw-custom, .rw-palette-scroll {
+    animation: rw-fade-in 190ms ease-out;
+  }
+  .rw-shade { animation: rw-fade-in 150ms ease-out; }
+  .rw-shade > .rw-dialog { animation: rw-sheet-in 220ms cubic-bezier(.2,.76,.22,1); }
+  .rw-picker, .rw-continuation, .rw-format-bar, .rw-key-menu { animation: rw-appear .16s ease-out; }
+  .rw-tabs button, .rw-expression-tabs button, .rw-category button, .rw-hub .rw-icon,
+  .rw-channel, .rw-send-group button, .rk-switch button {
+    transition: color 150ms, background-color 150ms, border-color 150ms, transform 140ms, opacity 140ms;
+  }
+  .rw-hub .rw-icon:enabled:active, .rw-emoji-grid button:active, .rw-sticker-grid button:active,
+  .rw-send-group .rw-primary:enabled:active { transform: scale(.91); }
+  .rw-tabs button[aria-pressed=true] svg, .rw-expression-tabs button[aria-pressed=true] svg {
+    animation: rw-pop 240ms ease-out;
+  }
+  .rw-picks button, .rw-reaction-chip span { animation: rw-pop .24s ease-out; }
+  .rk-read svg:last-child { transition: transform .17s; }
+  @container rooms (max-width: 540px) {
+    .rw-expression-panel { animation: rw-sheet-in 180ms cubic-bezier(.2,.76,.22,1); }
+  }
+}
+@keyframes rw-live {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--am-accent) 34%, transparent); }
+  75%, 100% { box-shadow: 0 0 0 5px transparent; }
+}
+@keyframes rw-fade-in { from { opacity: .4; } }
+@keyframes rw-sheet-in { from { transform: translateY(14px); opacity: .35; } }
+@keyframes rw-pop { 0% { transform: scale(.8); } 60% { transform: scale(1.12); } }

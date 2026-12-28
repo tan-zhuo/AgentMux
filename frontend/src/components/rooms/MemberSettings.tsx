@@ -4,6 +4,7 @@ import { errText, memory, skills } from '../../lib/api'
 import type { RoomDirectory, RoomProfile } from '../../lib/rooms'
 import type { MemoryScope, SkillScope } from '../../lib/types'
 import { confirmAction } from '../../store/useConfirm'
+import { employeeCode } from '../../lib/staff'
 import { useI18n, useT } from '../../store/useI18n'
 import { Button, Field, inputClass, textareaClass } from '../ui'
 import { canUseMemory, canUseSkill, descendants, hierarchy, type Person } from './directoryData'
@@ -137,6 +138,7 @@ export function MemberSettings({ directory, person, people, profile, library, up
   const tx = directoryText(useI18n(s => s.lang))
   const [panel, show] = useState<'member' | Panel>('member')
   const [choosing, choose] = useState(false)
+  const t = useT()
   const blocked = descendants(people, person.id)
   const initial = Array.from(profile.nickname.trim() || person.agent.name)[0]?.toUpperCase()
   const presets = roles.map(role => {
@@ -157,7 +159,7 @@ export function MemberSettings({ directory, person, people, profile, library, up
       <button className="rd-avatar" title={tx('avatar')} aria-label={tx('avatar')} aria-expanded={choosing}
         onClick={() => choose(!choosing)}><Avatar size={46} person={{ id: person.id, profile, name: profile.nickname || person.agent.name }} /></button>
       <span className="rd-description">
-        <strong>{person.agent.name}</strong>
+        <strong>{person.agent.name} {employeeCode(person.agent.employeeNo)}</strong>
         <span>{[person.cli, person.host.name, person.project.name, person.workspace.remotePath].filter(Boolean).join(' · ')}</span>
       </span>
       <button className="rd-action" aria-expanded={choosing} onClick={() => choose(!choosing)}>{tx('avatar')}</button>
@@ -191,6 +193,8 @@ export function MemberSettings({ directory, person, people, profile, library, up
         <Field label={tx('manager')}>
           <select className={inputClass} value={profile.managerId} onChange={e => update({ ...profile, managerId: e.target.value })}>
             <option value="">{tx('noManager')}</option>
+            {profile.managerId && !people.some(p => p.id === profile.managerId) &&
+              <option disabled value={profile.managerId}>{t('room.staffInactive')}</option>}
             {people.filter(p => !blocked.has(p.id)).map(p =>
               <option key={p.id} value={p.id}>{p.name} · {p.host.name} · {p.project.name}</option>)}
           </select>

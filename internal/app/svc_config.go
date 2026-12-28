@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agentmux/internal/portable"
+	"agentmux/internal/store"
 )
 
 // ConfigService carries an installation between machines.
@@ -76,13 +77,20 @@ func (c *ConfigService) Import(path, passphrase string) (portable.Result, error)
 	// machine names its own, rather than by a second copy of the convention
 	// living in the import.
 	agents := NewAgentService(c.core)
-	res, err := portable.Apply(ctx, c.core.Store, c.core.Skills, bundle,
+	res, err := portable.ApplyWithAgentSaver(ctx, c.core.Store, c.core.Skills, bundle,
 		func(workspaceID, agentName string) string {
 			name, err := agents.SuggestSession(workspaceID, agentName)
 			if err != nil {
 				return ""
 			}
 			return name
+		}, func(agent store.Agent) (store.Agent, error) {
+			c.core.staffMu.Lock()
+			defer c.core.staffMu.Unlock()
+			if err := agents.checkEmployeeName(agent); err != nil {
+				return store.Agent{}, err
+			}
+			return c.core.Store.SaveAgent(agent)
 		})
 	if err != nil {
 		return res, err

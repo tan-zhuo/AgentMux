@@ -21,6 +21,9 @@ type RoomDirectory struct {
 	Profiles    []RoomProfile    `json:"profiles"`
 	Groups      []RoomGroup      `json:"groups"`
 	Departments []RoomDepartment `json:"departments"`
+	Knowledge   []RoomKnowledge  `json:"knowledge,omitempty"`
+	// An empty array advertises project scope support even in a fresh directory.
+	ProjectKnowledge []RoomProjectDocument `json:"projectKnowledge"`
 }
 
 type RoomProfile struct {
@@ -76,7 +79,7 @@ func (d RoomDirectory) member(roomID, agentID string) (RoomProfile, error) {
 }
 
 func (o *OrchService) readRoomDirectory() (RoomDirectory, error) {
-	d := RoomDirectory{Profiles: []RoomProfile{}, Groups: []RoomGroup{}, Departments: []RoomDepartment{}}
+	d := RoomDirectory{ProjectKnowledge: []RoomProjectDocument{}, Profiles: []RoomProfile{}, Groups: []RoomGroup{}, Departments: []RoomDepartment{}}
 	revision, body, err := o.core.Store.RoomDirectory()
 	if err != nil {
 		return RoomDirectory{}, err
@@ -99,6 +102,8 @@ func (o *OrchService) RoomDirectory() (RoomDirectory, error) {
 }
 
 func (o *OrchService) SaveRoomDirectory(d RoomDirectory) (RoomDirectory, error) {
+	o.core.staffMu.Lock()
+	defer o.core.staffMu.Unlock()
 	previous, err := o.readRoomDirectory()
 	if err != nil {
 		return RoomDirectory{}, err
@@ -106,9 +111,27 @@ func (o *OrchService) SaveRoomDirectory(d RoomDirectory) (RoomDirectory, error) 
 	if d.Revision != previous.Revision {
 		return RoomDirectory{}, store.ErrRoomDirectoryChanged
 	}
+	// An older client cannot send this field. Preserve its documents and
+	// refuse dangling department references. Only [] explicitly clears all.
+	if d.Knowledge == nil {
+		d.Knowledge = previous.Knowledge
+	}
+	if d.ProjectKnowledge == nil {
+		d.ProjectKnowledge = previous.ProjectKnowledge
+	}
 	d, err = o.validateRoomDirectory(d, previous)
 	if err != nil {
 		return RoomDirectory{}, err
+	}
+	if err := o.validateEmployeeNames(previous, d); err != nil {
+		return RoomDirectory{}, err
+	}
+	for _, doc := range d.Knowledge {
+		if doc.Enabled {
+			if err := doc.checkPrompt(); err != nil {
+				return RoomDirectory{}, err
+			}
+		}
 	}
 	var removed []string
 	kept := make(map[string]bool, len(d.Groups))
@@ -163,7 +186,7 @@ func roomCycle(parents map[string]string) bool {
 }
 
 func (o *OrchService) validateRoomDirectory(d, previous RoomDirectory) (RoomDirectory, error) {
-	agents, err := o.core.Store.ListAgents()
+	agents, err := o.core.Store.ListAgentRecords()
 	if err != nil {
 		return RoomDirectory{}, err
 	}
@@ -173,6 +196,14 @@ func (o *OrchService) validateRoomDirectory(d, previous RoomDirectory) (RoomDire
 	}
 	d.Departments = append([]RoomDepartment{}, d.Departments...)
 	depts, err := validateRoomDepartments(d.Departments)
+	if err != nil {
+		return RoomDirectory{}, err
+	}
+	d.Knowledge, err = validateRoomKnowledge(d.Knowledge, depts)
+	if err != nil {
+		return RoomDirectory{}, err
+	}
+	d.ProjectKnowledge, err = o.projectDocuments(d, previous)
 	if err != nil {
 		return RoomDirectory{}, err
 	}
@@ -365,7 +396,7 @@ func (o *OrchService) resolveRoomReferences(p, prior RoomProfile) ([]store.Skill
 		return nil, nil, nil
 	}
 	db := o.core.Store
-	a, err := db.GetAgent(p.AgentID)
+	a, err := db.AgentRecord(p.AgentID)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -41,3 +41,10 @@ test('delayed replies, paging and repeated notifications never mix rooms or dupl
   const msg = (id, roomId = 'shop') => ({ id, roomId })
   assert.deepEqual(combineMessages([msg(3), msg(2)], [msg(1), msg(2), msg(4, 'all')], 'shop'), [msg(1), msg(2), msg(3)])
 })
+
+test('employee IDs resolve only to an exact room member and never to a numeric display name', () => {
+  const roster = people.map((p, i) => ({ ...p, agent: { ...p.agent, employeeNo: i + 5 } }))
+  assert.deepEqual(matchesMention(roster, '#0007').map(p => p.id), ['2'])
+  assert.deepEqual(parseMentions('@#0006 @#6 @#99 hello', roster), { body: 'hello', ids: ['1'], unresolved: ['#99'] })
+  assert.deepEqual(parseMentions('@#0006 help', [roster[0]]).ids, [])
+})

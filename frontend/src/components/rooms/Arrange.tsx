@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, GitBranch, LoaderCircle, Play, Power, ShieldCheck } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { errText, orch, teams } from '../../lib/api'
-import { assignments, type Person, type Step } from '../../lib/rooms'
+import { assignments, knowledgeLabel, projectDocumentVersions, type Person, type Step } from '../../lib/rooms'
 import { eligible, sharedWorkspace, type TeamRun } from '../../lib/team'
 import { changeOrchestration } from '../../lib/teamControl'
 import { useT } from '../../store/useI18n'
@@ -60,7 +60,7 @@ export function Arrange({ proposal, close, saved, inspect }: {
         roomId: room, directoryRevision: revision, goal, mode: 'parallel', planner: 'manual', git,
         members: steps.map(s => {
           const p = member(s.id)
-          return { agentId: s.id, role: p.profile?.title ?? '', projectId: p.project.id, workspaceId: p.workspace.id, serverId: p.host.id }
+          return { agentId: s.id, projectDocs: projectDocumentVersions(p), role: p.profile?.title ?? '', projectId: p.project.id, workspaceId: p.workspace.id, serverId: p.host.id }
         }),
         assignments: work,
       })
@@ -115,6 +115,7 @@ export function Arrange({ proposal, close, saved, inspect }: {
                   <option value="edit">{t('team.write')}</option>
                 </select>
               </div>
+              {!!p.knowledge.length && <p className="rw-note">{t('room.included')} · {p.knowledge.map(knowledgeLabel).join('、')}</p>}
               <textarea rows={2} maxLength={4000} placeholder={t('room.instruction')} value={step.instruction}
                 aria-label={t('team.instruction') + ' ' + p.name} onChange={e => patch(step.id, { instruction: e.target.value })} />
               {i > 0 && <div className="rw-depends">

@@ -32,6 +32,12 @@ type SessionNamer func(workspaceID, agentName string) string
 // between its own rows; every row that lands here is given an id by this
 // machine's store.
 func Apply(ctx context.Context, st *store.Store, skills *skill.Manager, b Bundle, name SessionNamer) (Result, error) {
+	return ApplyWithAgentSaver(ctx, st, skills, b, name, st.SaveAgent)
+}
+
+// ApplyWithAgentSaver lets the host enforce live roster constraints on
+// individual agents without holding a lock across the entire import.
+func ApplyWithAgentSaver(ctx context.Context, st *store.Store, skills *skill.Manager, b Bundle, name SessionNamer, save func(store.Agent) (store.Agent, error)) (Result, error) {
 	if b.Format != "" && b.Format != FileFormat {
 		return Result{}, fmt.Errorf("unknown configuration format %q", b.Format)
 	}
@@ -53,7 +59,7 @@ func Apply(ctx context.Context, st *store.Store, skills *skill.Manager, b Bundle
 	if err != nil {
 		return res, err
 	}
-	if err := importAgents(st, b, workspaceIDs, name, &res); err != nil {
+	if err := importAgents(st, b, workspaceIDs, name, save, &res); err != nil {
 		return res, err
 	}
 	if skills != nil {
@@ -303,8 +309,8 @@ func importWorkspaces(st *store.Store, b Bundle, projectIDs, hostIDs map[string]
 	return ids, nil
 }
 
-func importAgents(st *store.Store, b Bundle, workspaceIDs map[string]string, name SessionNamer, res *Result) error {
-	existing, err := st.ListAgents()
+func importAgents(st *store.Store, b Bundle, workspaceIDs map[string]string, name SessionNamer, save func(store.Agent) (store.Agent, error), res *Result) error {
+	existing, err := st.ListAgentRecords()
 	if err != nil {
 		return err
 	}
@@ -347,7 +353,7 @@ func importAgents(st *store.Store, b Bundle, workspaceIDs map[string]string, nam
 						a.Name, taken, sessionOrNothing(session)))
 			}
 		}
-		saved, err := st.SaveAgent(store.Agent{
+		saved, err := save(store.Agent{
 			WorkspaceID: ws,
 			Name:        a.Name,
 			Command:     a.Command,

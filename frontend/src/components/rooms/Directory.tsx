@@ -192,7 +192,7 @@ function DirectoryEditor({ view, id, directory, tasks, save, close, back, librar
   const [original] = useState(() => ({
     name: group?.name ?? department?.name ?? '', topic: group?.topic ?? '', parentId: department?.parentId ?? '',
     profile: person?.profile, lead: group?.leaderId ?? '',
-    ids: group?.memberIds ?? (department ? people.filter(p => p.profile.departmentId === id).map(p => p.id) : []),
+    ids: group?.memberIds ?? (department ? base.profiles.filter(p => p.departmentId === id).map(p => p.agentId) : []),
   }))
   const [draft, setDraft] = useState(original)
   const [busy, setBusy] = useState(false)
@@ -203,14 +203,16 @@ function DirectoryEditor({ view, id, directory, tasks, save, close, back, librar
   const title = view === 'member' ? tx('member') : editGroup ? tx(id ? 'edit' : 'create') : tx(id ? 'editDepartment' : 'addDepartment')
   const action = id ? t('common.save') : tx(editGroup ? 'create' : 'addDepartment')
   const available = new Set(people.map(p => p.id))
-  const conflict = base.revision !== directory.revision || (view === 'member' && !person) || ids.some(i => !available.has(i))
+  const inactive = original.ids.filter(id => !available.has(id))
+  const conflict = base.revision !== directory.revision || (view === 'member' && !person) || ids.some(i => !available.has(i) && !original.ids.includes(i))
     || (!!id && (editGroup ? !group : view === 'department' && !department))
   const blocked = descendants(base.departments, id)
   const dirty = JSON.stringify(draft) !== JSON.stringify(original)
   const taken = (a: string, b: string) => !!a && a.toLowerCase() === b.toLowerCase()
   const nickname = profile?.nickname.trim() ?? ''
   const issue = conflict ? tx('conflict') : view === 'member' ?
-    (/[@＠]/.test(nickname) ? tx('reserved')
+    (/^#\p{Nd}+$/u.test(nickname.normalize('NFKC')) ? t('room.reservedCode')
+      : /[@＠]/.test(nickname) ? tx('reserved')
       : people.some(p => p.id !== id && taken(nickname, p.name)) ? tx('taken') : '')
     : editGroup && base.groups.some(g => g.id !== id && taken(name, g.name)) ? tx('taken')
     : !editGroup && base.departments.some(d => d.id !== id && d.parentId === parentId && taken(name, d.name)) ? tx('taken')
@@ -249,6 +251,8 @@ function DirectoryEditor({ view, id, directory, tasks, save, close, back, librar
     const label = tx(editGroup ? 'remove' : 'removeDepartment')
     const ok = await confirmAction({
       title: label + ' · ' + (group?.name ?? department?.name), message: tx(editGroup ? 'removeGroup' : 'movePeople'),
+      points: department && base.knowledge?.some(doc => doc.departmentId === id)
+        ? [t('room.dropDeptKnowledge', { n: base.knowledge.filter(doc => doc.departmentId === id).length })] : undefined,
       confirmLabel: label,
     })
     if (!ok) return
@@ -268,6 +272,7 @@ function DirectoryEditor({ view, id, directory, tasks, save, close, back, librar
           {editGroup ? <Field label={tx('lead')}>
             <select className={inputClass} value={lead} onChange={e => change({ lead: e.target.value })}>
               <option value="">{tx('noLead')}</option>
+              {lead && !people.some(p => p.id === lead) && <option disabled value={lead}>{t('room.staffInactive')}</option>}
               {people.filter(p => ids.includes(p.id)).map(p =>
                 <option key={p.id} value={p.id}>{p.name} · {p.host.name}</option>)}
             </select>
@@ -282,6 +287,15 @@ function DirectoryEditor({ view, id, directory, tasks, save, close, back, librar
             <textarea className={textareaClass} rows={2} maxLength={500} value={topic} onChange={e => change({ topic: e.target.value })} />
           </Field>}
         </div>
+        {inactive.length > 0 && <div className="rd-absent">
+          <p className="rd-note">{t('room.staffKeep')}</p>
+          {inactive.map(key => <label key={key} className="rd-row">
+            <input type="checkbox" checked={ids.includes(key)} onChange={e =>
+              change(e.target.checked ? { ids: [...ids, key] } :
+                { ids: ids.filter(i => i !== key), lead: key === lead ? '' : lead })}/>
+            {base.profiles.find(p => p.agentId === key)?.nickname || t('room.staffInactive') + ' · ' + key.slice(0, 8)}
+          </label>)}
+        </div>}
         <Membership people={people} departments={base.departments} selected={ids} lead={lead}
           update={memberIds => change({ ids: memberIds, lead: memberIds.includes(lead) ? lead : '' })}
           makeLead={editGroup ? leader => change({ lead: leader }) : undefined} />

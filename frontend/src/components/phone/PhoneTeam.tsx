@@ -368,7 +368,7 @@ function TaskEditor({ tasks, i, edit, update }: {
           {tasks.slice(0, i).map((dep, j) => {
             const id = j + 1
             const on = edit.dependsOn.includes(id)
-            return <label key={dep.agentId} className="ptm-row">
+            return <label key={dep.stage ?? dep.agentId} className="ptm-row">
               <span className="text-accent">#{id}</span>
               <span className="min-w-0 flex-1">{dep.agentName}<span className="ptm-note block">{dep.hostName}</span></span>
               <input className="size-5 shrink-0 accent-accent" type="checkbox" checked={on}
@@ -440,7 +440,7 @@ function Run({ state, run, editTeam, exit }: { state: Props; run: TeamRun; editT
       <div className="space-y-5">
         <section>
           <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3">
-            <Status value={run.status} />
+            {run.chat && run.status === 'accepted' ? <span className="text-ok">{t('room.replied')}</span> : <Status value={run.status} />}
             <button className="ptm-link" disabled={busy} onClick={editTeam}><Copy size={16} />{t(draft ? 'team.edit' : 'team.copyTeam')}</button>
           </div>
           <p className="whitespace-pre-wrap leading-relaxed font-medium select-text">{run.goal}</p>
@@ -463,7 +463,7 @@ function Run({ state, run, editTeam, exit }: { state: Props; run: TeamRun; editT
           <div className="ptm-panel">
             {run.tasks.map((task, i) => {
               const a = draft ? assignments[i] : task
-              return <button className="ptm-row" key={task.agentId} onClick={() => setIndex(i)} disabled={busy}>
+              return <button className="ptm-row" key={task.stage ?? task.agentId} onClick={() => setIndex(i)} disabled={busy}>
                 <Agent cli={task.cli} />
                 <span className="min-w-0 flex-1">
                   <span className="font-semibold"><span className="mr-1.5 text-accent">#{i + 1}</span>{task.agentName}</span>

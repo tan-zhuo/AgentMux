@@ -217,6 +217,8 @@ const (
 
 // Agent is a long-lived AI agent process pinned to a tmux session.
 type Agent struct {
+	EmployeeNo   int64          `json:"employeeNo"`
+	Archived     bool           `json:"archived"`
 	ID           string         `json:"id"`
 	WorkspaceID  string         `json:"workspaceId"`
 	Name         string         `json:"name"`

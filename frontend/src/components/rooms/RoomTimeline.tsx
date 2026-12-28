@@ -1,11 +1,14 @@
-import { ArrowDown, ArrowRight, Check, ChevronRight, Crown, Hash, RefreshCw, Square } from 'lucide-react'
-import { useLayoutEffect, useRef, useState } from 'react'
-import { errText, teams } from '../../lib/api'
+import { ArrowDown, ArrowRight, ChevronRight, Crown, Hash, RefreshCw, Square } from 'lucide-react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { errText } from '../../lib/api'
 import { statusLabel } from '../../lib/agentStatus'
 import type { Person } from '../../lib/rooms'
-import type { TeamRun } from '../../lib/team'
+import { workflowFailure, type RoomReplyRef, type TeamRun } from '../../lib/team'
 import { confirmStop } from '../../lib/teamControl'
 import { useFmt, useT } from '../../store/useI18n'
+import { Conversation } from './Conversation'
+import { HandoffInbox } from './HandoffInbox'
+import { conversationItems } from '../../lib/conversation'
 import { Avatar } from './RoomParts'
 import type { useRoomFeed } from './useChannels'
 
@@ -16,8 +19,8 @@ type Actions = {
   advanced: (run?: TeamRun) => void
 }
 
-function RunMessage({ run, people, inspect, advanced, receive, compact }: Actions & {
-  run: TeamRun; receive: (run: TeamRun) => void; compact: boolean
+function RunProgress({ run, people, inspect, advanced, receive }: Actions & {
+  run: TeamRun; receive: (run: TeamRun) => void
 }) {
   const t = useT()
   const fmt = useFmt()
@@ -41,8 +44,7 @@ function RunMessage({ run, people, inspect, advanced, receive, compact }: Action
     {run.tasks.map((task, i) => {
       const p = people.find(person => person.id === task.agentId)
       const name = p?.name || task.agentName
-      const report = task.result || task.error
-      return <article key={task.agentId} className="rw-response">
+      return <article key={task.stage ?? task.agentId} className="rw-response">
         <button className="rw-who" disabled={!p} onClick={() => p && inspect(p)}>
           <Avatar person={p ?? { id: task.agentId, name }} size={32} />
           <span><strong>{name}</strong><small>{[task.role, task.hostName].filter(Boolean).join(' · ')}</small></span>
@@ -51,30 +53,16 @@ function RunMessage({ run, people, inspect, advanced, receive, compact }: Action
         {!!task.endedAt && <time>{fmt.time(task.endedAt)}</time>}
         <div className="rw-result">
           {task.dependsOn.length > 0 && <small>{t('team.depends')} {task.dependsOn.map(n => '#' + n).join(', ')}</small>}
-          {(compact || !report) && <p>#{i + 1} {task.instruction}</p>}
-          {!compact && task.result && <Report text={task.result} />}
-          {task.error && <p className="text-danger">{task.error}</p>}
+          <p>#{i + 1} {run.workflow && <strong>{run.workflow.steps[i].name} · </strong>}{task.instruction}</p>
+          {task.error && <p className="text-danger">{workflowFailure(task.error, t)}</p>}
         </div>
       </article>
     })}
     {run.status === 'running' && <button className="rw-link" disabled={busy} onClick={() => void confirmStop(run, act)}>
       <Square size={13}/>{t('team.stop')}</button>}
-    {run.status === 'review' && !compact && <button className="rw-btn" disabled={busy} onClick={() => void act(() => teams.accept(run))}>
-      <Check />{t('team.accept')}</button>}
     {run.status === 'failed' && <button className="rw-link" onClick={() => advanced(run)}>{t('flow.failed')}</button>}
     {error && <p role="alert">{error}</p>}
   </div>
-}
-
-function Report({ text }: { text: string }) {
-  const t = useT()
-  const [expanded, expand] = useState(false)
-  const long = text.length > 640 || text.split('\n').length > 9
-  return <>
-    <p className={!expanded && long ? 'line-clamp-6' : ''}>{text}</p>
-    {long && <button className="rw-link" aria-expanded={expanded} onClick={() => expand(!expanded)}>
-      {t(expanded ? 'desk.collapse' : 'desk.expand')}<ChevronRight size={14}/></button>}
-  </>
 }
 
 function Activity({ people, inspect }: Pick<Actions, 'people' | 'inspect'>) {
@@ -93,8 +81,11 @@ function Activity({ people, inspect }: Pick<Actions, 'people' | 'inspect'>) {
   </section>
 }
 
-export function RoomTimeline({ feed, people, inspect, advanced, name, topic, create, createLabel, focus, progress, active }: Actions & {
-  feed: Feed; name: string; topic: string; create: () => void; createLabel: string; focus: string[]; progress: boolean; active: boolean
+export function RoomTimeline({ feed, sent, people, openMessages, reply, retryChat, inspect, advanced, name, topic, create, createLabel, focus, progress, active }: Actions & {
+  openMessages: () => void
+  reply: (ref: RoomReplyRef) => void
+  retryChat: (run: TeamRun) => void
+  feed: Feed; sent: number; name: string; topic: string; create: () => void; createLabel: string; focus: string[]; progress: boolean; active: boolean
 }) {
   const t = useT()
   const fmt = useFmt()
@@ -102,10 +93,37 @@ export function RoomTimeline({ feed, people, inspect, advanced, name, topic, cre
   const follow = useRef(true)
   const previous = useRef<{ top: number; height: number }>(null)
   const [jump, showJump] = useState(false)
+  const [unread, setUnread] = useState(false)
   const { messages, runs, loading } = feed
+  const items = useMemo(() => progress ? [] : conversationItems(messages, runs), [progress, messages, runs])
+  const latest = items.at(-1)
+  const lastKey = latest && latest.key + (latest.kind === 'answer'
+    ? [latest.task.status, latest.task.dialogue?.length, latest.task.exchanges?.length, latest.task.exchange?.answer ? 1 : 0].join('/')
+    : '')
+  // Follow our own sends without remounting the log, collapsing expanded
+  // replies, or asking screen readers to announce the whole room again.
+  useLayoutEffect(() => {
+    if (!sent || progress) return
+    follow.current = true
+    previous.current = null
+    setUnread(false)
+    showJump(false)
+    const box = scroll.current
+    if (box) box.scrollTop = box.scrollHeight
+  }, [sent, progress])
+  const seen = useRef('')
+  useLayoutEffect(() => {
+    if (!lastKey) return
+    if (seen.current && !follow.current && !previous.current && seen.current !== lastKey) setUnread(true)
+    seen.current = lastKey
+  }, [lastKey])
   const relevant = focus.length ? people.filter(p => focus.includes(p.id)) : people
-  const current = progress ? messages.filter(m => m.runId && (!focus.length ||
-    runs.get(m.runId)?.tasks.some(a => focus.includes(a.agentId)))).reverse() : messages
+  const current = progress ? messages.filter(m => {
+    if (!m.runId) return false
+    const run = runs.get(m.runId)
+    if (run?.chat) return false
+    return !focus.length || run?.tasks.some(a => focus.includes(a.agentId))
+  }).reverse() : messages
   useLayoutEffect(() => {
     const box = scroll.current
     if (!active || !box || progress) return
@@ -115,21 +133,36 @@ export function RoomTimeline({ feed, people, inspect, advanced, name, topic, cre
       if (follow.current) box.scrollTop = box.scrollHeight
     })
     resize.observe(body)
+    resize.observe(box)
     return () => resize.disconnect()
   }, [progress, active])
   useLayoutEffect(() => {
     const el = scroll.current
     if (!el || !active) return
+    if (!progress && feed.jumpTarget.current) {
+      const target = document.getElementById(feed.jumpTarget.current)
+      feed.jumpTarget.current = ''
+      if (target && el.contains(target)) {
+        follow.current = false
+        target.scrollIntoView({ block: 'center', behavior: 'instant' })
+        target.focus({ preventScroll: true })
+        if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          target.animate([{ backgroundColor: 'var(--am-tint)' }, { backgroundColor: 'transparent' }], { duration: 1600 })
+        }
+        return
+      }
+    }
     if (previous.current && !feed.paging) {
       el.scrollTop = previous.current.top + el.scrollHeight - previous.current.height
       previous.current = null
     } else if (!progress && follow.current) el.scrollTop = el.scrollHeight
-  }, [messages, progress, active, runs, feed.paging])
+  }, [messages, progress, active, runs, feed.paging, feed.jumpTarget])
   return <div className="rw-stream">
     <div className="rw-scroll" ref={scroll} onScroll={e => {
       const el = e.currentTarget
       follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 65
       showJump(!follow.current)
+      if (follow.current) setUnread(false)
     }}>
       <div className="rw-thread" role="log" aria-label={t(progress ? 'room.progress' : 'room.messages')}>
         {progress && <div className="rw-summary-head">
@@ -138,6 +171,8 @@ export function RoomTimeline({ feed, people, inspect, advanced, name, topic, cre
           <p className="rw-note">{t('room.state')}</p>
           {!!focus.length && <strong>{relevant.map(p => '@' + p.name).join(' ')}</strong>}
         </div>}
+        {progress && <HandoffInbox messages={current} runs={runs} people={people} focus={focus}
+          open={key => { feed.jumpTarget.current = key; openMessages() }}/>}
         {!progress && !feed.older && !loading && !current.length && <section className="rw-intro">
           <span><Hash size={26} /></span><h2>{name}</h2>
           <p>{topic || t('room.intro')}</p>
@@ -153,18 +188,17 @@ export function RoomTimeline({ feed, people, inspect, advanced, name, topic, cre
         }}>{t('room.older')}</button>}
         {!progress && !loading && !current.length && !!people.length &&
           <Activity people={people.slice(0, 5)} inspect={inspect} />}
-        {current.map((message, i) => {
+        {!progress ? <Conversation ready={active && !loading && !feed.paging} items={items} people={people} inspect={inspect} reply={reply} retryChat={retryChat}
+          advanced={advanced} receive={feed.receive} refresh={feed.refresh} merge={feed.merge} /> : current.map(message => {
           const run = runs.get(message.runId)
-          const date = fmt.date(message.createdAt / 1000)
           return <div key={message.id}>
-            {!progress && (!i || fmt.date(current[i - 1].createdAt / 1000) !== date) && <div className="rw-date"><span>{date}</span></div>}
             <article className="rw-post">
               <Avatar person={{ id: 'me', name: t('room.me') }} size={38} />
               <div className="rw-body">
-                <div className="rw-author"><strong>{t('room.me')}</strong><time>{progress ? fmt.dateTime(message.createdAt / 1000) : fmt.time(message.createdAt / 1000)}</time></div>
-                {run && <div className="rw-address">{run.tasks.map(a => <span key={a.agentId}>@{people.find(p => p.id === a.agentId)?.name ?? a.agentName}</span>)}</div>}
+                <div className="rw-author"><strong>{t('room.me')}</strong><time>{fmt.dateTime(message.createdAt / 1000)}</time></div>
+                {run && <div className="rw-address">{run.tasks.filter((task, index, jobs) => jobs.findIndex(j => j.agentId === task.agentId) === index).map(a => <span key={a.agentId}>@{people.find(p => p.id === a.agentId)?.name ?? a.agentName}</span>)}</div>}
                 <p>{message.text}</p>
-                {run && <RunMessage run={run} people={people} inspect={inspect} advanced={advanced} compact={progress} receive={feed.receive} />}
+                {run && <RunProgress run={run} people={people} inspect={inspect} advanced={advanced} receive={feed.receive} />}
                 {message.runId && !run && <button className="rw-link" onClick={feed.refresh}>{t('room.history')}<RefreshCw size={14}/></button>}
               </div>
             </article>
@@ -177,6 +211,6 @@ export function RoomTimeline({ feed, people, inspect, advanced, name, topic, cre
     {!progress && jump && <button className="rw-btn rw-latest" onClick={() => {
       const el = scroll.current
       if (el) el.scrollTop = el.scrollHeight
-    }}><ArrowDown/>{t('room.newer')}</button>}
+    }}><ArrowDown/>{t(unread ? 'room.newReply' : 'room.newer')}</button>}
   </div>
 }

@@ -69,3 +69,63 @@ func TestRoomTeamSSHReport(t *testing.T) {
 		t.Fatalf("wrong local review context: %v", err)
 	}
 }
+
+// Three separate SSH endpoints, one kernel. Check the actual destinations of
+// both halves of the exchange, including the read-only reply in the original
+// workspace and resumption in the approved worktree.
+func TestRoomWorkflowSSHClarification(t *testing.T) {
+	const fixture = `#!/bin/sh
+set -eu
+message=$(/bin/cat)
+case "${0##*/}" in
+  codex)
+    case "$message" in
+      HANDOFF_REPLY*)
+        [ "$*" = "exec -s read-only -" ]
+        [ "$PWD" = "$HOME/repo" ]
+        case "$message" in *"Which code?"*) echo "use 409" ;; *) exit 22 ;; esac ;;
+      *) echo v1 > api.txt; echo "contract ready" ;;
+    esac ;;
+  claude)
+    case "$message" in *"contract ready"*) ;; *) exit 23 ;; esac
+    if [ "$PWD" = "$HOME/repo" ]; then
+      [ ! -e api.txt ]
+    else
+      [ "$(/bin/cat api.txt)" = v1 ]
+    fi
+    case "$message" in
+      *'"answer":"use 409"'*) echo "client handles 409" ;;
+      *) echo 'HANDOFF_ASK {"step":1,"question":"Which code?"}' ;;
+    esac ;;
+  gemini)
+    case "$message" in *"client handles 409"*) echo "checked conflict response"; echo "[PASS]" ;; *) exit 24 ;; esac ;;
+esac
+`
+	o, req := newSSHTeam(t, fixture)
+	req.Mode, req.RoomID = "parallel", "all"
+	confirmRoomTargets(t, o, req.Members)
+	req.Workflow = &WorkflowSpec{Name: "Deliver", Clarify: true, Steps: []WorkflowStage{
+		{Name: "API"}, {Name: "Client"}, {Name: "Verify", Gate: true},
+	}}
+	req.Assignments = []TeamAssignment{
+		{Instruction: "publish contract"},
+		{Instruction: "inspect contract", ReadOnly: true, DependsOn: []int{1}},
+		{Instruction: "verify behavior", ReadOnly: true, DependsOn: []int{2}},
+	}
+	for _, git := range []bool{false, true} {
+		req.Git = git
+		draft, err := o.TeamPlan(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = o.TeamStart(draft.ID, draft.Revision, req.Assignments); err != nil {
+			t.Fatal(err)
+		}
+		run := waitTeam(t, o, draft.ID, "review")
+		o.core.teams.wg.Wait()
+		ex := run.Tasks[1].Exchange
+		if ex == nil || ex.Step != 1 || ex.Answer != "use 409" || !passedReview(run.Tasks[2].Result) || (run.Tasks[0].PatchBytes > 0) != git {
+			t.Fatalf("Git=%v: unexpected workflow result %+v", git, run.Tasks)
+		}
+	}
+}

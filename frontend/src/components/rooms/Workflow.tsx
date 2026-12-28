@@ -1,0 +1,576 @@
+import { ArrowLeft, Check, ChevronRight, Copy, GitBranch, ListChecks, LoaderCircle, MessagesSquare,
+  Play, Plus, Power, RotateCcw, Save, Settings2, ShieldCheck, Trash2, Waypoints, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { errText, orch, rooms, teams } from '../../lib/api'
+import { knowledgeLabel, newRoomId, projectDocumentVersions, type Person, type RoomDepartment } from '../../lib/rooms'
+import { changeReview, hasVersion, type Alignment } from '../../lib/changeReview'
+import { employeeCode } from '../../lib/staff'
+import { eligible, sharedWorkspace, type TeamRun } from '../../lib/team'
+import { changeOrchestration } from '../../lib/teamControl'
+import {
+  canvasPosition, defaultRounds, emptyStep, handoffAssignment, hasRoutes, invalidRoute, invalidRule, invalidStep, normalizeTemplate,
+  presets, presetTemplate, questionLimit, roundOptions, sameWorkflow, shiftStep,
+  workflowSpec, workflowText, type WorkflowStep, type WorkflowTemplate,
+} from '../../lib/workflow'
+import { autoLayout, expandGraph, hydrateGraph, linkId, linkSteps, sameCanvas, selectedLink, unlinkSteps, type LinkKind } from '../../lib/workflowGraph'
+import { confirmAction } from '../../store/useConfirm'
+import { useI18n, useT } from '../../store/useI18n'
+import { directoryText } from './directoryText'
+import { Avatar, Sheet } from './RoomParts'
+import { WorkflowBoard, type Addition, type TaskRange } from './WorkflowBoard'
+import { ModulePalette } from './ModulePalette'
+import { NodeInspector } from './NodeInspector'
+import { EdgeEditor, RuleSummary } from './EdgeEditor'
+import { edgeText } from './edgeText'
+import { canvasText } from './canvasText'
+import './workflow.css'
+import './workflowCanvas.css'
+
+type Props = {
+  alignment?: Alignment
+  departments: RoomDepartment[]
+  roomName: string
+  people: Person[]
+  room: string
+  revision: number
+  goal: string
+  close: () => void
+  saved: (run: TeamRun, message: string) => void
+}
+type Library = Awaited<ReturnType<typeof rooms.workflows>>
+
+type Review = { owners: Person[]; flow: WorkflowTemplate; revision: number }
+function StepInfo({ step, number }: { step: WorkflowStep; number: number }) {
+  const t = useT()
+  const tx = workflowText(useI18n(s => s.lang))
+  return <span className="wf-info">
+    <span className="wf-line"><strong>{step.name || tx('stage') + ' ' + number}</strong>
+      {step.gate && <span className="wf-badge"><ShieldCheck size={13}/>{tx('gate')}</span>}
+      {!step.readOnly && <span className="wf-badge wf-write">{t('team.write')}</span>}</span>
+    <small>{step.role && step.role + ' · '}{step.dependsOn.length
+      ? tx('incoming') + ' ' + step.dependsOn.map(d => '#' + d).join(' + ') : tx('start')}</small>
+    {!!step.repairTo?.length && <small className="wf-return"><RotateCcw size={12}/>{tx('returnTo')} {step.repairTo.map(n => '#' + n).join(' / ')}</small>}
+  </span>
+}
+
+
+function Limits({ flow, patch }: { flow: WorkflowTemplate; patch?: (part: Partial<WorkflowTemplate>) => void }) {
+  const tx = workflowText(useI18n(s => s.lang))
+  const et = edgeText(useI18n(s => s.lang))
+  const q = questionLimit(flow)
+  const hasRules = flow.steps.some(s => s.handoffs?.length)
+  const inherits = flow.steps.some(s => s.dependsOn.some(n => !s.handoffs?.some(h => h.from === n)))
+  const targets = new Set(flow.steps.flatMap(s => s.repairTo ?? []))
+  const readonly = flow.steps.flatMap((s, i) => targets.has(i + 1) && s.readOnly ? ['#' + (i + 1)] : [])
+  return <div className="wf-limits">
+    {!!targets.size && <section className="wf-repair-plan">
+      <div>
+        <strong><RotateCcw size={16}/>{tx('repairPlan')}</strong>
+        <label>{tx('repairs')} {patch
+          ? <select className="wf-max-repairs" value={flow.maxRepairs} onChange={e => patch({ maxRepairs: Number(e.target.value) })}>
+            {roundOptions.map(n => <option key={n}>{n}</option>)}
+          </select>
+          : <b>{flow.maxRepairs}</b>}</label>
+      </div>
+      <p className="rw-note">{tx('repairCost')}</p>
+      {!!readonly.length && <p className="wf-readonly">{readonly.join(' / ')} · {tx('readOnlyReturn')}</p>}
+    </section>}
+    {(patch || !hasRules || inherits) && <section>
+      {hasRules && <strong>{et('current')}</strong>}
+      <div>
+        {patch ? <label className="wf-option"><input className="wf-clarify" type="checkbox" checked={!!flow.clarify}
+          onChange={e => patch({ clarify: e.target.checked, maxQuestions: flow.maxQuestions || defaultRounds })}/>
+          <MessagesSquare size={16}/>{tx('clarify')}</label> :
+          <strong><MessagesSquare size={16}/>{tx(q ? 'clarify' : 'noClarify')}</strong>}
+        {!!q && <label>{tx('questions')} {patch
+          ? <select className="wf-max-questions" value={q} onChange={e => patch({ maxQuestions: Number(e.target.value) })}>
+            {roundOptions.map(n => <option key={n}>{n}</option>)}
+          </select>
+          : <b>{q}</b>}</label>}
+      </div>
+      {!!q && !hasRules && <p className="rw-note">{tx('cost', 2 * q)}</p>}
+      {hasRules && <p className="rw-note">{et('inherited')}</p>}
+      {!q && !targets.size && !hasRules && patch && <p className="rw-note">{tx('parallel')}</p>}
+    </section>}
+  </div>
+}
+
+function Preview({ template, goal, owners, selected }: {
+  template: WorkflowTemplate; goal: string; owners: Person[]; selected?: TaskRange
+}) {
+  const t = useT()
+  const tx = workflowText(useI18n(s => s.lang))
+  return <div className="wf-preview">
+    <h2>{template.name}</h2>
+    <p className="rw-goal">{goal}</p>
+    {template.rules && <p className="wf-instructions"><strong>{tx('rules')}</strong> · {template.rules}</p>}
+    <Limits flow={template}/>
+    <RuleSummary flow={template} owners={owners}/>
+    {template.steps.some(s => s.gate) && <p className="wf-callout"><ShieldCheck size={16}/>{tx('verdict')}</p>}
+    <div className="wf-rows">
+      {template.steps.map((step, i) => {
+        const p = owners[i]
+        return <article className="wf-item" key={i} data-task={i + 1}
+          data-highlight={!!selected && selected.first <= i + 1 && selected.last >= i + 1}>
+          <header>
+            <span className="wf-index">{i + 1}</span>
+            <StepInfo step={step} number={i + 1}/>
+            <span className="wf-selected"><Avatar person={p} size={26}/><strong>{p.name}</strong></span>
+          </header>
+          <div className="wf-check">
+            <p className="wf-instructions">{step.instruction}</p>
+            {!!step.repairTo?.length && <small className="wf-return"><RotateCcw size={12}/>{step.repairTo.map(n =>
+              '#' + n + ' ' + owners[n - 1].name + ' · ' + t(template.steps[n - 1].readOnly ? 'team.readOnly' : 'team.write')).join(' / ')}</small>}
+            <small>{[employeeCode(p.agent.employeeNo), step.departmentId && p.department, p.cli, p.host.name, p.project.name, p.workspace.name, p.workspace.remotePath].filter(Boolean).join(' · ')}</small>
+            <small>{t(step.readOnly ? 'team.readOnly' : 'team.write')} · {t('room.resources', {
+              n: p.profile?.skillIds?.length ?? 0, k: p.profile?.memoryIds?.length ?? 0,
+            })}</small>
+            {!!p.knowledge.length && <small>{t('room.included')} · {p.knowledge.map(knowledgeLabel).join('、')}</small>}
+          </div>
+        </article>
+      })}
+    </div>
+  </div>
+}
+
+
+const portrait = () => matchMedia('(max-width: 620px) and (orientation: portrait)').matches
+
+function slots(steps: WorkflowStep[]) {
+  return steps.reduce((n, s) => n + Math.max(1, s.memberIds?.length || 0), 0)
+}
+
+export function Workflow({ alignment, people, room, roomName, departments, revision, goal: initialGoal, close, saved }: Props) {
+  const t = useT()
+  const lang = useI18n(s => s.lang)
+  const tx = workflowText(lang)
+  const dt = directoryText(lang)
+  const [library, setLibrary] = useState<Library>()
+  const [enabled, setEnabled] = useState<boolean>()
+  const [reload, retry] = useState(0)
+  const [loadError, fail] = useState('')
+  const [base, reset] = useState(() => hydrateGraph(alignment?.participants
+    ? changeReview(lang, alignment.participants, alignment.doc)
+    : presetTemplate('delivery', lang, people), portrait()))
+  const [flow, edit] = useState(base)
+  const [goal, update] = useState(initialGoal)
+  const [git, setGit] = useState(false)
+  const [review, preview] = useState<Review>()
+
+  const ct = canvasText(lang)
+  const [panel, show] = useState('')
+  const [fitKey, refit] = useState(0)
+  const [past, remember] = useState<WorkflowTemplate[]>([])
+  const [future, rewind] = useState<WorkflowTemplate[]>([])
+  const root = useRef<HTMLDivElement>(null)
+  const index = flow.steps.findIndex(s => s.nodeId === panel)
+  const edge = selectedLink(flow.steps, panel)
+  const count = slots(flow.steps)
+  const [busy, wait] = useState(false)
+  const [error, warn] = useState('')
+  const [notice, notify] = useState('')
+  const templates = library?.templates ?? []
+  const custom = !alignment && templates.some(t => t.id === flow.id)
+  const dirty = JSON.stringify(flow) !== JSON.stringify(base)
+  const stale = !!review && (review.revision !== revision || review.owners.some(p => {
+    const live = people.find(item => item.id === p.id)
+    return !live || live.workspace.id !== p.workspace.id || live.workspace.remotePath !== p.workspace.remotePath ||
+      live.project.id !== p.project.id || live.host.id !== p.host.id || live.host.name !== p.host.name ||
+      live.agent.command !== p.agent.command || live.name !== p.name
+  }))
+  useEffect(() => {
+    let active = true
+    void Promise.all([rooms.workflows(), orch.config()]).then(([data, config]) => {
+      if (!active) return
+      // A retry may refresh the switch, but must never rebase unsaved edits
+      // onto somebody else's revisions without a visible conflict.
+      setLibrary(current => current ?? data)
+      setEnabled(config.enabled)
+      fail('')
+    }).catch(e => { if (active) fail(errText(e)) })
+    return () => { active = false }
+  }, [reload])
+
+
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => notify(''), 2400)
+    return () => clearTimeout(timer)
+  }, [notice])
+
+  function reveal(selector: string) {
+    if (selector === '.wf-name' || selector === '.wf-limits') show('settings')
+    else show('')
+    requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(selector)?.focus())
+  }
+  function patch(change: Partial<WorkflowTemplate>) {
+    if (busy || review) return
+    const next = { ...flow, ...change }
+    if (change.steps) {
+      if (!hasRoutes(change.steps)) next.maxRepairs = 0
+      else if (!flow.maxRepairs) next.maxRepairs = defaultRounds
+    }
+    if (JSON.stringify(next) === JSON.stringify(flow)) return
+    warn(''); notify('')
+    remember([...past.slice(-49), flow])
+    rewind([])
+    edit(next)
+  }
+  function history(redo: boolean) {
+    const next = (redo ? future : past).at(-1)
+    if (!next || busy || review) return
+    remember(redo ? [...past, flow] : past.slice(0,-1))
+    rewind(redo ? future.slice(0,-1) : [...future, flow])
+    if (!next.steps.some(s => s.nodeId === panel) && !selectedLink(next.steps, panel)) show('')
+    warn(''); notify('')
+    edit(next)
+  }
+  function replace(template: WorkflowTemplate) {
+    const loaded = hydrateGraph(template, portrait())
+    edit(loaded); reset(loaded); remember([]); rewind([]); show('')
+    refit(k => k + 1)
+    warn(''); notify('')
+  }
+  async function discard() {
+    return confirmAction({
+      title: dt('discard'), message: flow.name || tx('blank'), confirmLabel: dt('discardAction'), tone: 'warning',
+    })
+  }
+  function back() {
+    show('')
+    preview(undefined)
+    warn('')
+  }
+  async function dismiss() {
+    if (busy) return
+    if (review) return back()
+    if (panel) { show(''); return }
+    if (!(dirty || goal !== initialGoal) || await discard()) close()
+  }
+  async function choose(id: string) {
+    if (busy || (dirty && !await discard())) return
+    const preset = presets.find(key => key === id)
+    const next = preset ? presetTemplate(preset, lang, people) : templates.find(item => item.id === id)
+    if (next) replace(id === 'blank' ? { ...next, steps: [] } : normalizeTemplate(next))
+  }
+
+  function changeNode(id: string, change: Partial<WorkflowStep>) {
+    patch({ steps: flow.steps.map(s => s.nodeId === id ? { ...s, ...change } : s) })
+  }
+  function add(m: Addition, at?: {x:number;y:number}) {
+    if (flow.steps.length >= 12) { warn(ct('full')); return }
+    const person = m.type === 'person' && m.id ? people.find(p => p.id === m.id) : undefined
+    const dept = m.type === 'department' ? departments.find(d => d.id === m.id) : undefined
+    const available = dept ? people.filter(p => p.profile?.departmentId === dept.id && eligible(p)) : []
+    const pos = { x: 0, y: 0 }
+    const columns = portrait() ? 2 : 3
+    for (let i = 0; !at && i < 48; i++) {
+      pos.x = (i % columns) * 336
+      pos.y = Math.floor(i / columns) * 264
+      if (flow.steps.every(s => Math.abs(s.position!.x - pos.x) > 250 || Math.abs(s.position!.y - pos.y) > 155)) break
+    }
+    const step: WorkflowStep = {
+      ...emptyStep(0), nodeId: newRoomId(), position: canvasPosition(at || pos), gate: m.type === 'review',
+      name: dept?.name || person?.name || ct(m.type === 'review' ? 'review' : 'owner'),
+      role: person?.profile?.title || '', agentId: person?.id || '',
+      ...(dept && { departmentId: dept.id, memberIds: available.map(p => p.id) }),
+    }
+    patch({ steps: [...flow.steps, step] })
+    show(step.nodeId!)
+    if (!at) refit(k => k + 1)
+  }
+  async function remove(id: string) {
+    const i = flow.steps.findIndex(s => s.nodeId === id)
+    if (i < 0) return
+    const steps = flow.steps.length > 1 ? shiftStep(flow.steps, i, 0) : []
+    if (!steps) return
+    const affected = flow.steps.flatMap((s, j) => {
+      if (i === j) return []
+      const next = steps[j > i ? j - 1 : j]
+      return s.dependsOn.includes(i + 1) || (s.repairTo?.length ?? 0) !== (next.repairTo?.length ?? 0)
+        ? ['#' + (j + 1) + ' ' + s.name] : []
+    })
+    if (!await confirmAction({ title: tx('delete') + ' · ' + flow.steps[i].name,
+      message: affected.length ? tx('detach') : flow.name, points: affected, confirmLabel: t('common.delete'), tone: 'danger' })) return
+    patch({ steps }); show('')
+  }
+  function link(from: string, to: string, kind: LinkKind) {
+    const next = linkSteps(flow.steps, from, to, kind)
+    if (typeof next === 'string') { warn(ct(next)); return }
+    patch({ steps: next })
+  }
+  async function unlink(from: string, to: string, kind: LinkKind) {
+    const steps = unlinkSteps(flow.steps, from, to, kind)
+    if (kind === 'handoff' && steps.some((s, i) => s.repairTo?.length !== flow.steps[i].repairTo?.length &&
+      (s.repairTo?.length || 0) < (flow.steps[i].repairTo?.length || 0)) &&
+      !await confirmAction({ title: ct('unlink'), message: ct('prune'), confirmLabel: t('common.delete'), tone: 'warning' })) return
+    patch({ steps })
+    if (edge) show('')
+  }
+  function validate() {
+    if (!flow.steps.length) { warn(ct('empty')); return false }
+    if (count > 12) { warn(ct('full')); return false }
+    if (!flow.name.trim()) { warn(tx('name')); reveal('.wf-name'); return false }
+    if ((flow.clarify && !roundOptions.includes(questionLimit(flow))) ||
+      (hasRoutes(flow.steps) && !roundOptions.includes(flow.maxRepairs ?? 0))) {
+      warn(tx('range'))
+      reveal('.wf-limits')
+      return false
+    }
+    const broken = invalidRoute(flow.steps)
+    if (broken !== -1) {
+      show(flow.steps[broken].nodeId!)
+      warn('#' + (broken + 1) + ' · ' + tx('disconnect'))
+      return false
+    }
+    const bad = invalidRule(flow.steps)
+    if (bad) {
+      show(linkId(flow.steps, bad))
+      warn('#' + bad.from + ' → #' + bad.to + ' · ' + edgeText(lang)(bad.error))
+      return false
+    }
+    const i = invalidStep(flow.steps)
+    if (i < 0) return true
+    show(flow.steps[i].nodeId!)
+    warn('#' + (i + 1) + ' · ' + tx('invalid'))
+    return false
+  }
+
+  async function persist(action: 'save' | 'copy' | 'remove') {
+    if (busy || !library) return
+    const remove = action === 'remove'
+    const fresh = action === 'copy' || !custom
+    if (remove) {
+      if (!await confirmAction({ title: tx('remove'), message: base.name, confirmLabel: t('common.delete'), tone: 'danger' })) return
+    } else {
+      if (!validate()) return
+      if (fresh && templates.length >= 32) return warn(tx('full'))
+      if (templates.some(item => (fresh || item.id !== flow.id) && item.name.toLowerCase() === flow.name.trim().toLowerCase())) {
+        warn(tx('duplicate'))
+        reveal('.wf-name')
+        return
+      }
+    }
+    const item = normalizeTemplate({ ...flow, id: fresh ? newRoomId() : flow.id })
+    const entries = remove ? templates.filter(t => t.id !== item.id) :
+      fresh ? [item, ...templates] : templates.map(t => t.id === item.id ? item : t)
+    wait(true)
+    warn('')
+    notify('')
+    try {
+      const data = await rooms.saveWorkflows(library.revision, entries)
+      setLibrary(data)
+      if (remove) replace(presetTemplate('delivery', lang, people))
+      else {
+        const stored = data.templates.find(t => t.id === item.id)
+        if (!stored || !sameCanvas(item, stored)) {
+          // An older server might return a template without the selected
+          // recovery rules. Keep the user's edit and its ID for resubmission.
+          if (stored) {
+            reset(normalizeTemplate(stored))
+            edit(item)
+          }
+          warn(tx('partialSave'))
+          return
+        }
+        const updated = normalizeTemplate(stored)
+        edit(updated); reset(updated)
+        if (fresh) { remember([]); rewind([]) }
+        notify(tx('saved'))
+      }
+    } catch (e) {
+      const reason = errText(e)
+      warn(reason.includes('workflow templates changed') ? tx('changed') : reason)
+    } finally { wait(false) }
+  }
+
+  function check() {
+    if (!validate()) return
+    if (!goal.trim()) { warn(t('room.goal')); reveal('.wf-goal'); return }
+    const expanded = expandGraph(flow, people)
+    if ('error' in expanded) {
+      show(flow.steps[expanded.index].nodeId!)
+      warn('#' + (expanded.index + 1) + ' · ' + (expanded.error === 'limit' ? ct('full') :
+        expanded.error === 'department' ? ct('noTeam') : tx('target')))
+      return
+    }
+    const doc = alignment?.doc
+    if (doc && !expanded.owners.every(owner => hasVersion(owner, doc))) {
+      warn(t('desk.targetChanged'))
+      return
+    }
+    warn(''); notify(''); show('')
+    preview({ ...expanded, revision })
+  }
+  async function run() {
+    if (busy || stale || !review || enabled == null) return
+    wait(true)
+    warn('')
+    const normalized = normalizeTemplate(review.flow)
+    const assignments = normalized.steps.map(handoffAssignment)
+    const workflow = workflowSpec(normalized)
+    let draft: TeamRun | undefined
+    try {
+      if (!enabled) {
+        const config = await changeOrchestration(true)
+        setEnabled(config.enabled)
+        return
+      }
+      draft = await teams.plan({
+        roomId: room, directoryRevision: review.revision, goal: goal.trim(), mode: 'parallel', planner: 'manual', git,
+        workflow, assignments, members: review.owners.map((p, i) => ({
+          agentId: p.id, role: normalized.steps[i].role, projectDocs: projectDocumentVersions(p), projectId: p.project.id, workspaceId: p.workspace.id, serverId: p.host.id,
+        })),
+      })
+      // Do not start a stale draft or let an older service silently drop AI review gates.
+      if (draft.roomId !== room || !sameWorkflow(workflow, draft.workflow) ||
+        draft.tasks.length !== review.owners.length || draft.git !== git || draft.tasks.some((task, i) => {
+          const p = review.owners[i]
+          const docs = projectDocumentVersions(p)
+          return Object.keys(task.projectDocs ?? {}).length !== Object.keys(docs).length ||
+            Object.entries(docs).some(([id, version]) => task.projectDocs?.[id] !== version) || p.id !== task.agentId || p.host.name !== task.hostName || p.workspace.remotePath !== task.path ||
+            p.agent.command.trim() !== task.cli || p.id !== normalized.steps[i].agentId ||
+            task.readOnly !== assignments[i].readOnly || task.instruction !== assignments[i].instruction ||
+            JSON.stringify(task.dependsOn) !== JSON.stringify(assignments[i].dependsOn)
+        })) throw new Error(t('desk.targetChanged'))
+      saved(await teams.start(draft, assignments), '')
+    } catch (e) {
+      if (draft) saved(draft, t('room.draft') + ' ' + errText(e))
+      else {
+        warn(errText(e))
+        retry(n => n + 1)
+      }
+    } finally { wait(false) }
+  }
+
+
+  // A module can expand into several numbered tasks. In review, show the
+  // exact numbers used in the reports and REVISE directives on both sides.
+  const ranges = review && flow.steps.map((s, i) => {
+    const first = slots(flow.steps.slice(0, i)) + 1
+    return { first, last: first + slots([s]) - 1 }
+  })
+  function select(id: string) {
+    show(id)
+    const range = ranges?.[flow.steps.findIndex(s => s.nodeId === id)]
+    if (range) root.current?.querySelector('[data-task="' + range.first + '"]')?.scrollIntoView({ block: 'start' })
+  }
+  const title = review ? tx('check') : ct('canvas')
+  const showPanel = review || edge || panel === 'settings' || index >= 0
+  const exit = async () => {
+    if (!busy && (!(dirty || goal !== initialGoal) || await discard())) close()
+  }
+  const closePanel = () => show('')
+  const warning = stale ? t('desk.targetChanged') : error || loadError
+  return <Sheet wide title={title} close={dismiss} busy={busy}>
+    <div ref={root} className="wc-workspace" data-panel={!!showPanel} data-picker={panel === 'palette'} data-preview={!!review}
+      onKeyDown={e => {
+        if (busy || review || e.nativeEvent.isComposing || (e.target as HTMLElement).matches('input,textarea,select')) return
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+          e.preventDefault()
+          history(e.shiftKey)
+        }
+      }}>
+      <header className="wc-top" inert={busy}>
+        <button className="rw-icon wc-exit" onClick={() => void (review ? back() : exit())} aria-label={t('team.back')}><ArrowLeft/></button>
+        <div className="wc-context"><Waypoints size={18}/><span>{roomName}</span><ChevronRight size={14}/></div>
+        <label className="wf-template">
+          <select disabled={!!review || !!alignment} value={flow.id} aria-label={tx('template')} onChange={e => void choose(e.target.value)}>
+            {alignment && <option value={base.id}>{base.name}</option>}
+            <optgroup label={tx('builtin')}>
+              {presets.map(key => <option key={key} value={key}>{key === 'blank' ? tx('blank') : presetTemplate(key, lang).name}</option>)}
+            </optgroup>
+            {!!templates.length && <optgroup label={tx('shared')}>
+              {templates.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+            </optgroup>}
+          </select>
+        </label>
+        {!review && !alignment && <button className="rw-icon wf-blank" title={ct('create')} aria-label={ct('create')} onClick={() => void choose('blank')}><Plus/></button>}
+        <div className="wc-spacer"/>
+        {!review && <>
+          <button className="rw-icon wc-settings" aria-pressed={panel === 'settings'} aria-label={ct('setup')} title={ct('setup')}
+            onClick={() => show(panel === 'settings' ? '' : 'settings')}><Settings2/></button>
+          {!alignment && <button className="rw-btn wf-save" disabled={!library || (custom && !dirty)} title={tx('sharing')} aria-label={tx('save')}
+            onClick={() => void persist('save')}><Save/><span>{tx('save')}</span></button>}
+          <button className="rw-btn rw-primary wf-next" disabled={enabled == null} onClick={check}><Play/>{tx('check')}</button>
+        </>}
+      </header>
+      <div className="wc-main">
+        <div className="wc-palette-wrap" inert={busy || !!review}>
+          <ModulePalette people={people} departments={departments} add={add} close={closePanel}/>
+        </div>
+        <div className="wc-content" inert={busy}>
+          <WorkflowBoard key={flow.id} steps={flow.steps} people={people} departments={departments} selected={edge || index >= 0 ? panel : ''}
+            select={select} ranges={ranges} fitKey={fitKey} add={add} move={(id, position) => changeNode(id, {position})}
+            remove={remove} link={link} unlink={unlink} showPalette={() => show('palette')}
+            undo={past.length ? () => history(false) : undefined} redo={future.length ? () => history(true) : undefined}
+            arrange={() => { patch({steps:autoLayout(flow.steps, portrait())}); refit(k => k + 1) }}/>
+          <div className="wc-composer" inert={!!review}>
+            <div className="wc-summary">
+              <strong>{flow.name || ct('create')}</strong>
+              {!review && flow.steps.some(s => s.dependsOn.length) &&
+                <span className="wc-edge-tip"><Settings2 size={14}/>{edgeText(lang)('tip')}</span>}
+              <small>{ct('steps', flow.steps.length)}</small>
+              <small data-over={count > 12}>{ct('tasks', count)}</small>
+              {git && <small><GitBranch size={14}/> Git</small>}
+            </div>
+            <label><textarea className="wf-goal" rows={2} maxLength={4000} placeholder={t('room.goal')} value={goal}
+              aria-label={t('team.goal')} onChange={e => { warn(''); update(e.target.value) }}/></label>
+          </div>
+        </div>
+        {!!showPanel && <div className="wc-drawer">
+          {review ? <>
+            <header className="wc-drawer-head"><h2>{title}</h2>
+              <button disabled={busy} className="rw-icon" onClick={back} aria-label={t('team.back')}><X/></button>
+            </header>
+            <div className="rw-scroll wf-form wc-preview-body">
+              {flow.steps.some(s => s.departmentId) && <p className="wf-callout">{ct('roster')}</p>}
+              <Preview template={review.flow} goal={goal} owners={review.owners} selected={ranges?.[index]}/>
+              <p className="rw-note">{t(git ? 'flow.git' : 'flow.direct')}</p>
+              {git && <p className="rw-note">{t('team.transfer')} {t('flow.limits')}</p>}
+              {!git && sharedWorkspace(review.owners) && <p className="rw-note">{t('team.parallelConflict')}</p>}
+              <p className="rw-note">{t('flow.permission')} {t('room.perMember')}</p>
+            </div>
+            <footer className="rw-actions wf-actions">
+              <button className="rw-btn wf-back" disabled={busy} onClick={back}>{t('team.back')}</button>
+              <button className="rw-btn rw-primary wf-start" disabled={busy || stale || enabled == null} onClick={() => void run()}>
+                {busy ? <LoaderCircle className="animate-spin"/> : enabled ? <Play/> : <Power/>}
+                {t(enabled === false ? 'team.enable' : 'room.review')}
+              </button>
+            </footer>
+          </> : panel === 'settings' ? <>
+            <header className="wc-drawer-head"><h2>{ct('setup')}</h2>
+              <button className="rw-icon wc-panel-close" onClick={closePanel} aria-label={t('common.close')}><X/></button>
+            </header>
+            <fieldset className="rw-scroll wf-form wc-options" disabled={busy}>
+              <label>{tx('name')}<input className="wf-name" maxLength={64} value={flow.name} onChange={e => patch({name:e.target.value})}/></label>
+              <label>{tx('rules')}<textarea className="wf-rules" rows={4} maxLength={2000} placeholder={tx('guidance')} value={flow.rules}
+                onChange={e => patch({rules:e.target.value})}/></label>
+              <Limits flow={flow} patch={patch}/>
+              <label className="wf-option"><input className="wf-git" type="checkbox" checked={git}
+                onChange={e => setGit(e.target.checked)}/><GitBranch size={16}/>{t('team.git')}</label>
+              <p className="rw-note">{t(git ? 'flow.git' : 'flow.direct')}</p>
+              {git && <p className="rw-note">{t('team.transfer')} {t('flow.limits')}</p>}
+              {!alignment && <p className="wf-sharing"><ListChecks size={16}/>{tx('sharing')}</p>}
+              {custom && <div className="wc-manage">
+                <button className="rw-btn wf-copy" onClick={() => void persist('copy')}><Copy/>{tx('copy')}</button>
+                <button className="rw-btn wf-remove" onClick={() => void persist('remove')}><Trash2/>{t('common.delete')}</button>
+              </div>}
+            </fieldset>
+          </> : edge ?
+            <EdgeEditor key={panel} flow={flow} link={edge} people={people} departments={departments}
+              select={show} change={changeNode} close={closePanel}
+              unlink={() => void unlink(flow.steps[edge.from - 1].nodeId!, flow.steps[edge.to - 1].nodeId!, edge.kind)}/>
+            : <NodeInspector key={panel} steps={flow.steps} index={index} people={people} departments={departments}
+            patch={part => changeNode(panel, part)} remove={() => void remove(panel)} close={closePanel} select={show} unlink={unlink}/>}
+        </div>}
+        {(warning || notice) && <div className="wc-feedback">
+          {warning ? <p role="alert">{warning}
+            {loadError && <button className="rw-link" onClick={() => retry(n => n + 1)}>{t('common.retry')}</button>}
+            {!stale && !loadError && <button className="rw-icon" onClick={() => warn('')} aria-label={t('common.close')}><X/></button>}
+          </p> : <p role="status"><Check size={16}/>{notice}</p>}
+        </div>}
+      </div>
+    </div>
+  </Sheet>
+}

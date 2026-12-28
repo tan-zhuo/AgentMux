@@ -11,7 +11,7 @@ import (
 )
 
 const agentCols = `id, workspace_id, name, command, tmux_session, tmux_window, tmux_pane_id,
-	status, activity, attention, waiting_since, last_seen, pid, progress_text, created_at`
+	status, activity, attention, waiting_since, last_seen, pid, progress_text, created_at, employee_no, archived FROM agents JOIN employee_ids ON agent_id = agents.id`
 
 func scanAgent(sc interface{ Scan(...any) error }) (Agent, error) {
 	var (
@@ -20,7 +20,7 @@ func scanAgent(sc interface{ Scan(...any) error }) (Agent, error) {
 		pid      sql.NullInt64
 	)
 	err := sc.Scan(&a.ID, &a.WorkspaceID, &a.Name, &a.Command, &a.TmuxSession, &a.TmuxWindow,
-		&a.TmuxPaneID, &a.Status, &a.Activity, &a.Attention, &a.WaitingSince, &lastSeen, &pid, &a.ProgressText, &a.CreatedAt)
+		&a.TmuxPaneID, &a.Status, &a.Activity, &a.Attention, &a.WaitingSince, &lastSeen, &pid, &a.ProgressText, &a.CreatedAt, &a.EmployeeNo, &a.Archived)
 	if err != nil {
 		return Agent{}, err
 	}
@@ -35,9 +35,14 @@ func scanAgent(sc interface{ Scan(...any) error }) (Agent, error) {
 	return a, nil
 }
 
-// ListAgents returns every configured agent.
-func (s *Store) ListAgents() ([]Agent, error) {
-	rows, err := s.db.Query(`SELECT ` + agentCols + ` FROM agents ORDER BY name COLLATE NOCASE`)
+// ListAgents is the active pool for terminals, pollers and dispatch.
+func (s *Store) ListAgents() ([]Agent, error) { return s.listAgents(false) }
+
+// ListAgentRecords includes archived records, for roster maintenance only.
+func (s *Store) ListAgentRecords() ([]Agent, error) { return s.listAgents(true) }
+
+func (s *Store) listAgents(includeArchived bool) ([]Agent, error) {
+	rows, err := s.db.Query(`SELECT `+agentCols+` WHERE archived=0 OR ? ORDER BY name COLLATE NOCASE`, includeArchived)
 	if err != nil {
 		return nil, err
 	}
@@ -54,10 +59,20 @@ func (s *Store) ListAgents() ([]Agent, error) {
 	return out, rows.Err()
 }
 
-// GetAgent loads one agent by id.
+var ErrArchived = errors.New("employee archived, restore before continuing")
+
+// GetAgent never authorizes work against a retired definition.
 func (s *Store) GetAgent(id string) (Agent, error) {
-	row := s.db.QueryRow(`SELECT `+agentCols+` FROM agents WHERE id = ?`, id)
-	a, err := scanAgent(row)
+	a, err := s.AgentRecord(id)
+	if err == nil && a.Archived {
+		return Agent{}, ErrArchived
+	}
+	return a, err
+}
+
+// AgentRecord includes archived records for profile resolution and restore.
+func (s *Store) AgentRecord(id string) (Agent, error) {
+	a, err := scanAgent(s.db.QueryRow(`SELECT `+agentCols+` WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Agent{}, fmt.Errorf("agent %s: %w", id, ErrNotFound)
 	}
@@ -85,27 +100,31 @@ func (s *Store) SaveAgent(a Agent) (Agent, error) {
 	if a.ID == "" {
 		a.ID = uuid.NewString()
 		a.CreatedAt = time.Now().Unix()
-		_, err := s.db.Exec(`INSERT INTO agents
-			(id, workspace_id, name, command, tmux_session, tmux_window, tmux_pane_id,
-			 status, progress_text, created_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?)`,
-			a.ID, a.WorkspaceID, a.Name, a.Command, a.TmuxSession, a.TmuxWindow, a.TmuxPaneID,
-			string(a.Status), a.ProgressText, a.CreatedAt)
-		return a, err
+		if err := insertAgent(s.db, a); err != nil {
+			return Agent{}, err
+		}
+		return s.GetAgent(a.ID)
 	}
 	_, err := s.db.Exec(`UPDATE agents SET
 			workspace_id = ?, name = ?, command = ?, tmux_session = ?, tmux_window = ?
-		WHERE id = ?`,
+		WHERE id = ? AND id IN (SELECT agent_id FROM employee_ids WHERE archived = 0)`,
 		a.WorkspaceID, a.Name, a.Command, a.TmuxSession, a.TmuxWindow, a.ID)
 	if err != nil {
 		return Agent{}, err
 	}
-	return s.getAgentLocked(a.ID)
+	return s.GetAgent(a.ID)
 }
 
-func (s *Store) getAgentLocked(id string) (Agent, error) {
-	row := s.db.QueryRow(`SELECT `+agentCols+` FROM agents WHERE id = ?`, id)
-	return scanAgent(row)
+func insertAgent(db interface {
+	Exec(string, ...any) (sql.Result, error)
+}, a Agent) error {
+	_, err := db.Exec(`INSERT INTO agents
+		(id, workspace_id, name, command, tmux_session, tmux_window, tmux_pane_id,
+		 status, progress_text, created_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		a.ID, a.WorkspaceID, a.Name, a.Command, a.TmuxSession, a.TmuxWindow, a.TmuxPaneID,
+		string(a.Status), a.ProgressText, a.CreatedAt)
+	return err
 }
 
 // UpdateAgentRuntime persists the polled runtime state of an agent. Attention

@@ -85,6 +85,21 @@ CREATE TABLE IF NOT EXISTS agents (
 );
 CREATE INDEX IF NOT EXISTS idx_agents_workspace ON agents(workspace_id);
 
+-- Every insertion path, including quick terminal launches and imports, gets
+-- a stable number. Never assign a previous employee's number after deletion.
+CREATE TABLE IF NOT EXISTS employee_ids (
+  employee_no INTEGER PRIMARY KEY AUTOINCREMENT,
+  agent_id TEXT NOT NULL UNIQUE REFERENCES agents(id) ON DELETE CASCADE,
+  archived INTEGER NOT NULL DEFAULT 0
+);
+CREATE TRIGGER IF NOT EXISTS number_employee AFTER INSERT ON agents
+BEGIN
+  INSERT INTO employee_ids(agent_id) VALUES(NEW.id);
+END;
+INSERT INTO employee_ids(agent_id)
+  SELECT id FROM agents WHERE NOT EXISTS(SELECT 1 FROM employee_ids WHERE agent_id=agents.id)
+  ORDER BY created_at, id;
+
 CREATE TABLE IF NOT EXISTS terminal_tabs (
   id           TEXT PRIMARY KEY,
   title        TEXT NOT NULL,
@@ -231,12 +246,19 @@ CREATE TABLE IF NOT EXISTS room_messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   room_id TEXT NOT NULL,
   body BLOB NOT NULL,
+  sticker BLOB,
+  reactions BLOB,
+  reaction_revision INTEGER NOT NULL DEFAULT 0,
   run_id TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_room_messages ON room_messages(room_id,id DESC);
+CREATE INDEX IF NOT EXISTS idx_room_run ON room_messages(run_id,room_id) WHERE run_id<>'';
 
 CREATE TABLE IF NOT EXISTS team_runs (
+  is_chat INTEGER NOT NULL DEFAULT 0,
+  room_reply BLOB,
+  room_reply_at INTEGER,
   room_id TEXT NOT NULL DEFAULT '',
   id TEXT PRIMARY KEY,
   revision INTEGER NOT NULL,
@@ -246,6 +268,12 @@ CREATE TABLE IF NOT EXISTS team_runs (
   payload BLOB NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_team_recent ON team_runs(updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS room_workflows (
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  revision INTEGER NOT NULL,
+  payload BLOB NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS quick_launches (
   request_id TEXT PRIMARY KEY,
@@ -261,7 +289,7 @@ CREATE TABLE IF NOT EXISTS quick_launches (
   error TEXT NOT NULL DEFAULT ''
 );
 
-`
+` + roomStickerSchema
 
 // Store is the encrypted local database. Every method is safe for concurrent
 // use; SQLite is opened in WAL mode with a single writer guarded by wmu.
@@ -337,7 +365,16 @@ func Open() (*Store, error) {
 // builds. Each statement fails harmlessly when the column already exists.
 func migrate(db *sql.DB) {
 	for _, stmt := range []string{
+		`ALTER TABLE room_messages ADD COLUMN sticker BLOB`,
+		`ALTER TABLE room_messages ADD COLUMN reactions BLOB`,
+		`ALTER TABLE room_messages ADD COLUMN reaction_revision INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE team_runs ADD COLUMN room_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE team_runs ADD COLUMN is_chat INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE team_runs ADD COLUMN room_reply BLOB`,
+		`ALTER TABLE team_runs ADD COLUMN room_reply_at INTEGER`,
+		`CREATE INDEX IF NOT EXISTS idx_team_listed ON team_runs(updated_at) WHERE is_chat=0 OR status<>'accepted'`,
+		`CREATE INDEX IF NOT EXISTS idx_team_room_pending ON team_runs(room_id,updated_at) WHERE status IN ('running','failed','review','draft')`,
+		`CREATE INDEX IF NOT EXISTS idx_team_reply ON team_runs(room_id,room_reply_at DESC) WHERE room_reply_at IS NOT NULL`,
 		`ALTER TABLE agents ADD COLUMN tmux_pane_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE terminal_tabs ADD COLUMN command TEXT NOT NULL DEFAULT ''`,
 		// How much the orchestrator is allowed to do on a server without
