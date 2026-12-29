@@ -8,6 +8,7 @@ import (
 	"net"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agentmux/internal/posixenv"
@@ -92,11 +93,14 @@ func (l *Lease) Release() {
 }
 
 type slot struct {
-	serverID  string
-	mu        sync.Mutex
-	client    *ssh.Client
-	sampling  *ssh.Client // at most one passive probe per live client
-	refs      int
+	serverID string
+	mu       sync.Mutex
+	client   *ssh.Client
+	sampling *ssh.Client // at most one passive probe per live client
+	refs     int
+	// Zero means disconnected. A connected slot publishes refs+1 so status
+	// readers never need the lock held across a dial or keepalive.
+	published atomic.Int64
 	lastUsed  time.Time
 	jumpLease *Lease
 	stopKeep  chan struct{}
@@ -192,6 +196,7 @@ func (p *Pool) acquire(serverID string, chain []string) (*Lease, error) {
 	if sl.client != nil {
 		if isAlive(sl.client) {
 			sl.refs++
+			sl.published.Store(int64(sl.refs) + 1)
 			sl.lastUsed = time.Now()
 			return p.leaseLocked(sl), nil
 		}
@@ -209,6 +214,7 @@ func (p *Pool) acquire(serverID string, chain []string) (*Lease, error) {
 	sl.client = client
 	sl.jumpLease = jumpLease
 	sl.refs = 1
+	sl.published.Store(2)
 	sl.lastUsed = time.Now()
 	sl.stopKeep = make(chan struct{})
 	go p.keepalive(sl, client, sl.stopKeep)
@@ -226,8 +232,12 @@ func (p *Pool) leaseLocked(sl *slot) *Lease {
 		release: func() {
 			sl.mu.Lock()
 			defer sl.mu.Unlock()
+			if sl.client != client {
+				return // A late lease from a previous connection.
+			}
 			if sl.refs > 0 {
 				sl.refs--
+				sl.published.Store(int64(sl.refs) + 1)
 			}
 			sl.lastUsed = time.Now()
 		},
@@ -380,6 +390,7 @@ func (p *Pool) keepalive(sl *slot, client *ssh.Client, stop chan struct{}) {
 
 // teardownLocked closes the connection. Callers must hold sl.mu.
 func (sl *slot) teardownLocked() {
+	sl.published.Store(0)
 	if sl.stopKeep != nil {
 		close(sl.stopKeep)
 		sl.stopKeep = nil
@@ -435,6 +446,20 @@ func (p *Pool) Disconnect(serverID string) {
 		sl.teardownLocked()
 		p.emit(serverID, "disconnected", "closed by user")
 	}
+}
+
+// ConnectedLeases returns live server IDs and their lease counts. It never
+// creates slots for configured but unused hosts or waits on a network dial.
+func (p *Pool) ConnectedLeases() map[string]int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	live := make(map[string]int)
+	for id, sl := range p.slots {
+		if state := sl.published.Load(); state > 0 {
+			live[id] = int(state - 1)
+		}
+	}
+	return live
 }
 
 // IsConnected reports whether a live connection is currently pooled.

@@ -46,6 +46,7 @@ async function run() {
     try {
       await page.addInitScript(v=>localStorage.setItem('agentmux.token',v),token)
       await page.goto(origin)
+      if(phone)await $('.rw-channel').filter({hasText:'全员工作群'}).click()
       await $('.ba-setup').waitFor()
       await shot('start')
       await $('.ba-setup').click()
@@ -94,6 +95,7 @@ async function run() {
           await close()
           await restart()
           await page.reload()
+          if(phone)await $('.rw-channel').filter({hasText:'全员工作群'}).click()
           await open()
           await step(stage)
           await $('.ls-status').click()

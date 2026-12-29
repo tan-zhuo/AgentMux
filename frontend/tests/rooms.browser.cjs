@@ -55,15 +55,17 @@ withCore(async ({ browser, home, rpc, origin, token }) => {
       await page.screenshot({ path: process.env.SHOTS + '/' + (phone ? 'phone-' : 'desktop-') + label + '.png' })
     }
     async function group() {
-      await $('.rw-name').click()
-      await $('.rw-dialog .rw-links button').filter({ hasText: name }).click()
+      if (!phone) await $('.rw-name').click()
+      await $(phone ? '.rw-links .rw-channel' : '.rw-dialog .rw-channel').filter({ hasText: name }).click()
       await $('.rw-name h1').filter({ hasText: name }).waitFor()
     }
     try {
       await page.addInitScript(value => localStorage.setItem('agentmux.token', value), token)
       await page.goto(origin)
-      if (phone) await $('.rw-post').waitFor()
-      else await $('.rw-activity-row').nth(2).waitFor()
+      if (phone) {
+        await $('.rw-channel').filter({ hasText: '全员工作群' }).click()
+        await $('.rw-post').waitFor()
+      } else await $('.rw-activity-row').nth(2).waitFor()
       if (!phone) {
         await note.fill('本周先看下单体验，把产品、接口和风险放在同一个群里跟进。')
         await send.click()
@@ -95,9 +97,11 @@ withCore(async ({ browser, home, rpc, origin, token }) => {
       await shot('all')
       await $('.rw-option').filter({ hasText: '小禾' }).click()
       await $('.rw-picks button').first().click()
-      if (phone) await group()
-      else {
-        await $('.rw-top .rw-icon').first().click()
+      if (phone) {
+        await $('.mx-back').click()
+        await group()
+      } else {
+        await $('.rw-top .mx-create').click()
         await $('.rd-fields input').fill(name)
         await $('.rd-fields textarea').fill('星图商城 · 接口、交互与上线风险')
         for (const box of await $('.rd-choice input[type=checkbox]').all()) await box.check()
@@ -153,9 +157,9 @@ withCore(async ({ browser, home, rpc, origin, token }) => {
           await page.setViewportSize(size)
           assert(await $('.rw-main').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
           await $('.rw-expand').click()
-          await $('.rw-dialog .rw-person').nth(2).waitFor()
+          await $('.mx-room-details .rw-roster .rw-person').nth(2).waitFor()
           await page.keyboard.press('Escape')
-          await $('.rw-dialog').waitFor({ state: 'hidden' })
+          await $('.mx-room-details').waitFor({ state: 'hidden' })
         }
         await page.setViewportSize({ width: 390, height: 844 })
       }
@@ -165,7 +169,8 @@ withCore(async ({ browser, home, rpc, origin, token }) => {
       await shot('progress')
       await $('.rw-tabs button').nth(2).click()
       await shot('library')
-      await $(phone ? '.rw-org' : '.rw-roster .rw-link').click()
+      await $('.rw-expand').click()
+      await $('.mx-room-details .rw-roster .rw-link').click()
       await $('.rd-body').waitFor()
       await $('.rd-tabs button').nth(1).click()
       await shot('team')

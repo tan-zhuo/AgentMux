@@ -1,8 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { callWithSignal } from '../lib/api'
 import { fleetExpiry, fleetMonitor, fleetReading, fleetRows, type FleetEntry, type FleetSample, type FleetFilter, type FleetSort, type Reading } from '../lib/fleet'
 import type { Server } from '../lib/types'
 import { useAppStore } from '../store/useAppStore'
+
+type Cached = FleetEntry & { reading: Reading }
+const pending: Reading = { state: 'pending' }
+const stale: Reading = { state: 'stale' }
 
 export function useFleet(active: boolean) {
   const servers = useAppStore(s => s.snapshot.servers)
@@ -10,11 +14,20 @@ export function useFleet(active: boolean) {
   const states = useAppStore(s => s.connState)
   const [filter, setFilter] = useState<FleetFilter>('all')
   const [sort, setSort] = useState<FleetSort>('default')
-  const [readings, save] = useState(new Map<string, FleetEntry>())
+  const cache = useRef(new Map<string, Cached>())
+  const [readings, save] = useState(new Map<string, Cached>())
   const [busy, wait] = useState(false)
   const [visible, show] = useState(!document.hidden)
   const [now, tick] = useState(Date.now)
   const monitor = useRef<ReturnType<typeof fleetMonitor> | null>(null)
+  const focus = useRef<{ ids: readonly string[]; detailId?: string }>({ ids: [] })
+  const prioritize = useCallback((ids: readonly string[], detailId?: string) => {
+    const prev = focus.current
+    if (detailId === prev.detailId && ids.length === prev.ids.length && ids.every((id, i) => prev.ids[i] === id)) return
+    focus.current = { ids: [...ids], detailId }
+    monitor.current?.prioritize(ids, detailId)
+  }, [])
+  const refresh = useCallback(() => monitor.current?.refresh(), [])
   useEffect(() => {
     const wake = () => show(!document.hidden)
     document.addEventListener('visibilitychange', wake)
@@ -39,50 +52,61 @@ export function useFleet(active: boolean) {
       return
     }
     tick(Date.now())
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const flush = () => {
+      timer = undefined
+      tick(Date.now())
+      save(new Map(cache.current))
+    }
     const poll = fleetMonitor(
       (ids, signal) => callWithSignal<FleetSample[]>(signal, 'MetricsService', 'Fleet', ids),
       (updates, working) => {
         wait(working)
         if (!updates.size) return
-        tick(Date.now())
-        save(previous => {
-          const next = new Map(previous)
-          for (const [id, value] of updates) next.set(id, value)
-          return next
-        })
+        const time = Date.now()
+        for (const [id, entry] of updates) {
+          cache.current.set(id, { ...entry, reading: fleetReading(time, entry.at, entry.sample) })
+        }
+        // Avoid re-sorting a large grid after every individual RPC, even
+        // when a proxy returns hundreds of failed batches in quick succession.
+        timer ??= setTimeout(flush, cache.current.size > 60 ? 160 : 0)
       },
     )
+    poll.prioritize(focus.current.ids, focus.current.detailId)
     monitor.current = poll
     return () => {
+      clearTimeout(timer)
       monitor.current = null
       poll.stop()
     }
   }, [enabled])
 
   useEffect(() => {
-    save(previous => {
-      let next: Map<string, FleetEntry> | undefined
-      for (const [id, entry] of previous) {
-        if (online.get(id) !== entry.fingerprint) {
-          next ??= new Map(previous)
-          next.delete(id)
-        }
+    const entries = cache.current
+    let removed = false
+    for (const [id, entry] of entries) {
+      if (online.get(id) !== entry.fingerprint) {
+        entries.delete(id)
+        removed = true
       }
-      return next ?? previous
-    })
-    if (enabled) monitor.current?.update(online)
+    }
+    if (removed) save(new Map(entries))
+    if (enabled) monitor.current?.update(online, entries)
   }, [enabled, online])
 
-  // Only wake the panel for an actual expiry. A five-second interval used
-  // to rerender every host row even while all counters were unchanged.
+  // Reuse individual readings so memoized host rows outside the updated
+  // batch are unchanged. Coalesce expiry wakeups for neighbouring batches.
   const { items, expiry } = useMemo(() => {
     const items = new Map<string, Reading>()
     let expiry = Infinity
     for (const [id, fingerprint] of online) {
-      const value = readings.get(id)
-      const hit = value?.fingerprint === fingerprint ? value : undefined
-      const reading = fleetReading(now, hit?.at, hit?.sample)
-      if (reading.sample) expiry = Math.min(expiry, reading.at + fleetExpiry)
+      const hit = readings.get(id)
+      let reading = hit?.fingerprint === fingerprint ? hit.reading : pending
+      if (reading.sample) {
+        const until = reading.at + fleetExpiry
+        if (until <= now || reading.at > now) reading = stale
+        else expiry = Math.min(expiry, until)
+      }
       items.set(id, reading)
     }
     return { items, expiry }
@@ -91,10 +115,7 @@ export function useFleet(active: boolean) {
     if (!enabled || !Number.isFinite(expiry)) return
     const timer = window.setTimeout(() => tick(Date.now()), Math.max(0, expiry - Date.now()))
     return () => clearTimeout(timer)
-  }, [enabled, expiry, now])
-  return {
-    filter, setFilter, sort, setSort, items, busy,
-    refresh: () => monitor.current?.refresh(),
-    rows: (hosts: Server[]) => fleetRows(hosts, items, filter, sort),
-  }
+  }, [enabled, expiry])
+  const rows = useCallback((hosts: Server[]) => fleetRows(hosts, items, filter, sort), [items, filter, sort])
+  return { filter, setFilter, sort, setSort, items, busy, prioritize, refresh, rows, enabled }
 }

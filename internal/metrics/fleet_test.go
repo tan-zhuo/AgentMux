@@ -62,3 +62,28 @@ func TestFleetMissingIsNotIdle(t *testing.T) {
 		}
 	}
 }
+
+func TestFleetMetadataAndMalformedCounters(t *testing.T) {
+	s := parseFleet("ssh", `#arch
+x86_64
+#product
+Cloud PC
+#distro
+"Example Linux"
+#model
+4th Generation
+#cores
+0.5
+#mem
+MemTotal: 123 kB
+MemAvailable: bad kB
+#disk
+/dev/x ext4 100 - 50 50% /
+#end`, false)
+	if s.Arch != "x86_64" || s.Product != "Cloud PC" || s.Distro != "Example Linux" || s.CPUModel != "4th Generation" {
+		t.Fatalf("missing host summary: %#v", s)
+	}
+	if s.Cores != 0 || s.Memory != nil || s.Disk != nil {
+		t.Fatalf("invalid counters treated as real: %#v", s)
+	}
+}

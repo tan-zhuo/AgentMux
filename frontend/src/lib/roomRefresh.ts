@@ -2,12 +2,12 @@ import type { RoomMessage } from './rooms'
 
 // A stalled read must not hold the queue indefinitely. Use an ordinary
 // controller for desktop webviews that do not provide AbortSignal.timeout.
-export async function roomRead<T>(work: (signal: AbortSignal) => Promise<T>, owner?: AbortSignal) {
+export async function roomRead<T>(work: (signal: AbortSignal) => Promise<T>, owner?: AbortSignal, timeout = 15_000) {
   const controller = new AbortController()
   const cancel = () => controller.abort()
   if (owner?.aborted) throw owner.reason
   owner?.addEventListener('abort', cancel, { once: true })
-  const timer = setTimeout(cancel, 15_000)
+  const timer = setTimeout(cancel, timeout)
   try {
     const value = await work(controller.signal)
     if (!controller.signal.aborted) return value

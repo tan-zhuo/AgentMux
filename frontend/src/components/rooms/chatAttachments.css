@@ -1,0 +1,66 @@
+.rw-attachments {
+  display: grid; width: 314px; max-width: 100%; min-width: 0; gap: 7px; grid-template-columns: minmax(0,1fr);
+  white-space: normal; line-height: 1.4; color: var(--am-text); text-align: start;
+}
+:not(:empty) + .rw-attachments { margin-top: 7px; }
+.rw-attachment {
+  container: attachment / inline-size;
+  border-radius: 9px; min-width: 0; overflow: hidden; border: 1px solid var(--am-line);
+  background: var(--am-surface);
+}
+.rw-attachment-meta, .rw-attachment-name, .rw-photo-viewer header { display: flex; align-items: center; }
+.rw-attachment-meta { gap: 9px; padding: 9px 8px 9px 11px; }
+.rw-attachment-icon, .rw-attachment-download, .rw-photo-viewer button {
+  border-radius: 8px; display: grid; place-items: center; flex: none; width: 36px; height: 36px;
+}
+.rw-attachment-icon { color: var(--am-accent); background: var(--am-tint); }
+.rw-attachment-caption { flex: 1; min-width: 0; }
+.rw-attachment-name { font-weight: 550; font-size: 14px; color: var(--am-fg); }
+.rw-attachment-name bdi, .rw-photo-viewer strong { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rw-attachment-name span { flex: none; }
+.rw-attachment-caption small { font-size: 12px; color: var(--am-muted); font-variant-numeric: tabular-nums; }
+.rw-attachment-download { color: var(--am-muted); border: 1px solid var(--am-line); text-decoration: none; }
+.rw-attachment-download:hover { color: var(--am-accent); background: var(--am-tint); }
+.rw-attachment-image {
+  width: 100%; aspect-ratio: 4/3; display: grid; place-items: center; overflow: hidden; cursor: zoom-in;
+  position: relative; border-bottom: 1px solid var(--am-line); background: var(--am-field); color: var(--am-muted);
+}
+.rw-attachment-image span { display: grid; justify-items: center; gap: 6px; font-size: 13px; }
+.rw-attachment-image img { position: absolute; width: 100%; height: 100%; object-fit: contain; }
+.rw-attachment-error { display: block; color: var(--am-warn); padding: 0 10px 8px; font-size: 13px; }
+.rw-photo-viewer {
+  margin: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  border: 0; background: #090c13ec; color: white;
+}
+.rw-photo-viewer[open] { display: flex; flex-direction: column; }
+.rw-photo-viewer::backdrop { background: #090c1399; }
+.rw-photo-viewer header { padding: 9px 12px; gap: 6px; }
+.rw-photo-viewer strong { flex: 1; font-size: 14px; }
+.rw-photo-viewer :is(button,a) { width: 40px; height: 40px; color: white; border: none; }
+.rw-photo-viewer :is(button,a):hover { background: #ffffff21; }
+.rw-photo-canvas { display: flex; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.rw-photo-canvas img { margin: auto; object-fit: contain; max-width: 100%; max-height: 100%; cursor: zoom-in; }
+.rw-photo-canvas[data-zoom=true] img { flex: none; min-width: 120%; max-width: none; max-height: none; cursor: zoom-out; }
+.rw-photo-viewer .rw-attachment-error { color: #ffcc80; text-align: center; }
+.rw-attachment :focus-visible, .rw-photo-viewer :focus-visible { outline: 2px solid var(--am-accent); outline-offset: -2px; }
+@media (pointer:coarse) {
+  .rw-attachment-download { width: 40px; height: 40px; }
+  .rw-attachment-meta { padding: 6px; gap: 6px; }
+  .rw-attachment-icon { width: 27px; height: 31px; }
+  .rw-attachment-name { align-items: end; }
+  .rw-attachment-name bdi {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    white-space: normal; overflow-wrap: anywhere; word-break: normal;
+  }
+}
+@container attachment (max-width: 205px) {
+  .rw-attachment-icon { display:none; }
+  .rw-attachment-name { font-size:13px; }
+  .rw-attachment-name bdi { min-width:0; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .rw-photo-viewer[open] { animation: rw-photo-in 150ms ease-out; }
+  .rw-attachment-download { transition: color .15s ease, background-color .15s ease; }
+}
+@keyframes rw-photo-in { from { opacity: 0; } }

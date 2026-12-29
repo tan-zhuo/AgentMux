@@ -12,6 +12,7 @@ import (
 	"agentmux/internal/bootstrap"
 	"agentmux/internal/forge"
 	"agentmux/internal/hosting"
+	"agentmux/internal/store"
 )
 
 // Private fields are persisted only in the encrypted, per-room plugin book.
@@ -22,19 +23,22 @@ type launchConfig struct {
 	Targets              []launchBinding
 }
 type launchBinding struct {
+	RailwayRoom   string `json:",omitempty"`
+	RailwayStamp  string `json:",omitempty"`
 	Prepared      *setupIdentity
 	View          LaunchEnvironment
 	RepoID, Token string
 }
 type LaunchTargetConfig struct {
-	Stage       string `json:"stage"`
-	Provider    string `json:"provider"`
-	Project     string `json:"project"`
-	Service     string `json:"service"`
-	Environment string `json:"environment"`
-	Team        string `json:"team"`
-	Branch      string `json:"branch"`
-	Domain      string `json:"domain"`
+	RailwayAccessID string `json:"railwayAccessId,omitempty"`
+	Stage           string `json:"stage"`
+	Provider        string `json:"provider"`
+	Project         string `json:"project"`
+	Service         string `json:"service"`
+	Environment     string `json:"environment"`
+	Team            string `json:"team"`
+	Branch          string `json:"branch"`
+	Domain          string `json:"domain"`
 }
 type LaunchRecord struct {
 	At     int64  `json:"at"`
@@ -44,22 +48,24 @@ type LaunchRecord struct {
 }
 type LaunchEnvironment struct {
 	LaunchTargetConfig
-	Info      *hosting.Info  `json:"info,omitempty"`
-	CheckedAt int64          `json:"checkedAt,omitempty"`
-	Head      string         `json:"head,omitempty"`
-	Active    bool           `json:"active,omitempty"`
-	History   []LaunchRecord `json:"history,omitempty"`
+	RailwayUnavailable bool           `json:"railwayUnavailable,omitempty"`
+	Info               *hosting.Info  `json:"info,omitempty"`
+	CheckedAt          int64          `json:"checkedAt,omitempty"`
+	Head               string         `json:"head,omitempty"`
+	Active             bool           `json:"active,omitempty"`
+	History            []LaunchRecord `json:"history,omitempty"`
 }
 type LaunchState struct {
-	AutoSetup *AutoSetup          `json:"autoSetup,omitempty"`
-	Setup     *SetupState         `json:"setup,omitempty"`
-	Revision  int64               `json:"revision"`
-	Repo      *DeliveryRepo       `json:"repo,omitempty"`
-	Goal      string              `json:"goal"`
-	Phase     string              `json:"phase"`
-	Share     bool                `json:"share"`
-	Brief     string              `json:"brief"`
-	Targets   []LaunchEnvironment `json:"targets"`
+	RailwayAccessID string              `json:"railwayAccessId,omitempty"`
+	AutoSetup       *AutoSetup          `json:"autoSetup,omitempty"`
+	Setup           *SetupState         `json:"setup,omitempty"`
+	Revision        int64               `json:"revision"`
+	Repo            *DeliveryRepo       `json:"repo,omitempty"`
+	Goal            string              `json:"goal"`
+	Phase           string              `json:"phase"`
+	Share           bool                `json:"share"`
+	Brief           string              `json:"brief"`
+	Targets         []LaunchEnvironment `json:"targets"`
 }
 
 var (
@@ -72,7 +78,7 @@ var (
 )
 
 func (b pluginBook) hasLaunchCredential(text string) bool {
-	if b.account.Keys.contains(text) {
+	if b.account.Keys.contains(text) || b.railway.contains(text) {
 		return true
 	}
 	if b.Factory != nil && b.Factory.Keys.contains(text) {
@@ -88,7 +94,7 @@ func (b pluginBook) hasLaunchCredential(text string) bool {
 	return false
 }
 func (b pluginBook) launchState() LaunchState {
-	result := LaunchState{Revision: b.version(), Targets: []LaunchEnvironment{}}
+	result := LaunchState{Revision: b.version(), Targets: []LaunchEnvironment{}, RailwayAccessID: b.railway.idFor(b.room)}
 	if b.Repo != nil && b.Repo.Project == b.room.ProjectID {
 		result.Repo = &b.Repo.DeliveryRepo
 	}
@@ -96,6 +102,7 @@ func (b pluginBook) launchState() LaunchState {
 		result.Goal, result.Phase, result.Share = x.Goal, x.Phase, x.Share
 		for _, e := range x.Targets {
 			if result.Repo != nil && e.RepoID == b.Repo.ID {
+				e.View.RailwayUnavailable = !b.validRailwayBinding(e)
 				result.Targets = append(result.Targets, e.View)
 			}
 		}
@@ -121,6 +128,10 @@ func (b pluginBook) launchBrief() string {
 		lines = append(lines, "代码仓库 · "+r.Provider+".com/"+r.Repository+" · "+r.Base)
 	}
 	for _, e := range st.Targets {
+		if e.RailwayUnavailable {
+			lines = append(lines, "部署授权待更新 · "+e.Stage)
+			continue
+		}
 		lines = append(lines, "已配置环境 · "+e.Stage)
 	}
 	text := strings.Join(lines, "\n")
@@ -158,7 +169,10 @@ func (b *pluginBook) projectLaunch() *launchConfig {
 	return b.Launch
 }
 func (s *CloudService) saveLaunch(b *pluginBook) (LaunchState, error) {
-	if err := b.persist(s.core); err != nil {
+	return s.saveLaunchGuarded(b, store.RoomPluginGuard{})
+}
+func (s *CloudService) saveLaunchGuarded(b *pluginBook, guard store.RoomPluginGuard) (LaunchState, error) {
+	if err := b.persistGuarded(s.core, guard); err != nil {
 		return LaunchState{}, err
 	}
 	if b.Factory != nil {
@@ -249,10 +263,18 @@ func (s *CloudService) LaunchTarget(room string, revision int64, c LaunchTargetC
 		}
 	}
 	meta := strings.Join([]string{c.Provider, c.Project, c.Team, c.Service, c.Environment, c.Branch, c.Domain}, "\n")
-	if len(token) < 8 || !bossAPIKeyOK(token) || !deliveryText(meta, 1500) || b.bossSensitive(meta) || strings.Contains(meta, token) || token == b.Repo.Token || strings.Contains(x.Goal+"\n"+x.Phase+"\n"+b.Repo.Repository, token) {
+	entry := launchBinding{RepoID: b.Repo.ID, Token: token, View: LaunchEnvironment{LaunchTargetConfig: c}}
+	if c.RailwayAccessID != "" {
+		entry.RailwayRoom, entry.RailwayStamp = b.room.ID, b.room.ScopeStamp
+		if !b.validRailwayBinding(entry) {
+			return LaunchState{}, errRailwayAccess
+		}
+	} else if len(token) < 8 || !bossAPIKeyOK(token) || b.railway.contains(token) || strings.Contains(meta, token) || token == b.Repo.Token || strings.Contains(x.Goal+"\n"+x.Phase+"\n"+b.Repo.Repository, token) {
 		return LaunchState{}, errors.New("请使用独立的部署令牌，变更绑定时必须重新输入，不能将凭据填入其他字段")
 	}
-	entry := launchBinding{RepoID: b.Repo.ID, Token: token, View: LaunchEnvironment{LaunchTargetConfig: c}}
+	if !deliveryText(meta, 1500) || b.bossSensitive(meta) {
+		return LaunchState{}, errors.New("请检查部署配置并移除敏感信息")
+	}
 	if old != nil {
 		entry.View.History = old.View.History
 		if old.Prepared != nil && old.View.Project == c.Project && c.Provider == "vercel" {
@@ -265,7 +287,7 @@ func (s *CloudService) LaunchTarget(room string, revision int64, c LaunchTargetC
 	} else {
 		x.Targets = append(x.Targets, entry)
 	}
-	return s.saveLaunch(&b)
+	return s.saveLaunchGuarded(&b, b.launchGuard(entry))
 }
 func (s *CloudService) LaunchForget(room string, revision int64, stage string) (LaunchState, error) {
 	b, release, err := s.edit(room, revision)
@@ -290,18 +312,35 @@ type launchProvider interface {
 	Status(context.Context, string) (hosting.Info, error)
 }
 
-func (s *CloudService) launchClient(b pluginBook, e launchBinding, write bool) launchProvider {
-	if s.hosting != nil {
-		return s.hosting(e, b.Repo.DeliveryRepo)
+func (s *CloudService) launchClient(b pluginBook, e launchBinding, write bool) (launchProvider, error) {
+	var beforeWrite func() error
+	if e.View.RailwayAccessID != "" {
+		beforeWrite = func() error {
+			if !b.validRailwayBinding(e) || !s.railwayCurrent(b) {
+				return errRailwayAccess
+			}
+			return nil
+		}
+		if err := beforeWrite(); err != nil {
+			return nil, err
+		}
 	}
-	c := hosting.Client{Target: e.View.target(b.Repo.DeliveryRepo), Token: e.Token}
+	// Resolve the token only into the transient client, never the room entry.
+	clientBinding := e
+	if e.View.RailwayAccessID != "" {
+		clientBinding.Token = b.railway.Token
+	}
+	if s.hosting != nil {
+		return s.hosting(clientBinding, b.Repo.DeliveryRepo), nil
+	}
+	c := hosting.Client{Target: e.View.target(b.Repo.DeliveryRepo), Token: clientBinding.Token, BeforeRailwayDeploy: beforeWrite}
 	if write || e.Prepared != nil {
 		c.Domain = e.View.Domain
 	}
 	if e.Prepared != nil {
-		return e.Prepared.client(c)
+		return e.Prepared.client(c), nil
 	}
-	return c
+	return c, nil
 }
 func (s *CloudService) launchHead(ctx context.Context, b pluginBook, branch string) (string, error) {
 	if b.Repo == nil || b.Repo.Project != b.room.ProjectID {
@@ -379,7 +418,7 @@ func (s *CloudService) LaunchCheck(room string, revision int64, stage string) (L
 		return LaunchState{}, err
 	}
 	defer release()
-	e, err := b.stage(stage)
+	e, err := b.authorizedStage(stage)
 	if err != nil {
 		return LaunchState{}, err
 	}
@@ -392,19 +431,23 @@ func (s *CloudService) LaunchCheck(room string, revision int64, stage string) (L
 	if err != nil {
 		return LaunchState{}, err
 	}
-	info, err := s.launchClient(b, *e, false).Check(ctx)
+	client, err := s.launchClient(b, *e, false)
 	if err != nil {
 		return LaunchState{}, err
+	}
+	info, err := client.Check(ctx)
+	if err != nil {
+		return LaunchState{}, b.launchError(err)
 	}
 	if e.Prepared != nil && stage == "production" && head == e.Prepared.InitialSHA {
 		return LaunchState{}, errors.New("生产分支仍是初始化版本，请先完成代码交付与合并")
 	}
-	if info.Status != "connected" || info.ID != "" || info.SHA != "" || b.bossSensitive(strings.Join(append([]string{info.Name, head}, info.Domains...), "\n")) {
+	if info.Status != "connected" || info.ID != "" || info.SHA != "" || b.bossSensitive(strings.Join(append([]string{info.Name, info.URL, head}, info.Domains...), "\n")) {
 		return LaunchState{}, errLaunchTarget
 	}
 	v := &e.View
 	v.Info, v.Head, v.CheckedAt = &info, head, time.Now().UnixMilli()
-	return s.saveLaunch(&b)
+	return s.saveLaunchGuarded(&b, b.launchGuard(*e))
 }
 
 // Store a durable pending receipt before the first request capable of writing.
@@ -415,7 +458,7 @@ func (s *CloudService) LaunchDeploy(room string, revision int64, stage, head, co
 		return LaunchState{}, err
 	}
 	defer release()
-	e, err := b.stage(stage)
+	e, err := b.authorizedStage(stage)
 	if err != nil {
 		return LaunchState{}, err
 	}
@@ -444,22 +487,26 @@ func (s *CloudService) LaunchDeploy(room string, revision int64, stage, head, co
 	v.Info.Status = "unknown"
 	prior := v.History
 	v.History = append([]LaunchRecord{{At: v.CheckedAt, SHA: head, Status: "unknown"}}, v.History[:min(19, len(v.History))]...)
-	if err = b.persist(s.core); err != nil {
+	if err = b.persistGuarded(s.core, b.launchGuard(*e)); err != nil {
 		return LaunchState{}, err
 	}
 	if b.Factory != nil {
 		defer s.core.Emit("rooms:changed", room)
 	}
-	info, err := s.launchClient(b, *e, true).Deploy(ctx, head)
+	client, err := s.launchClient(b, *e, true)
+	var info hosting.Info
+	if err == nil {
+		info, err = client.Deploy(ctx, head)
+	}
 	// Only a failed check before a write may clear our durable lock.
 	// A timeout on the deployment request itself must stay locked.
 	var preflight hosting.PreflightError
-	if errors.As(err, &preflight) {
+	if client == nil || errors.As(err, &preflight) {
 		v.Active, v.History, v.Info, v.CheckedAt = false, prior, nil, 0
 		if saveErr := b.persist(s.core); saveErr != nil {
 			return LaunchState{}, errLaunchUnknown
 		}
-		return LaunchState{}, errors.New("未发起部署，请重新检查环境 · " + err.Error())
+		return LaunchState{}, errors.New("未发起部署，请重新检查环境 · " + b.launchError(err).Error())
 	}
 	if err != nil || info.ID == "" || b.bossSensitive(info.ID) || info.SHA != "" && info.SHA != head {
 		return LaunchState{}, errLaunchUnknown
@@ -470,6 +517,11 @@ func (s *CloudService) LaunchDeploy(room string, revision int64, stage, head, co
 	if err = b.persist(s.core); err != nil {
 		return LaunchState{}, errLaunchUnknown
 	}
+	// The submission may already be in flight when the grant is revoked.
+	// Keep its receipt, but never return the old authorization as active.
+	if v.RailwayAccessID != "" {
+		return s.LaunchOptions(room)
+	}
 	return s.setupOptions(b), nil
 }
 func (s *CloudService) LaunchStatus(room string, revision int64, stage string) (LaunchState, error) {
@@ -478,7 +530,7 @@ func (s *CloudService) LaunchStatus(room string, revision int64, stage string) (
 		return LaunchState{}, err
 	}
 	defer release()
-	e, err := b.stage(stage)
+	e, err := b.authorizedStage(stage)
 	if err != nil {
 		return LaunchState{}, err
 	}
@@ -488,9 +540,13 @@ func (s *CloudService) LaunchStatus(room string, revision int64, stage string) (
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
 	defer cancel()
-	info, err := s.launchClient(b, *e, false).Status(ctx, v.Info.ID)
+	client, err := s.launchClient(b, *e, false)
 	if err != nil {
 		return LaunchState{}, err
+	}
+	info, err := client.Status(ctx, v.Info.ID)
+	if err != nil {
+		return LaunchState{}, b.launchError(err)
 	}
 	if info.ID != v.Info.ID || info.SHA != "" && info.SHA != v.History[0].SHA {
 		return LaunchState{}, errors.New("部署记录与已确认版本不符，请在平台核对")
@@ -513,7 +569,7 @@ func (s *CloudService) LaunchStatus(room string, revision int64, stage string) (
 	}
 	v.Info.Status, v.Info.SHA, v.CheckedAt = info.Status, info.SHA, time.Now().UnixMilli()
 	v.History[0].Status = info.Status
-	return s.saveLaunch(&b)
+	return s.saveLaunchGuarded(&b, b.launchGuard(*e))
 }
 
 // This only unlocks local operations after a manual provider-side check. It

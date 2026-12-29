@@ -22,6 +22,11 @@ withCore(async ({ browser, home, rpc, origin, token }) => {
     page.setDefaultTimeout(15000)
     page.on('pageerror', e => errors.push(e.message))
     const $ = s => page.locator(s)
+    async function enterStaff() {
+      if (phone) await $('.rw-channel').filter({ hasText: '全员工作群' }).click()
+      if (phone) await $('.ba-tools').click()
+      await $('.rw-staff').click()
+    }
     const name = phone ? '青柠' : '小禾'
     const role = phone ? '前端工程师' : '后端工程师'
     async function shot(stage) {
@@ -37,7 +42,7 @@ withCore(async ({ browser, home, rpc, origin, token }) => {
     try {
       await page.addInitScript(value => localStorage.setItem('agentmux.token', value), token)
       await page.goto(origin)
-      await $('.rw-staff').click()
+      await enterStaff()
       await $('.st-capacity strong').first().filter({ hasText: /\d+/ }).waitFor()
       await $('.st-budget summary').click()
       await $('.st-budget select').first().selectOption('2')
@@ -69,7 +74,8 @@ withCore(async ({ browser, home, rpc, origin, token }) => {
       await member.locator('.st-restore').waitFor()
       await shot('recycled')
       await $('.rw-sheet-title button').click()
-      await $(phone ? '.rw-org' : '.rw-roster .rw-link').click()
+      await $('.rw-top .rw-expand').click()
+      await $('.mx-room-details .rw-roster .rw-link').click()
       await $('button.rd-dept').first().click()
       await $('.rd-absent').waitFor()
       const departmentName = phone ? '产品研发' : '产品研发中心'
@@ -78,12 +84,13 @@ withCore(async ({ browser, home, rpc, origin, token }) => {
       await $('.rd-fields').waitFor({ state: 'hidden' })
       assert.equal((await rpc('OrchService.RoomDirectory')).departments[0].name, departmentName)
       if (await $('.rd-close').isVisible()) await $('.rd-close').click()
+      if (phone) await $('.ba-tools').click()
       await $('.rw-staff').click()
       await $('.st-recycled').click()
       await member.locator('.st-restore').click()
       await member.waitFor({ state: 'hidden' })
       await page.reload()
-      await $('.rw-staff').click()
+      await enterStaff()
       await member.waitFor()
       assert.equal(await member.getAttribute('data-agent'), initial)
       assert.equal(await member.locator('strong span').innerText(), number)
@@ -136,7 +143,7 @@ withCore(async ({ browser, home, rpc, origin, token }) => {
       await $('.st-content > .rw-scroll').evaluate(el => { el.scrollTop = 0 })
       await shot('batch-created')
       await page.reload()
-      await $('.rw-staff').click()
+      await enterStaff()
       await row.waitFor()
       assert.equal(await $('.st-person').count(), created.profiles.length)
       assert.deepEqual(errors, [])

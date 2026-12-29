@@ -40,12 +40,13 @@ func TestPluginCatalogAndSecretBinding(t *testing.T) {
 	if _, err := o.RoomPlugins("all"); err == nil {
 		t.Fatal("global scope")
 	}
-	if len(s.Presets) != 9 {
+	if len(s.Presets) != 15 {
 		t.Fatal(s.Presets)
 	}
 	seen := map[string]bool{}
 	for _, p := range s.Presets {
-		if seen[p.Kind] || p.Kind != "mcp" && plugin.ValidateURL(p.Endpoint) != nil || !strings.HasPrefix(p.Docs, "https://") {
+		custom := p.Kind == "mcp" || p.Kind == "penpot" || p.Kind == "framer"
+		if seen[p.Kind] || custom && p.Endpoint != "" || !custom && plugin.ValidateURL(p.Endpoint) != nil || !strings.HasPrefix(p.Docs, "https://") {
 			t.Fatalf("bad preset: %+v", p)
 		}
 		seen[p.Kind] = true

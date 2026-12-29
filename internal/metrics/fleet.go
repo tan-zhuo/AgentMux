@@ -3,6 +3,7 @@ package metrics
 import (
 	"math"
 	"strconv"
+	"strings"
 )
 
 // FleetSample is intentionally small. A missing counter is different from
@@ -16,14 +17,22 @@ type FleetSample struct {
 	Load     *float64 `json:"load"`
 	Cores    int      `json:"cores"`
 	Total    uint64   `json:"total"`
+	Distro   string   `json:"distro,omitempty"`
+	Arch     string   `json:"arch,omitempty"`
+	CPUModel string   `json:"cpuModel,omitempty"`
+	Product  string   `json:"product,omitempty"`
 }
 
 // A single round trip, including macOS detection. In particular, don't list
 // processes, run nvidia-smi or block on remote mounts for a fleet overview.
 const fleetScript = commandPath + `
 export LC_ALL=C
+echo '#arch'; uname -m 2>/dev/null
 if [ "$(uname -s)" = Darwin ]; then
   echo '#darwin'
+  echo '#distro'; echo "macOS $(sw_vers -productVersion 2>/dev/null)"
+  echo '#product'; sysctl -n hw.model 2>/dev/null
+  echo '#model'; sysctl -n machdep.cpu.brand_string 2>/dev/null
   echo '#cores'; sysctl -n hw.ncpu
   echo '#total'; sysctl -n hw.memsize
   echo '#page'; sysctl -n hw.pagesize
@@ -34,7 +43,10 @@ if [ "$(uname -s)" = Darwin ]; then
   echo '#mount'; mount
 else
   echo '#stat1'; head -n 1 /proc/stat
-  sleep 0.5
+  echo '#distro'; sed -n 's/^PRETTY_NAME=//p' /etc/os-release 2>/dev/null
+  echo '#product'; head -n 1 /sys/class/dmi/id/product_name 2>/dev/null
+  echo '#model'; awk -F': ' '/^(model name|Hardware)[[:space:]]*:/ {print $2;exit}' /proc/cpuinfo 2>/dev/null
+  sleep 0.25
   echo '#stat2'; head -n 1 /proc/stat
   echo '#cores'; nproc
   echo '#load'; cat /proc/loadavg
@@ -47,7 +59,9 @@ echo '#end'
 const fleetWindows = `$ErrorActionPreference='SilentlyContinue'; ` +
 	`$os = Get-CimInstance Win32_OperatingSystem; ` +
 	`'#cores'; [Environment]::ProcessorCount; ` +
-	`'#cpu'; $cpu = (Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average; if($null -ne $cpu){$cpu.ToString([Globalization.CultureInfo]::InvariantCulture)}; ` +
+	`'#arch'; $env:PROCESSOR_ARCHITECTURE; '#distro'; $os.Caption; ` +
+	`'#product'; (Get-CimInstance Win32_ComputerSystem).Model; '#model'; $chips = Get-CimInstance Win32_Processor; ($chips | Select-Object -First 1).Name; ` +
+	`'#cpu'; $cpu = ($chips | Measure-Object -Property LoadPercentage -Average).Average; if($null -ne $cpu){$cpu.ToString([Globalization.CultureInfo]::InvariantCulture)}; ` +
 	`'#total'; $os.TotalVisibleMemorySize; '#free'; $os.FreePhysicalMemory; '#disk'; ` +
 	`Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { $_.DeviceID + ' ' + $_.Size + ' ' + $_.FreeSpace }; '#end'`
 
@@ -69,7 +83,18 @@ func parseFleet(id, raw string, windows bool) FleetSample {
 	if _, ok := sec["end"]; !ok {
 		return s
 	}
-	s.Cores = atoi(first(sec["cores"]))
+	label := func(key string) string {
+		v := strings.Trim(strings.TrimSpace(first(sec[key])), `"'`)
+		if len(v) > 256 || strings.ContainsAny(v, "\x00\r\n") {
+			return ""
+		}
+		return v
+	}
+	s.Distro, s.Arch = label("distro"), label("arch")
+	s.CPUModel, s.Product = label("model"), label("product")
+	if n, err := strconv.ParseUint(first(sec["cores"]), 10, 31); err == nil {
+		s.Cores = int(n)
+	}
 	setMem := func(total, free uint64) {
 		if total > 0 && free <= total {
 			s.Total = total
@@ -78,7 +103,7 @@ func parseFleet(id, raw string, windows bool) FleetSample {
 		}
 	}
 	setDisk := func(name string, pct float64) {
-		if s.Disk == nil || pct > *s.Disk {
+		if len(name) <= 512 && (s.Disk == nil || pct > *s.Disk) {
 			s.Mount = name
 			s.Disk = &pct
 		}
@@ -89,8 +114,10 @@ func parseFleet(id, raw string, windows bool) FleetSample {
 		if cpu, err := strconv.ParseFloat(first(sec["cpu"]), 64); err == nil && cpu >= 0 && cpu <= 100 {
 			s.CPU = &cpu
 		}
-		if free, err := strconv.ParseUint(first(sec["free"]), 10, 64); err == nil {
-			setMem(atou(first(sec["total"]))*1024, free*1024)
+		total, totalErr := strconv.ParseUint(first(sec["total"]), 10, 54)
+		free, freeErr := strconv.ParseUint(first(sec["free"]), 10, 54)
+		if totalErr == nil && freeErr == nil {
+			setMem(total*1024, free*1024)
 		}
 		for _, line := range sec["disk"] {
 			f := fields(line)
@@ -119,13 +146,13 @@ func parseFleet(id, raw string, windows bool) FleetSample {
 			used := (pages["active"] + pages["wired down"] + pages["occupied by compressor"]) * size
 			setMem(total, total-min(used, total))
 		}
-		for _, d := range darwinDisks(sec["disk"], mountTypes(sec["mount"])) {
+		for _, d := range darwinDisks(validDiskRows(sec["disk"], 1), mountTypes(sec["mount"])) {
 			setDisk(d.Mount, d.UsePercent)
 		}
 	default:
 		a, aok := cpuLines(sec["stat1"])["cpu"]
 		b, bok := cpuLines(sec["stat2"])["cpu"]
-		if delta := b.sub(a); aok && bok && delta.total > 0 {
+		if delta := b.sub(a); aok && bok && delta.total > 0 && delta.idleAll <= delta.total {
 			busy := 100 * float64(delta.total-delta.idleAll) / float64(delta.total)
 			s.CPU = &busy
 		}
@@ -134,15 +161,43 @@ func parseFleet(id, raw string, windows bool) FleetSample {
 				s.Load = &load
 			}
 		}
-		mem := kvBytes(sec["mem"])
+		// An invalid MemAvailable token must not become zero free bytes.
+		mem := map[string]uint64{}
+		for _, line := range sec["mem"] {
+			f := fields(line)
+			if len(f) != 3 || f[2] != "kB" {
+				continue
+			}
+			if n, err := strconv.ParseUint(f[1], 10, 52); err == nil {
+				mem[strings.TrimSuffix(f[0], ":")] = n * 1024
+			}
+		}
 		if free, ok := mem["MemAvailable"]; ok {
 			setMem(mem["MemTotal"], free)
 		} else if free, ok := mem["MemFree"]; ok {
 			setMem(mem["MemTotal"], free+mem["Buffers"]+mem["Cached"])
 		}
-		for _, d := range disks(sec["disk"], nil) {
+		for _, d := range disks(validDiskRows(sec["disk"], 2), nil) {
 			setDisk(d.Mount, d.UsePercent)
 		}
 	}
 	return s
+}
+
+// df can return a placeholder instead of a counter. An unreadable used
+// column isn't an idle disk and must not outrank a missing reading.
+func validDiskRows(lines []string, offset int) []string {
+	valid := lines[:0]
+	for _, line := range lines {
+		f := fields(line)
+		if len(f) < offset+2 {
+			continue
+		}
+		total, tErr := strconv.ParseUint(f[offset], 10, 54)
+		used, uErr := strconv.ParseUint(f[offset+1], 10, 54)
+		if tErr == nil && uErr == nil && total > 0 && used <= total {
+			valid = append(valid, line)
+		}
+	}
+	return valid
 }

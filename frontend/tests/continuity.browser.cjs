@@ -28,6 +28,7 @@ withCore(async ({ browser, home, rpc, origin, token, restart }) => {
     await page.goto(origin)
     await page.locator('.ph-lock input[type=password]').fill(token)
     await page.locator('.ph-lock .ph-primary').click()
+    if (phone) await page.locator('.rw-channel').filter({ hasText: '全员工作群' }).click()
     await page.locator('.rw-box textarea').waitFor()
     return page
   }

@@ -2,8 +2,9 @@ import { Workflow as FlowIcon, ArrowUpRight, CalendarClock, Check, CheckCheck, C
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { errText, teams } from '../../lib/api'
 import { copyText } from '../../lib/clipboard'
+import type { CloudAccount } from '../../lib/cloudAccounts'
 import { replyKey, type ConversationItem, type IntakeItem } from '../../lib/conversation'
-import { emojiOnly, stickerTitle } from '../../lib/expressions'
+import { stickerTitle } from '../../lib/expressions'
 import type { RoomMessage, Person } from '../../lib/rooms'
 import { attemptExchanges, workflowFailure, type RoomReplyRef, type TeamRun, type TeamTask } from '../../lib/team'
 import { confirmStop } from '../../lib/teamControl'
@@ -11,8 +12,11 @@ import { useFmt, useI18n, useT } from '../../store/useI18n'
 import { handoffText } from './handoffText'
 import { edgeText } from './edgeText'
 import { Artwork } from './Artwork'
+import { ProfileButton } from './MemberProfile'
 import { FileSources } from './FileAccess'
 import { Bubble } from './Bubble'
+import { MessageBody as Body } from './MessageBody'
+import { ChatAttachments } from './ChatAttachments'
 import { Avatar, SelfAvatar } from './RoomParts'
 import { DeliveryBubble } from './Delivery'
 import { AtSign, Sparkles, Users } from 'lucide-react'
@@ -73,34 +77,10 @@ function RunLine({ run, advanced, receive, retryChat }: Actions & { run: TeamRun
   </div>
 }
 
-// No HTML, external images or executable links. Keep the original text for
-// copying and for the CLI, render only the four formats offered by the editor.
-function formatted(text: string) {
-  const parts = text.split(/(\x60[^\x60\n]+\x60|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*[^*\n]+\*)/g)
-  return parts.map((part, i) => {
-    if (i % 2 === 0) return part
-    if (part.startsWith('**')) return <strong key={i}>{part.slice(2, -2)}</strong>
-    if (part.startsWith('~~')) return <s key={i}>{part.slice(2, -2)}</s>
-    if (part.startsWith('*')) return <em key={i}>{part.slice(1, -1)}</em>
-    return <code key={i}>{part.slice(1, -1)}</code>
-  })
-}
-
-const Body = memo(function Body({ text }: { text: string }) {
-  const t = useT()
-  const [expanded, expand] = useState(false)
-  const long = text.length > 640 || text.split('\n').length > 9
-  return <>
-    <p className={!expanded && long ? 'line-clamp-6' : ''} data-emoji-only={emojiOnly(text)}>{formatted(text)}</p>
-    {long && <button className="rw-link" aria-expanded={expanded} onClick={() => expand(!expanded)}>
-      {t(expanded ? 'desk.collapse' : 'desk.expand')}<ChevronDown size={14}/></button>}
-  </>
-})
-
 // Render only the short plain-text quote convention used by the composer.
 // No HTML, remote media, link targets or hidden metadata.
 const OutgoingBody = memo(function OutgoingBody({ text }: { text:string }) {
-  const address = text.match(/^([@＠][^\s@＠]{1,40})\s+/u)
+  const address = text.match(/^([@＠][^\s\x60@＠]{1,40})\s+/u)
   const body = address ? text.slice(address[0].length) : text
   const quote = body.match(/^> ([^\n]{1,280})\n(?=.)/u)
   if (!address && !quote) return <Body text={text}/>
@@ -170,7 +150,7 @@ function IntakeMessage({ item, people, inspect }: {
   const { run, intake, event, message, at } = item
   const advice = event === 'advice'
   const pm = intake.pmId && people.get(intake.pmId)
-  const actors = advice ? [pm || { id: intake.pmId!, name: intake.pmName || 'PM' }] :
+  const actors = advice ? [pm || { id: intake.pmId || '', name: intake.pmName || 'PM' }] :
     event === 'received' ? run.tasks.filter((task, i, all) => all.findIndex(a => a.agentId === task.agentId) === i)
       .map(task => people.get(task.agentId) || { id: task.agentId, name: task.agentName }) : []
   const actor = actors.length === 1 && people.get(actors[0].id)
@@ -181,10 +161,11 @@ function IntakeMessage({ item, people, inspect }: {
   const show = () => actor ? inspect(actor) : open()
   return <article id={'rw-' + item.key} className="rw-message rw-intake-message" tabIndex={-1}
     data-event={event} data-run-id={run.id}>
-    {actors.length ? <button className="rw-headshot" title={names} aria-label={names}
-      disabled={!actor && actors.length === 1} onClick={show}>
-      {actors.slice(0, 2).map(p => <Avatar person={p} key={p.id} size={actors.length === 1 ? 36 : 24}/>)}
-    </button> : <span className="rw-intake-icon"><CalendarClock size={18}/></span>}
+    {actors.length ? <span className="rw-intake-faces">
+      {actors.slice(0, 2).map(p => <ProfileButton key={p.id} person={p}>
+        <Avatar person={p} size={actors.length === 1 ? 36 : 26}/>
+      </ProfileButton>)}
+    </span> : <span className="rw-intake-icon"><CalendarClock size={18}/></span>}
     <div className="rw-message-content">
       <div className="rw-sender">
         {name && <button title={names} disabled={!actor && actors.length === 1} onClick={show}>{name}</button>}
@@ -265,9 +246,9 @@ function Dialogue({ item, people, inspect }: {
   return <article id={'rw-' + item.key} className={'rw-message rw-dialogue' + (kind === 'answer' ? ' rw-exchange' : '')}
     data-kind={kind} data-from={from} data-to={to} data-round={round} data-attempt={task.attempt} data-source={source}
     tabIndex={-1}>
-    <button className="rw-headshot" disabled={!author} onClick={() => author && inspect(author)} title={name}>
+    <ProfileButton person={{id:sender.agentId,name}}>
       <Avatar person={author || { id: sender.agentId, name }} size={36}/>
-    </button>
+    </ProfileButton>
     <div className="rw-message-content">
       <div className="rw-sender">
         <button disabled={!author} onClick={() => author && inspect(author)}
@@ -298,17 +279,18 @@ function Dialogue({ item, people, inspect }: {
 }
 
 type Props = Actions & {
-  boss:BossControl; talkTo:(name:string)=>void
+  boss:BossControl; talkTo:(name:string,id:string)=>void
   ready: boolean
   items: ConversationItem[]
   merge: (rows: RoomMessage[]) => Promise<void>
   people: Person[]
+  cloudStaff: CloudAccount[]
   reply: (ref: RoomReplyRef) => void
   inspect: (p: Person) => void
   refresh: () => void
 }
 
-export function Conversation({ boss,talkTo,ready, items, merge, people, reply, retryChat, inspect, advanced, receive, refresh }: Props) {
+export function Conversation({ boss,talkTo,ready, items, merge, people, cloudStaff, reply, retryChat, inspect, advanced, receive, refresh }: Props) {
   const t = useT()
   const fmt = useFmt()
   const tx = handoffText(useI18n(s => s.lang))
@@ -345,6 +327,7 @@ export function Conversation({ boss,talkTo,ready, items, merge, people, reply, r
     }
   }, [items, ready])
   const members = useMemo(() => new Map(people.map(p => [p.id, p])), [people])
+  const cloudMembers = useMemo(() => new Map(cloudStaff.map(a => [a.id, members.get(a.agentId)])), [cloudStaff, members])
   const rows = useMemo(() => timelineRows(items, fmt.date), [items, fmt])
   const [quoteWarning, setQuoteWarning] = useState('')
   const currentLang=useI18n(s=>s.lang)
@@ -360,7 +343,7 @@ export function Conversation({ boss,talkTo,ready, items, merge, people, reply, r
       <span>{day === today ? t('room.today') : day}{timeBreak && stamp}</span>
     </div>
     if (item.kind === 'delivery') {
-      return <Fragment key={key}>{divider}<DeliveryBubble run={item.run} event={item.event} latest={item.latest} receive={receive}/></Fragment>
+      return <Fragment key={key}>{divider}<DeliveryBubble run={item.run} linked={cloudMembers.get(item.event.accountId)} event={item.event} latest={item.latest} receive={receive}/></Fragment>
     }
     if (item.kind === 'intake') {
       return <Fragment key={key}>{divider}<IntakeMessage item={item} people={members} inspect={inspect}/></Fragment>
@@ -377,11 +360,11 @@ export function Conversation({ boss,talkTo,ready, items, merge, people, reply, r
         const available = boss.enabled && (isLead || boss.people.some(p=>p.id===a.id))
         function quoteReply() {
           const draft = boss.session.draft()
-          if (draft.thread || draft.ids.length || draft.text.trim() || draft.quote) {
+          if (draft.thread || draft.ids.length || draft.text.trim() || draft.quote || draft.files?.length) {
             setQuoteWarning(key)
             return
           }
-          const snippet = Array.from(message.text.replace(/\s+/gu,' ').trim())
+          const snippet = Array.from((message.text || message.attachments?.map(file => file.name).join(' ') || '').replace(/\s+/gu,' ').trim())
           const excerpt = snippet.slice(0,180).join('') + (snippet.length > 180 ? '…' : '')
           setQuoteWarning('')
           boss.session.edit({ ids:[], text:isLead?'':'@'+name+' ', chatId:isLead?undefined:a.id,
@@ -390,30 +373,41 @@ export function Conversation({ boss,talkTo,ready, items, merge, people, reply, r
         }
         return <Fragment key={key}>{divider}
           <article id={'rw-'+key} tabIndex={-1} className="rw-message rw-reply-message ba-reply">
-            {isLead ? <span className="ba-symbol"><Sparkles size={19}/></span> : <Avatar person={a}/>}
+            <ProfileButton kind={isLead?'assistant':'chat'} person={{id:a.id,name}}>
+              {isLead ? <span className="ba-symbol"><Sparkles size={19}/></span> : <Avatar person={a}/>}
+            </ProfileButton>
             <div className="rw-message-content">
-              <div className="rw-sender"><button onClick={()=>isLead?boss.show(true):talkTo(a.name)}
+              <div className="rw-sender"><button onClick={()=>isLead?boss.show(true):talkTo(a.name,a.id)}
                 disabled={!isLead&&!boss.people.some(p=>p.id===a.id)}>{name}</button>
                 <span className="rw-agent-mark">AI</span>
                 {a.role!=='assistant' && <small>{rolePreset(a.role,currentLang).title}</small>}{stamp}
               </div>
-              <Bubble message={message} merge={merge} copy={<CopyButton text={message.text}/>}
+              <Bubble message={message} merge={merge} copy={!!message.text.trim() && <CopyButton text={message.text}/>}
                 actions={available && <button className="rw-reply-action" title={bt('followUp')} aria-label={bt('followUp')} onClick={quoteReply}>
                   <Reply size={16}/><span>{bt('followUp')}</span>
                 </button>}>
-                <div className="rw-balloon"><Body text={message.text}/></div>
+                <div className="rw-balloon">
+                  {!!message.text && <Body text={message.text}/>}
+                  {!!message.attachments?.length && <ChatAttachments message={message}/>}
+                </div>
               </Bubble>
               {quoteWarning===key && <button role="alert" className="rw-link" onClick={()=>setQuoteWarning('')}>{bt('keepDraft')}</button>}
               {!!a.joined?.length && <div className="ba-joined mx-team">
                 <div className="mx-team-head"><Users size={15}/><strong>{bt('joined')} · {a.joined.length}</strong></div>
                 <div className="mx-team-grid">
                   {a.joined.map((who,i)=>{
-                    const peer=boss.people.find(p=>p.name===who && (!a.joinedIds || a.joinedIds[i]===p.id))
-                    return <button key={who} disabled={!peer} aria-label={'@'+who} title={peer?.duty} onClick={()=>talkTo(who)}>
-                      {peer && <Avatar person={peer} size={32}/>}
-                      <span><strong>{who}</strong>{peer && <small>{rolePreset(peer.role,currentLang).title}</small>}</span>
-                      {peer && <AtSign size={14}/>}
-                    </button>
+                    const id=a.joinedIds?.[i] || ''
+                    const peer=id && boss.people.find(p=>p.id===id && p.name===who)
+                    return <div className="mx-joined-member" key={id||who}>
+                      <ProfileButton kind="chat" person={{id,name:who}}>
+                        <Avatar person={peer||{id,name:who}} size={32}/>
+                      </ProfileButton>
+                      <button className="mx-joined-mention" disabled={!peer} aria-label={'@'+who} title={peer?peer.duty:undefined}
+                        onClick={()=>talkTo(who,id)}>
+                        <span><strong>{who}</strong>{peer && <small>{rolePreset(peer.role,currentLang).title}</small>}</span>
+                        {peer && <AtSign size={14}/>}
+                      </button>
+                    </div>
                   })}
                 </div>
                 <button className="mx-team-manage" onClick={()=>boss.show(true)}>{bt('tools')}<ChevronRight size={13}/></button>
@@ -428,7 +422,7 @@ export function Conversation({ boss,talkTo,ready, items, merge, people, reply, r
           <SelfAvatar size={36}/>
           <div className="rw-message-content">
             <span className="sr-only">{t('room.me')} {stamp}</span>
-            <Bubble message={message} merge={merge} copy={!message.sticker && <CopyButton text={message.text}/>}
+            <Bubble message={message} merge={merge} copy={!message.sticker && !!message.text.trim() && <CopyButton text={message.text}/>}
               receipt={message.id > 0 && <span className="rw-delivered" title={stored + ' · ' + fmt.dateTime(at / 1000)}>
                 <CircleCheck size={14} aria-hidden="true"/><span className="sr-only">{stored}</span>
               </span>}>
@@ -444,7 +438,8 @@ export function Conversation({ boss,talkTo,ready, items, merge, people, reply, r
                     @{run.delivery ? task.agentName : recipient?.name || task.agentName}
                   </button>
                 })}</div>}
-                {run ? <Body text={message.text}/> : <OutgoingBody text={message.text}/>}
+                {!!message.text && (run ? <Body text={message.text}/> : <OutgoingBody text={message.text}/>)}
+                {!!message.attachments?.length && <ChatAttachments message={message}/>}
               </div>}
             </Bubble>
             {run && !run.delivery && <RunLine run={run} receive={receive} advanced={advanced} retryChat={retryChat}/>}
@@ -477,9 +472,9 @@ export function Conversation({ boss,talkTo,ready, items, merge, people, reply, r
     const title = task.role || p?.profile?.title
     return <Fragment key={key}>{divider}
       <article className="rw-message rw-reply-message" id={'rw-answer-' + key} tabIndex={-1} data-status={task.status}>
-        <button className="rw-headshot" disabled={!p} onClick={() => p && inspect(p)} title={name}>
+        <ProfileButton person={{id:task.agentId,name}}>
           <Avatar person={p ?? { id: task.agentId, name }} size={36}/>
-        </button>
+        </ProfileButton>
         <div className="rw-message-content">
           <div className="rw-sender">
             <button disabled={!p} onClick={() => p && inspect(p)} title={[task.cli, task.hostName, task.path].join(' · ')}>{name}</button>

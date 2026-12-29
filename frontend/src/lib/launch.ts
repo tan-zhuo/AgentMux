@@ -4,9 +4,18 @@ import type { DeliveryRepo } from './delivery'
 
 export type Stage = 'test' | 'production'
 export type Host = 'vercel' | 'railway' | 'render'
+export interface RailwayTarget {
+  project: string
+  service: string
+  environment: string
+  projectName: string
+  serviceName: string
+  environmentName: string
+}
 export interface TargetConfig {
   stage: Stage
   provider: Host
+  railwayAccessId?: string
   project: string
   service: string
   environment: string
@@ -16,6 +25,7 @@ export interface TargetConfig {
 }
 export type DeployStatus = 'queued' | 'building' | 'ready' | 'failed' | 'cancelled' | 'unknown' | 'connected'
 export interface Target extends TargetConfig {
+  railwayUnavailable?: boolean
   info?: { name:string; id:string; status:DeployStatus; sha:string; domains:string[]; url?:string }
   checkedAt?: number
   head?: string
@@ -36,6 +46,9 @@ export interface AutoSetup extends Omit<SetupSpec,'repository'|'domain'> {
   id: string
   owner: string
   root: string
+  roomId?: string
+  projectId?: string
+  unavailable?: boolean
 }
 export type SetupKeys = Record<'git'|'vercel'|'neon'|'cloudflare', string>
 export interface SetupRelease {
@@ -66,6 +79,7 @@ export interface SetupState {
 }
 export interface LaunchState {
   autoSetup?: AutoSetup
+  railwayAccessId?: string
   setup?: SetupState
   revision: number
   repo?: DeliveryRepo
@@ -95,8 +109,8 @@ const launchCall = (method: string, room: string, ...args: unknown[]) =>
   call<LaunchState>('CloudService',method,room,...args)
 
 export const launch = {
-  authorizeAuto: (room:string, rev:number, previous:string, spec:Omit<AutoSetup,'id'>, keys:SetupKeys) =>
-    launchCall('AutoAuthorize',room,rev,previous,spec,keys,spec.owner),
+  authorizeAuto: (room:string, rev:number, previous:string, spec:Omit<AutoSetup,'id'>, keys:SetupKeys, reauthorize=false) =>
+    launchCall('AutoAuthorize',room,rev,previous,{...spec, global: !spec.roomId && !spec.projectId, reauthorize},keys,spec.owner),
   revokeAuto: (room:string, rev:number, id:string) => launchCall('AutoRevoke',room,rev,id),
   authorize: (room:string, rev:number, spec:SetupSpec, keys:SetupKeys) =>
     launchCall('SetupAuthorize',room,rev,spec,keys,spec.repository),
@@ -109,6 +123,8 @@ export const launch = {
   onboarding: (room: string) => roomRead(signal=>callWithSignal<OnboardingBrief[]>(signal,'OrchService','RoomOnboarding',room)),
   dns: (room: string, rev: number, stage: Stage) => call<boolean>('CloudService','LaunchDNS',room,rev,stage),
   repository: (room: string, rev: number) => call<string>('CloudService','LaunchRepository',room,rev),
+  railwayTargets: (room:string, rev:number, stage:Stage, accessId:string, owner:AbortSignal) =>
+    callWithSignal<RailwayTarget[]>(owner,'CloudService','RailwayTargets',room,rev,stage,accessId),
   target: (room: string, rev: number, config: TargetConfig, token: string) =>
     launchCall('LaunchTarget',room,rev,config,token),
   forget: (room: string, rev: number, stage: Stage) => launchCall('LaunchForget',room,rev,stage),

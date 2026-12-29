@@ -1,7 +1,10 @@
 package integration
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"testing"
 
 	"agentmux/internal/app"
@@ -13,9 +16,32 @@ import (
 // server; without it there is nothing to rename and the test steps aside.
 func newLocalAgentService(t *testing.T) (*app.AgentService, store.Workspace, string) {
 	t.Helper()
-	if _, err := exec.LookPath("tmux"); err != nil {
+	if runtime.GOOS == "windows" {
+		t.Skip("run inside WSL so Go and the local host share a POSIX environment")
+	}
+	tmux, err := exec.LookPath("tmux")
+	if err != nil {
 		t.Skip("tmux is not installed on this machine")
 	}
+	// The login shell may reset the PATH that Go used to find tmux. Expose
+	// the same binary in a standard user install location and give both
+	// clients a private socket directory short enough for macOS.
+	home, err := os.MkdirTemp("/tmp", "am-rename-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	bin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(tmux, filepath.Join(bin, "tmux")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("TMUX", "")
+	t.Setenv("TMUX_TMPDIR", home)
 	t.Setenv("AGENTMUX_DATA_DIR", t.TempDir())
 
 	core, err := app.NewCore()

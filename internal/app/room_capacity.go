@@ -118,7 +118,7 @@ func (o *OrchService) workboard(roomID string, details bool) ([]WorkboardRow, er
 	// Standalone cloud workers use their room-local account ID instead.
 	for _, entry := range book.Cloud {
 		a := entry.Account
-		if entry.Project == g.ProjectID && a.AgentID == "" {
+		if entry.matches(g) && a.AgentID == "" {
 			add(a.ID, a.Name, a.Provider)
 		}
 	}

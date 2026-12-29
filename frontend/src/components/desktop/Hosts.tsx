@@ -1,13 +1,14 @@
 import {
-  Activity, ArrowLeft, ArrowRight, Ellipsis, FolderOpen, FolderPlus, Laptop, Link2, Link2Off, LoaderCircle,
-  Monitor, PanelRight, Pencil, Plus, Search, Server as ServerIcon, SquareTerminal, Trash2, Zap,
+  Activity, ArrowLeft, ArrowRight, Bot, Ellipsis, FileCode2, FolderOpen, FolderPlus, Laptop, Layers, Link2, Link2Off, LoaderCircle,
+  Monitor, PanelRight, Pencil, Plus, Server as ServerIcon, SquareTerminal, Trash2, Zap,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { errText, servers } from '../../lib/api'
 import type { TFunc } from '../../lib/i18n'
 import type { Task } from '../../lib/overview'
 import { statusLabel } from '../../lib/agentStatus'
-import { useViewport } from '../../lib/useCompact'
+import { usePanelWidth } from '../../lib/usePanelWidth'
+import { Splitter } from '../Splitter'
 import { HostRuntime } from '../TmuxHealth'
 import { probeSummary } from '../../lib/tmuxHealth'
 import { CliMark } from './CliMark'
@@ -19,8 +20,10 @@ import { anchorBelow, openContextMenu, separator, type MenuItem } from '../../st
 import { useDialogs } from '../../store/useDialogs'
 import { useT } from '../../store/useI18n'
 import { hostTool, openTools, useDesktopNav } from './navigation'
-import { FleetMeters, FleetToolbar } from '../Fleet'
-import { useFleet } from '../useFleet'
+import { HostViews } from './HostViews'
+import { FleetMeters } from '../Fleet'
+import { useHostInventory } from '../useHostInventory'
+import { HostInventory, type CloudLinks } from '../HostInventory'
 import type { Reading } from '../../lib/fleet'
 import './hosts.css'
 
@@ -33,13 +36,53 @@ function address(server: Server, t: TFunc) {
   return user + name + (port && (port !== 22 || isDesktopKind(server.kind)) ? ':' + port : '')
 }
 
+function openShell(server: Server) {
+  const store = useAppStore.getState()
+  store.select({ kind: 'server', id: server.id })
+  store.openTab({ kind: 'shell', title: server.name, serverId: server.id,
+    workspaceId: '', agentId: '', tmuxSession: '' })
+}
+
+const sessionIcons = { shell: SquareTerminal, agent: Bot, tmux: Layers, command: SquareTerminal,
+  editor: FileCode2, files: FolderOpen, desktop: Monitor }
+
+function HostSessions({ id }: { id: string }) {
+  const t = useT()
+  const tabs = useAppStore(s => s.tabs).filter(tab => tab.serverId === id)
+  const active = useAppStore(s => s.activeTabId)
+  if (!tabs.length) return null
+  return <section className="d-host-sessions">
+    <h3>{t('phone.sessions')} · {tabs.length}</h3>
+    {tabs.map((tab, i) => {
+      const Icon = sessionIcons[tab.kind]
+      const status = tab.status === 'error' ? t('term.openFailed')
+        : tab.status === 'closed' ? t('serverDetail.disconnected')
+        : tab.status === 'opening' ? t('desktop.pane.connecting') : ''
+      return <button key={tab.id} title={tab.error || tab.title} aria-current={tab.id === active || undefined}
+        onClick={() => {
+          const store = useAppStore.getState()
+          store.setActiveTab(tab.id)
+          store.setOverview(false)
+        }}>
+        <Icon size={16}/>
+        <span className="truncate">{tab.kind === 'shell' ? t('overview.terminal') + ' ' + (i+1) : tab.title}</span>
+        {status && <small>{status}</small>}
+        <ArrowRight size={14}/>
+      </button>
+    })}
+  </section>
+}
+
 type HostsProps = {
+  available: number
   active: boolean
   tasks: Task[]
   onFilter: (hostId: string, workspace?: Workspace, agentId?: string) => void
 }
 
-function HostRow({ server, count, connected, selected, choose, reading }: {
+function HostRow({ server, count, connected, selected, choose, reading, checkbox, group }: {
+  checkbox: ReactNode
+  group: string
   reading?: Reading
   choose: () => void
   selected: boolean
@@ -67,7 +110,7 @@ function HostRow({ server, count, connected, selected, choose, reading }: {
     : connecting ? t('desktop.pane.connecting')
     : t(connected ? 'serverDetail.connected' : 'serverDetail.disconnected')
 
-  function launch(tab: 'shell' | 'files' | 'desktop') {
+  function launch(tab: 'files' | 'desktop') {
     const { select, openTab } = useAppStore.getState()
     select({ kind: 'server', id })
     openTab({
@@ -154,12 +197,14 @@ function HostRow({ server, count, connected, selected, choose, reading }: {
 
   return (
     <li className="d-host-row" data-selected={selected} onContextMenu={(e) => openContextMenu(e, menu())}>
+      {checkbox}
       <button className="d-host-open" aria-pressed={selected} onClick={choose}>
         <HostIcon size={18} />
         <span className="d-host-name">
           <strong title={name}>{name}</strong>
           <small title={endpoint}>{endpoint}</small>
         </span>
+        {group && <small className="fi-chip" title={group}>{group}</small>}
         {!desktop && <small className="d-host-count">{t('hosts.tasks', { n: count })}</small>}
         {/* Desktop-only hosts have no persistent SSH connection to monitor. */}
         <span className="d-host-status" data-online={!desktop && connected}>
@@ -175,7 +220,7 @@ function HostRow({ server, count, connected, selected, choose, reading }: {
         {desktop && <button className="d-icon" title={t('tree.openDesktop')} aria-label={t('tree.openDesktop')}
           onClick={() => launch('desktop')}><Monitor size={17} /></button>}
         {!desktop && <button className="d-icon" title={t('tree.openShell')} aria-label={t('tree.openShell') + ' · ' + name}
-          onClick={() => launch('shell')}><SquareTerminal size={17} /></button>}
+          onClick={() => { choose(); openShell(server) }}><SquareTerminal size={17} /></button>}
         <button className="d-icon" title={editLabel} aria-label={editLabel + ' · ' + name}
           onClick={() => open({ kind: 'server', server })}><Pencil size={16} /></button>
         <button className="d-icon" title={t('common.more')} aria-label={t('common.more') + ' · ' + name}
@@ -188,7 +233,9 @@ function HostRow({ server, count, connected, selected, choose, reading }: {
   )
 }
 
-function HostDetail({ server, tasks, onFilter, back, inspectRuntime }: Pick<HostsProps, 'tasks' | 'onFilter'> & { server: Server; back: () => void; inspectRuntime:boolean }) {
+function HostDetail({ server, tasks, onFilter, back, inspectRuntime, panel }: Pick<HostsProps, 'tasks' | 'onFilter'> & {
+  server: Server; back: () => void; inspectRuntime: boolean; panel?: ReturnType<typeof usePanelWidth>
+}) {
   const t = useT()
   const { id, name, kind } = server
   const snapshot = useAppStore(s => s.snapshot)
@@ -209,7 +256,8 @@ function HostDetail({ server, tasks, onFilter, back, inspectRuntime }: Pick<Host
     } finally { setBusy(false) }
   }
 
-  return <aside className="d-detail d-host-detail">
+  return <aside className="d-detail d-host-detail" style={panel ? {flexBasis: panel.value} : undefined}>
+    {panel && <Splitter {...panel} overlay invert label={t('control.controlHost')} />}
     <div className="d-detail-top d-between">
       <button className="d-icon d-back" aria-label={t('team.back')} onClick={back}><ArrowLeft size={18} /></button>
       <strong>{t('control.controlHost')}</strong>
@@ -223,9 +271,13 @@ function HostDetail({ server, tasks, onFilter, back, inspectRuntime }: Pick<Host
       <h2>{name}</h2>
       {!isLocalKind(kind) && <code>{address(server, t)}</code>}
       {failure?.state === 'error' && <p role="alert" className="text-danger">{failure.detail}</p>}
+      <HostSessions id={id} />
       {desktop ? <button className="d-btn mt-4" onClick={() => hostTool(id, 'detail')}>{t('tree.openDesktop')}</button> : <>
         <div className="am-task-actions my-4">
           {!connected && <button className="d-btn d-primary" disabled={busy} onClick={() => void connect()}>{t('tree.connect')}</button>}
+          <button className="d-btn d-primary" onClick={() => openShell(server)}>
+            <SquareTerminal size={15}/>{t('overview.open')}
+          </button>
           <button className="d-btn" onClick={() => onFilter(id)}>{t('hosts.viewTasks')} · {tasks.length}</button>
           <button className="d-btn" onClick={() => hostTool(id, 'metrics')}><Activity size={15} />{t('tools.metrics')}</button>
         </div>
@@ -263,19 +315,17 @@ function HostDetail({ server, tasks, onFilter, back, inspectRuntime }: Pick<Host
   </aside>
 }
 
-export function Hosts({ onFilter, active, tasks }: HostsProps) {
+export function Hosts({ onFilter, active, tasks, available, ...links }: HostsProps & CloudLinks) {
   const t = useT()
-  const snapshot = useAppStore(s => s.snapshot)
   const loading = useAppStore(s => s.loading)
   const loadError = useAppStore(s => s.loadError)
   const connections = useAppStore(s => s.connections)
   const open = useDialogs(s => s.open)
-  const [search, setSearch] = useState('')
-  const [filter, setFilter] = useState('all')
-  const fleet = useFleet(active && !loading && !loadError && (filter==='all' || filter==='online'))
-  const { setFilter:setFleetFilter } = fleet
-  const [picked, pick] = useState('')
-  const narrow = useViewport(w => w < 930)
+  const model = useHostInventory(active && !loading && !loadError)
+  const {reveal,pick,picked} = model
+  const narrow = available < 720
+  const panel = usePanelWidth('hostDetail', 292, Math.min(620, available - 408),
+    Math.max(336, Math.round(available * .34)))
   const requested = useDesktopNav(s => s.hostId)
   const byHost = useMemo(() => {
     const map = new Map<string, Task[]>()
@@ -287,77 +337,44 @@ export function Hosts({ onFilter, active, tasks }: HostsProps) {
     return map
   }, [tasks])
 
-  function choose(id: string) {
-    pick(id)
-    useAppStore.getState().select({ kind: 'server', id })
-  }
   useEffect(() => {
     if (requested && active) {
-      setSearch('')
-      setFilter('all')
-      setFleetFilter('all')
-      choose(requested)
+      reveal(requested)
+      useAppStore.getState().select({ kind: 'server', id:requested })
       useDesktopNav.setState({ hostId: '' })
     }
-  }, [requested, active, setFleetFilter])
+  }, [requested,active,reveal])
 
-  const query = search.trim().toLowerCase()
-  const matches = snapshot.servers.filter(s => !query || [s.name, address(s,t), s.host, s.username, ...(s.tags ?? [])]
-    .some(field => field?.toLowerCase().includes(query)))
-  const groups = [
-    { id: 'online', title: t('hosts.connected'), rows: matches.filter(s => !isDesktopKind(s.kind) && connections[s.id]?.connected) },
-    { id: 'offline', title: t('hosts.disconnected'), rows: matches.filter(s => !isDesktopKind(s.kind) && !connections[s.id]?.connected) },
-    { id: 'desktop', title: t('server.kind.desktop'), rows: matches.filter(s => isDesktopKind(s.kind)) },
-  ]
-  const visible = groups.filter(g => filter === 'all' || filter === g.id)
-    .map(g => ({...g,rows:fleet.rows(g.rows)}))
-  const rows = visible.flatMap(g => g.rows)
-  const current = rows.find(s => s.id === picked) ?? (narrow ? undefined : rows[0])
+  const automatic = !narrow && model.view==='list' && !model.batch && !picked && model.rows.length===1
+  const current = model.detail ?? (automatic ? model.rows[0] : undefined)
+  const target = model.view==='list' && !model.batch ? current?.id ?? model.paging.items[0]?.id : undefined
   useEffect(() => {
-    if (active && !requested) useDesktopNav.setState({ focusedHost: current?.id ?? '' })
-  }, [active, current?.id, requested])
+    if (active && !requested) useDesktopNav.setState({ focusedHost: target ?? '' })
+  }, [active,target,requested])
 
-  return (
-    <div className="d-hosts">
-      <header className="d-header">
-        <h1>{t('hosts.title')}</h1>
-        <button className="d-btn d-primary" disabled={!!loadError || loading} onClick={() => open({ kind: 'server',
-          onSaved: s => { setSearch(''); setFilter('all'); setFleetFilter('all'); choose(s.id) } })}>
-          <Plus size={17} />{t('server.addHost')}
-        </button>
-      </header>
-      <div className="d-home">
-        <div className="d-list" hidden={!!current && narrow}>
-          <div className="d-tabs">
-            {[{ id: 'all', title: t('overview.all'), rows: matches }, ...groups].map(g =>
-              <button key={g.id} aria-pressed={filter === g.id} onClick={() => { setFilter(g.id); setFleetFilter('all'); pick('') }}>
-                {g.title}<b>{g.rows.length}</b>
-              </button>)}
-          </div>
-          <div className="d-filters">
-            <label className="d-host-search d-search">
-              <Search size={16} />
-              <input type="search" value={search} placeholder={t('phone.findHost')} aria-label={t('phone.findHost')}
-                onChange={e => { setSearch(e.target.value); pick('') }} />
-            </label>
-          </div>
-          {(filter==='all' || filter==='online') && <FleetToolbar fleet={fleet} hosts={matches}/>}
-          <div className="d-scroll">
-            {visible.map(({ id, title, rows }) => rows.length > 0 && <section className="d-group" key={id}>
-              <h2>{title} <small>{rows.length}</small></h2>
-              <ul>{rows.map(server => <HostRow key={server.id} server={server} selected={server.id === current?.id}
-                reading={fleet.items.get(server.id)} count={byHost.get(server.id)?.length ?? 0} connected={!!connections[server.id]?.connected} choose={() => choose(server.id)} />)}</ul>
-            </section>)}
-            {loadError ? <LoadFailure error={loadError} /> : !rows.length && <div className="d-host-empty">
-              <ServerIcon size={32} />
-              <p>{loading ? t('common.loading') : query || filter !== 'all' || fleet.filter !== 'all' ? t('hosts.noResults') : t('hosts.empty')}</p>
-              {(query || filter !== 'all' || fleet.filter !== 'all') && <button className="d-btn" onClick={() => { setSearch(''); setFilter('all'); setFleetFilter('all') }}>{t('overview.clear')}</button>}
-            </div>}
-          </div>
-        </div>
-        {active && current && <HostDetail key={current.id} server={current} inspectRuntime={picked===current.id} onFilter={onFilter}
-          tasks={byHost.get(current.id) ?? []} back={() => pick('')} />}
+  function choose(id:string){
+    pick(id)
+    useAppStore.getState().select({kind:'server',id})
+  }
+
+  return <div className="d-hosts">
+    <header className="d-header">
+      <HostViews view="hosts" serverId={target}/>
+      {model.view!=='cloud' && <button className="d-btn d-primary" aria-label={t('server.addHost')} title={t('server.addHost')}
+        disabled={!!loadError || loading} onClick={()=>open({kind:'server',onSaved:s=>{reveal(s.id);choose(s.id)}})}>
+        <Plus size={17}/><span>{t('server.addHost')}</span>
+      </button>}
+    </header>
+    <div className="d-home" data-single={narrow || undefined} data-picked={model.rows.length>1||undefined}>
+      <div className="fi-pane" hidden={!!current && narrow}>
+        {loadError ? <LoadFailure error={loadError}/> : loading ? <p className="fi-blank">{t('common.loading')}</p> :
+        <HostInventory model={model} {...links} inspect={model.inspect}
+          render={(server,checkbox,group)=><HostRow key={server.id} server={server} selected={server.id===current?.id}
+            reading={model.fleet.items.get(server.id)} checkbox={checkbox} group={group}
+            count={byHost.get(server.id)?.length??0} connected={!!connections[server.id]?.connected} choose={()=>choose(server.id)}/>}/>}
       </div>
+      {active && current && <HostDetail panel={narrow?undefined:panel} key={current.id} server={current}
+        inspectRuntime={picked===current.id} onFilter={onFilter} tasks={byHost.get(current.id)??[]} back={()=>pick('')}/>}
     </div>
-  )
+  </div>
 }

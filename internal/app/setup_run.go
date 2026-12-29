@@ -8,6 +8,7 @@ import (
 
 	"agentmux/internal/bootstrap"
 	"agentmux/internal/hosting"
+	"agentmux/internal/store"
 )
 
 type setupJob struct {
@@ -102,7 +103,12 @@ func (s *CloudService) setupCheckpoint(ctx context.Context, room, id string, cha
 		return err
 	}
 	b.Factory.State.Updated = time.Now().UnixMilli()
-	if err = b.persist(s.core); err != nil {
+	var guard store.RoomPluginGuard
+	if f.State.Auto && f.AccountID == b.account.Scope.ID {
+		guard.AccountRevision = b.account.revision
+		guard.ProjectID = b.account.project
+	}
+	if err = b.persistGuarded(s.core, guard); err != nil {
 		return err
 	}
 	s.core.Emit("rooms:changed", room)
@@ -112,18 +118,10 @@ func (s *CloudService) setupCheckpoint(ctx context.Context, room, id string, cha
 func (s *CloudService) advanceSetup(ctx context.Context, room, id string) bool {
 	var op setupGrant
 	if err := s.setupCheckpoint(ctx, room, id, func(b *pluginBook) error {
-		st, err := s.bossState(*b)
-		if err != nil || !st.Enabled {
-			return errSetupScope
-		}
 		op = *b.Factory
-		if op.State.Auto {
-			if op.AccountID == "" || op.AccountID != b.account.Scope.ID {
-				return errAutoAccount
-			}
-			if op.Keys, err = b.account.resolve(op.State.Spec); err != nil {
-				return err
-			}
+		var err error
+		if op.Keys, err = s.setupKeys(*b, false); err != nil {
+			return err
 		}
 		if op.State.Done < 0 || op.State.Done >= len(op.State.Steps) {
 			return errSetupScope
@@ -181,6 +179,14 @@ func (s *CloudService) advanceSetup(ctx context.Context, room, id string) bool {
 		f.Pending = false
 		switch {
 		case f.State.Done == len(f.State.Steps):
+			// A grant may be withdrawn while the final provider request
+			// is in flight. Never seal its credentials in a new binding
+			// then. Keep the pending checkpoint for reconciliation.
+			if f.State.Auto {
+				if _, err := s.setupKeys(*b, false); err != nil {
+					return err
+				}
+			}
 			f.bind(b)
 		case ctx.Err() != nil:
 			f.State.Status = "paused"

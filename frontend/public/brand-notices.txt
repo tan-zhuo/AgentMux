@@ -7,7 +7,7 @@ Microsoft Learn uses Microsoft’s mark and DeepWiki uses the Devin provider mar
 SVG Logos by Gil Barbara, CC0-1.0
 https://github.com/gilbarbara/logos
 @iconify-json/logos 1.2.21
-aider, anthropic-icon, claude-icon, cloudflare-icon, cursor-icon, deepseek-icon, docker-icon, github-icon, gitlab-icon, grok-icon, model-context-protocol-icon, neon-icon, nodejs-icon, npm-icon, openai-icon, opencode-icon, python, railway, uv, vercel-icon
+aider, anthropic-icon, framer, penpot-icon, claude-icon, cloudflare-icon, cursor-icon, deepseek-icon, docker-icon, github-icon, gitlab-icon, grok-icon, model-context-protocol-icon, neon-icon, nodejs-icon, npm-icon, openai-icon, opencode-icon, python, railway, uv, vercel-icon
 
 Simple Icons 16.42.0, CC0-1.0
 https://simpleicons.org/
@@ -15,7 +15,7 @@ pipx, render, tmux
 
 Lobe Icons · @lobehub/icons-static-svg 1.107.0
 https://github.com/lobehub/lobe-icons
-claudecode-color, codex-color, devin-color, gemini-color, microsoft-color, ollama
+claudecode-color, codex-color, figma-color, huggingface-color, replicate, v0, devin-color, gemini-color, microsoft-color, ollama
 
 Context7 mark · @desource/context7-widget 0.6.0
 https://www.npmjs.com/package/@desource/context7-widget

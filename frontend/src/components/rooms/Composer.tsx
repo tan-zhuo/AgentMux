@@ -1,4 +1,4 @@
-import { Sparkles } from 'lucide-react'
+import { Sparkles, SquareCode, Paperclip } from 'lucide-react'
 import { setupRequest } from '../../lib/setupRequest'
 import { ProjectNotice } from './ProjectCard'
 import type { Draft } from './chatSession'
@@ -25,6 +25,11 @@ import { confirmAction } from '../../store/useConfirm'
 import { useI18n, useT } from '../../store/useI18n'
 import { Avatar } from './RoomParts'
 import { ExpressionPanel } from './ExpressionPanel'
+import { codeAt, codeSpans, wrapCodeBlock } from '../../lib/chatCode'
+import { DraftCode } from './DraftCode'
+import { ChatFileTray } from './ChatFileTray'
+import { useChatFileText } from './chatFileText'
+import { useChatDraftFiles } from './useChatDraftFiles'
 import { insertRange } from '../../lib/expressions'
 
 const formats = [
@@ -33,7 +38,7 @@ const formats = [
 type Picker = 'all' | 'leads' | 'inline' | 'emoji' | 'fox' | 'keys'
 const sendKeys = 'agentmux.room.sendKeys'
 
-export function Composer({ simple,boss,deliver, cloudStaff, room, people, revision, runs, chat, change, review, align, post, progress, disabled, configure, busy, setBusy }: {
+export function Composer({ simple,boss,deliver, cloudStaff, room, people, revision, runs, chat, change, review, align, post, progress, disabled, configure, busy: channelBusy, setBusy }: {
   deliver: (goal: string, account?: string) => void
   simple:boolean
   boss:BossControl
@@ -45,6 +50,9 @@ export function Composer({ simple,boss,deliver, cloudStaff, room, people, revisi
   post: (message: RoomMessage) => void; progress: (ids: string[]) => void; disabled: boolean; configure: () => void
 }) {
   const draft = useSyncExternalStore(boss.session.subscribe, boss.session.draft)
+  const busy = channelBusy || !!draft.uploading
+  const attached = !!draft.files?.length
+  const ft = useChatFileText()
   const t = useT()
   const [error, warn] = useState('')
   const [picker, setPicker] = useState<Picker>()
@@ -63,14 +71,15 @@ export function Composer({ simple,boss,deliver, cloudStaff, room, people, revisi
   const shell = useRef<HTMLDivElement>(null)
   const approval = useRef('')
   const { ids, text, thread } = draft
+  const hasBlock = /\x60{3}/.test(text)
   const source = thread && replyState(thread, runs.get(thread.runId))
-  const match = text.slice(0, cursor).match(/(?:^|\s)[@＠]([^\s@＠，。！？、,!?;]*)$/u)
+  const match = text.slice(0, cursor).match(/(?:^|\s)[@＠]([^\s@＠\x60，。！？、,!?;]*)$/u)
   const byId = new Map(people.map(p => [p.id, p]))
   const search = picker === 'inline' ? match?.[1] ?? '' : query
   const pool = picker === 'leads' ? people.filter(p => p.leads) : people
   const list = mentions ? matchesMention(pool, search).filter(p => !ids.includes(p.id)) : []
   const dl = useDeliveryText()
-  const canDeliver = !thread && !ids.length
+  const canDeliver = !attached && !thread && !ids.length
   const clouds = canDeliver && mentions && picker !== 'leads'
     ? cloudStaff.filter(a => a.name.toLowerCase().includes(search.trim().toLowerCase())) : []
   const lang=useI18n(s=>s.lang)
@@ -94,14 +103,14 @@ export function Composer({ simple,boss,deliver, cloudStaff, room, people, revisi
   }
   const reports = people.filter(p => p.profile?.managerId && ids.includes(p.profile.managerId) && !ids.includes(p.id))
   const label = audienceText(useI18n(s => s.lang))('change')
-  const request = !thread && !ids.length ? changeRequest(text, people) : undefined
+  const request = canDeliver ? changeRequest(text, people) : undefined
   const parsed = parseMentions(text, people)
   const chosen = [...new Set([...ids, ...parsed.ids])]
   const target = chosen.length === 1 ? byId.get(chosen[0]) : undefined
   const address=text.trim().match(/^[@＠]([^\s，,:：]+)(?:[\s，,:：]+|$)/u)
   const peer=canDeliver && address ? boss.people.find(p=>p.name.toLowerCase()===address[1].toLowerCase()):undefined
   const ambiguous=peer && (chosen.length>0 || cloudStaff.some(a=>a.name.toLowerCase()===peer.name.toLowerCase()))
-  const targeted = !peer && !!(chosen.length || parsed.unresolved.length)
+  const targeted = !attached && !peer && !!(chosen.length || parsed.unresolved.length)
   const speak=canDeliver && !targeted && !ambiguous && boss.enabled && request===undefined
   const first=!people.length && !cloudStaff.length && !boss.state?.enabled && !boss.note
   const question=peer&&address?text.trim().slice(address[0].length).trim():text.trim()
@@ -109,13 +118,19 @@ export function Composer({ simple,boss,deliver, cloudStaff, room, people, revisi
   const plan=speak && !peer && !draft.quote && !draft.chatId ? boss.armed : undefined
   const matches=!!plan && setupRequest(botText)
   const willStart=matches && plan?.id===draft.setupId && !draft.discussOnly
-  const asking = /^\/(?:status|进度|進度)[?？!！。]?$/i.test(parsed.body)
-    || !speak && !thread && /^(?:进度|進度|进度如何|進度如何|汇报进度|回報進度|進捗)[?？!！。]?$/.test(parsed.body)
-  const direct = request === undefined && target && eligible(target) && !parsed.unresolved.length && !asking
+  const asking = !attached && (/^\/(?:status|进度|進度)[?？!！。]?$/i.test(parsed.body)
+    || !speak && !thread && /^(?:进度|進度|进度如何|進度如何|汇报进度|回報進度|進捗)[?？!！。]?$/.test(parsed.body))
+  const direct = !attached && request === undefined && target && eligible(target) && !parsed.unresolved.length && !asking
   const blocked = !!boss.pending || !!boss.failed && !boss.failed.restored
-  const canSend = !blocked && !disabled && !busy && !!text.trim() && (!source || asking || source.state === 'ready')
-  const shortcut = t(ctrl ? 'room.ctrlSend' : 'room.enterSend')
-  const placeholder = thread && target ? t('room.followup', { name: target.name }) : speak||first ? bt('placeholder') : t('room.compose')
+  const addressed = !!(thread || draft.quote || draft.chatId || address || chosen.length || parsed.unresolved.length)
+  const files = useChatDraftFiles({
+    room, revision, session:boss.session, draft, disabled:disabled || busy || blocked, addressed, textarea,
+    close:() => setPicker(undefined), warn, post:message => { post(message); expand(false) },
+    replace:(next, remaining) => applyEdit(next, true, remaining),
+  })
+  const canSend = !blocked && !disabled && !busy && (attached ? !addressed : !!text.trim()) && (!source || asking || source.state === 'ready')
+  const shortcut = t(ctrl || codeAt(text,cursor) === 'block' ? 'room.ctrlSend' : 'room.enterSend')
+  const placeholder = attached ? ft('caption') : thread && target ? t('room.followup', { name: target.name }) : speak||first ? bt('placeholder') : t('room.compose')
   useLayoutEffect(() => {
     const box = textarea.current!
     if (expanded) { box.style.removeProperty('height'); return }
@@ -141,13 +156,26 @@ export function Composer({ simple,boss,deliver, cloudStaff, room, people, revisi
     if (!box || disabled || busy) return false
     const next = insertRange(text, box.selectionStart, box.selectionEnd, value, close)
     if (!next) { warn(t('room.tooLong')); setPicker(undefined); return false }
-    change(edited(next.text))
+    return applyEdit(next, !!close)
+  }
+  function block() {
+    const box = textarea.current
+    if (!box || disabled || busy) return
+    setPicker(undefined)
+    const next = wrapCodeBlock(text, box.selectionStart, box.selectionEnd)
+    if (!next) return warn(t('room.tooLong'))
+    applyEdit(next, true)
+  }
+  function applyEdit(next: {text: string; start: number; end: number}, focus: boolean, remaining = draft.files) {
+    const box = textarea.current
+    if (!box || disabled || busy) return false
+    change({...edited(next.text), files:remaining})
     warn('')
     at(next.end)
     requestAnimationFrame(() => {
       if (!box.isConnected) return
       box.setSelectionRange(next.start, next.end)
-      if (close || !matchMedia('(pointer:coarse)').matches) box.focus({ preventScroll: true })
+      if (focus || !matchMedia('(pointer:coarse)').matches) box.focus({ preventScroll: true })
       if (next.end === next.text.length) box.scrollTop = box.scrollHeight
     })
     return true
@@ -199,7 +227,7 @@ export function Composer({ simple,boss,deliver, cloudStaff, room, people, revisi
     const who = mention(next)
     const person = who && boss.people.find(p=>p.name.toLowerCase()===who)
     const destination = draft.text.trim() ? draft.destination : undefined
-    return {...draft,text:next,
+    return {...draft,text:next,uploadError:undefined,
       setupId:!next.trim() ? undefined : draft.text.trim() ? draft.setupId : boss.armed?.id,
       discussOnly:!!next.trim() && draft.discussOnly,
       destination:next.trim() ? (destination ?? (boss.state ? boss.destination : undefined)) : undefined,
@@ -214,7 +242,7 @@ export function Composer({ simple,boss,deliver, cloudStaff, room, people, revisi
     warn('')
     at(position)
     highlight(0)
-    setPicker((!thread || switching) && /(?:^|\s)[@＠][^\s@＠，。！？、,!?;]*$/u.test(next.slice(0, position)) ? 'inline' : undefined)
+    setPicker(!attached && (!thread || switching) && !codeAt(next,position) && /(?:^|\s)[@＠][^\s@＠\x60，。！？、,!?;]*$/u.test(next.slice(0, position)) ? 'inline' : undefined)
   }
   function add(next: Person[]) {
     const selected = [...new Set([...ids, ...next.map(p => p.id)])]
@@ -297,9 +325,10 @@ export function Composer({ simple,boss,deliver, cloudStaff, room, people, revisi
     chat(run)
   }
   async function submit(asTask = false) {
-    if (busy || blocked || disabled || !text.trim()) return
+    if (busy || blocked || disabled || !attached && !text.trim()) return
     setPicker(undefined)
     warn('')
+    if (attached) return files.send()
     if(ambiguous || draft.chatId && draft.chatId!==peer?.id)return warn(bt('conflict'))
     if(draft.quote && (!speak || draft.quote.target!==(peer?.id??'assistant')))return warn(bt('conflict'))
     if(peer && !question)return warn(t('room.goal'))
@@ -346,7 +375,7 @@ export function Composer({ simple,boss,deliver, cloudStaff, room, people, revisi
         await ask(target)
         return
       }
-      if(!boss.note && (first || boss.state?.unavailable || !boss.state)) {
+      if (!boss.note && (boss.state?.unavailable || !boss.state || first && !codeSpans(text).some(code => code.closed))) {
         boss.show(true);return
       }
       const message = await rooms.post(room, text.trim())
@@ -381,7 +410,7 @@ export function Composer({ simple,boss,deliver, cloudStaff, room, people, revisi
         {!boss.failed.restored && <p>{boss.failed.draft.text}</p>}
       </div>
       {!boss.failed.restored && <button className="rw-link" onClick={()=>{
-        if (draft.text || draft.ids.length || draft.thread) return warn(bt('keepDraft'))
+        if (attached || draft.text || draft.ids.length || draft.thread) return warn(bt('keepDraft'))
         change(boss.failed!.draft)
         boss.session.clear()
         textarea.current?.focus()
@@ -393,10 +422,11 @@ export function Composer({ simple,boss,deliver, cloudStaff, room, people, revisi
       <span title={draft.quote.excerpt}>{draft.quote.excerpt}</span>
       <button className="rw-icon" aria-label={t('common.close')} onClick={()=>change({...draft,quote:undefined})}><X size={16}/></button>
     </div>}
-    {error && <p role="alert">{error}</p>}
-    {target && !asking && !request && <LookupChoice people={[target]} selected={lookupFor === target.id} compact
+    {(error || draft.uploadError || attached && addressed) && <p role="alert">{error || draft.uploadError || ft('conflict')}</p>}
+    {target && !attached && !asking && !request && <LookupChoice people={[target]} selected={lookupFor === target.id} compact
       change={yes => setLookupFor(yes ? target.id : '')} disabled={disabled || busy}/>}
-    <div className="rw-box" aria-busy={busy} data-expanded={expanded}>
+    <div className="rw-box" {...files.events} aria-busy={busy} data-expanded={expanded}>
+      {files.dragging && <div className="rw-file-drop"><Paperclip size={20}/>{ft('drop')}</div>}
       {mentions && <section className="rw-picker">
         <div className="rw-row">
           <small>{t(picker === 'leads' ? 'room.leadPick' : 'room.mention')}</small>
@@ -474,10 +504,16 @@ export function Composer({ simple,boss,deliver, cloudStaff, room, people, revisi
         {formats.map(([key, marker, Icon]) => <button className="rw-icon" key={key} disabled={disabled || busy}
           aria-label={t(`room.${key}`)} title={t(`room.${key}`)} onMouseDown={e => e.preventDefault()}
           onClick={() => insert(marker, marker)}><Icon/></button>)}
+        <button className="rw-icon rw-format-block" aria-label={ft('block')} title={ft('block')} disabled={disabled || busy}
+          onMouseDown={e => e.preventDefault()} onClick={block}><SquareCode/></button>
         <button className="rw-icon" aria-label={t('common.close')} onClick={() => format(false)}><X/></button>
       </div>}
-      <div className="rw-entry">
-      <textarea ref={textarea} rows={1} disabled={disabled || busy} placeholder={placeholder} aria-label={placeholder}
+      {attached && <ChatFileTray files={files.files} disabled={busy || disabled} sending={!!draft.uploading}
+        remove={files.remove} convert={files.convert}/>}
+      <div className="rw-entry" data-block={hasBlock}>
+      {hasBlock && <DraftCode textarea={textarea} text={text}/>}
+      <textarea ref={textarea} spellCheck={hasBlock ? false : undefined} autoCapitalize={hasBlock ? 'off' : undefined}
+        autoCorrect={hasBlock ? 'off' : undefined} rows={1} disabled={disabled || busy} placeholder={placeholder} aria-label={placeholder}
         aria-autocomplete="list" aria-controls={picker === 'inline' ? 'room-picks' : undefined}
         aria-activedescendant={picker === 'inline' && index < optionCount ? 'room-option-' + index : undefined}
         onPointerDown={() => setPicker(undefined)} onSelect={e => at(e.currentTarget.selectionStart)}
@@ -489,6 +525,19 @@ export function Composer({ simple,boss,deliver, cloudStaff, room, people, revisi
           if (expanded && e.key === 'Escape') { e.preventDefault(); expand(false); return }
           if (draft.quote && e.key === 'Escape') { e.preventDefault(); change({...draft,quote:undefined}); return }
           if (thread && e.key === 'Escape') { e.preventDefault(); clearThread(); return }
+          if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'e') {
+            e.preventDefault()
+            block()
+            return
+          }
+          if (!e.ctrlKey && !e.metaKey && !e.altKey && codeAt(text,e.currentTarget.selectionStart) === 'block') {
+            if (e.key === 'Enter') return
+            if (e.key === 'Tab' && !e.shiftKey && e.currentTarget.selectionStart === e.currentTarget.selectionEnd) {
+              e.preventDefault()
+              insert('  ')
+              return
+            }
+          }
           if (e.ctrlKey || e.metaKey) {
             const marker = ({ b: '**', i: '*', e: '\x60' } as Record<string, string>)[e.key.toLowerCase()]
             if (marker && !e.shiftKey) { e.preventDefault(); setPicker(undefined); insert(marker, marker); return }
@@ -507,17 +556,30 @@ export function Composer({ simple,boss,deliver, cloudStaff, room, people, revisi
           </button>
         </Tooltip>
       </div>
+      <input hidden type="file" className="rw-file-picker" multiple ref={files.picker} onChange={e => {
+        const selected = Array.from(e.currentTarget.files ?? [])
+        e.currentTarget.value = ''
+        if (selected.length) files.add(selected)
+      }}/>
       <div className="rw-compose-bar">
         <Tooltip label={t('room.style')}>
           <button className="rw-icon rw-style-toggle" aria-label={t('room.style')}
             aria-pressed={formatting} onClick={() => { format(!formatting); setPicker(undefined) }}><CaseSensitive/></button>
+        </Tooltip>
+        <Tooltip label={ft('block') + '  ·  Ctrl/⌘ ⇧ E'}>
+          <button className="rw-icon rw-code-toggle" aria-label={ft('block')} disabled={disabled || busy}
+            onMouseDown={e => e.preventDefault()} onClick={block}><SquareCode/></button>
+        </Tooltip>
+        <Tooltip label={ft('attach')}>
+          <button className="rw-icon rw-file-toggle" aria-label={ft('attach')} disabled={disabled || busy || blocked}
+            onClick={() => { setPicker(undefined); if (addressed) warn(ft('conflict')); else files.picker.current?.click() }}><Paperclip/></button>
         </Tooltip>
         <Tooltip label={t('room.expressions')}>
           <button className="rw-icon rw-emoji-toggle" aria-label={t('room.expressions')}
             aria-expanded={picker === 'emoji'} aria-controls={expressions ? 'room-expressions' : undefined}
             disabled={busy || disabled} onClick={() => popup('emoji')}><Smile/></button>
         </Tooltip>
-        {!thread && <Tooltip label={t('room.mention')}>
+        {!attached && !thread && <Tooltip label={t('room.mention')}>
           <button disabled={busy} className="rw-icon rw-mention-toggle" aria-label={t('room.mention')}
             aria-expanded={picker === 'all' || picker === 'inline'} onClick={() => toggle('all')}><AtSign/></button>
         </Tooltip>}
@@ -530,7 +592,7 @@ export function Composer({ simple,boss,deliver, cloudStaff, room, people, revisi
             onClick={() => { setPicker(undefined); deliver(text.trim()) }}><CloudUpload/><span>{dl('title')}</span></button>
         </Tooltip>}
         {!first && <i className="rw-compose-divider"/>}
-        {!thread && !!people.length && <Tooltip label={t('room.leadPick')}>
+        {!attached && !thread && !!people.length && <Tooltip label={t('room.leadPick')}>
           <button disabled={busy} className="rw-link rw-lead" onClick={() => toggle('leads')} aria-expanded={picker === 'leads'}
             aria-label={t('room.leadPick')}><Crown/><span>@{t('room.leader')}</span><ChevronDown/></button>
         </Tooltip>}
@@ -541,7 +603,7 @@ export function Composer({ simple,boss,deliver, cloudStaff, room, people, revisi
         {direct && !thread && <button className="rw-link rw-as-task" title={t('room.plan')} aria-label={t('room.plan')}
           disabled={disabled || busy || !parsed.body} onClick={() => void submit(true)}><ListChecks/><span>{t('room.plan')}</span></button>}
         <div className="rw-send-as">
-          {!text && !thread && !ids.length ? <small className="rw-shortcut">{shortcut}</small> :
+          {attached ? null : !text && !thread && !ids.length ? <small className="rw-shortcut">{shortcut}</small> :
             text.length >= 3600 ? <small>{text.length}/4000</small> :
             speak ? <small>{peer?'@'+peer.name:bt('title')}</small> :
             request !== undefined ? <small title={label}>{label}</small> :

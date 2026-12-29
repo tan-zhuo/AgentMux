@@ -14,23 +14,30 @@ import (
 // AutoSetup is the public scope of a service-wide, revocable account grant.
 // The AI only sees capability flags. It never selects accounts or DNS zones.
 type AutoSetup struct {
-	ID       string `json:"id"`
-	Provider string `json:"provider"`
-	Owner    string `json:"owner"`
-	Team     string `json:"team"`
-	Org      string `json:"org"`
-	Region   string `json:"region"`
-	Zone     string `json:"zone"`
-	Root     string `json:"root"`
-	Preview  bool   `json:"preview"`
+	ID          string `json:"id"`
+	RoomID      string `json:"roomId,omitempty"`
+	ProjectID   string `json:"projectId,omitempty"`
+	Global      bool   `json:"global,omitempty"`      // explicit scope expansion on writes only
+	Reauthorize bool   `json:"reauthorize,omitempty"` // explicitly replace a stale target
+	Unavailable bool   `json:"unavailable,omitempty"` // computed on reads
+	Provider    string `json:"provider"`
+	Owner       string `json:"owner"`
+	Team        string `json:"team"`
+	Org         string `json:"org"`
+	Region      string `json:"region"`
+	Zone        string `json:"zone"`
+	Root        string `json:"root"`
+	Preview     bool   `json:"preview"`
 }
 type autoAccount struct {
-	Scope    AutoSetup
-	Keys     SetupKeys
-	revision int
+	Scope     AutoSetup
+	Keys      SetupKeys
+	RoomStamp string `json:",omitempty"`
+	revision  int
+	project   string // live project pinned during the write, also for a group grant
 }
 
-var errAutoAccount = errors.New("长期授权已变更或不覆盖这次资源，请在自动立项中核对平台账号后继续")
+var errAutoAccount = errors.New("立项授权已变更或超出范围，请到「账号与授权」核对平台、项目和工作群")
 
 func (a autoAccount) public() *AutoSetup {
 	if a.Scope.ID == "" {
@@ -49,6 +56,46 @@ func (o *OrchService) readAutoAccount() (autoAccount, error) {
 	}
 	a.revision = rev
 	return a, nil
+}
+
+// A room-scoped grant is bound to that incarnation of the group. A project
+// grant covers all current and future groups attached to that live project.
+// "all" denotes a single built-in chat, not the absence of a restriction.
+func (o *OrchService) autoScope(c AutoSetup, d RoomDirectory) (stamp, project string, valid bool) {
+	if c.RoomID != "" && c.ProjectID != "" {
+		return "", "", false
+	}
+	project = c.ProjectID
+	if c.RoomID != "" && c.RoomID != "all" {
+		g, ok := d.group(c.RoomID)
+		if !ok || !roomUUID(g.ID) {
+			return "", "", false
+		}
+		stamp, project = g.ScopeStamp, g.ProjectID
+	}
+	return stamp, project, project == "" || roomUUID(project) && o.core.Store.ProjectExists(project)
+}
+
+func (o *OrchService) autoAccountFor(d RoomDirectory) (autoAccount, error) {
+	a, err := o.readAutoAccount()
+	if err == nil && a.Scope.ID != "" {
+		stamp, project, valid := o.autoScope(a.Scope, d)
+		a.project = project
+		a.Scope.Unavailable = !valid || stamp != a.RoomStamp
+	}
+	return a, err
+}
+
+// LaunchOptions still needs the original grant for editing and revocation.
+// Chat and provisioning must only see authority for the originating room.
+func (b pluginBook) autoForRoom() *AutoSetup {
+	c := b.account.public()
+	if c == nil || c.Unavailable ||
+		c.RoomID != "" && (c.RoomID != b.room.ID || b.account.RoomStamp != b.room.ScopeStamp) ||
+		c.ProjectID != "" && c.ProjectID != b.room.ProjectID {
+		return nil
+	}
+	return c
 }
 
 // Probe a random unused name on the authorized platforms. This only reads
@@ -82,18 +129,40 @@ func (a autoAccount) reuse(c AutoSetup, k SetupKeys) SetupKeys {
 }
 
 func (s *CloudService) AutoAuthorize(room string, revision int64, previous string, c AutoSetup, keys SetupKeys, confirmation string) (LaunchState, error) {
-	b, err := NewOrchService(s.core).readBook(room, true)
+	o := NewOrchService(s.core)
+	b, err := o.readBook(room, true)
 	if err != nil {
 		return LaunchState{}, err
 	}
 	if b.version() != revision || b.account.Scope.ID != previous || confirmation != c.Owner || c.Owner == "" {
 		return LaunchState{}, errAutoAccount
 	}
+	// Old clients omit the scope fields entirely. Updating a credential
+	// from one of those clients must not turn a limited grant into a global one.
+	prior := b.account.Scope
+	// Changing an optional service must never transfer existing credentials
+	// to a newly created group with the same ID or a rebound project.
+	if prior.Unavailable && !c.Reauthorize {
+		return LaunchState{}, errAutoAccount
+	}
+	limited := c.RoomID != "" || c.ProjectID != ""
+	if c.Global && limited || !c.Global && !limited && (prior.RoomID != "" || prior.ProjectID != "") {
+		return LaunchState{}, errAutoAccount
+	}
+	c.Global, c.Reauthorize, c.Unavailable = false, false, false
+	d, err := o.readRoomDirectory()
+	if err != nil || d.Revision != b.directory {
+		return LaunchState{}, errAutoAccount
+	}
+	stamp, project, valid := o.autoScope(c, d)
+	if !valid {
+		return LaunchState{}, errAutoAccount
+	}
 	if c.Root != "" && (!launchDomain.MatchString(c.Root) || len(c.Root) > 204 || c.Root != strings.ToLower(c.Root)) {
 		return LaunchState{}, errors.New("请填写可管理的域名后缀，不含协议或通配符")
 	}
 	c.ID = uuid.NewString()
-	a := autoAccount{Scope: c, Keys: b.account.reuse(c, keys)}
+	a := autoAccount{Scope: c, RoomStamp: stamp, project: project, Keys: b.account.reuse(c, keys)}
 	f := a.probe()
 	if err = f.validateAccount(b); err != nil {
 		return LaunchState{}, err
@@ -130,7 +199,9 @@ func (s *CloudService) setAutoAccount(room string, revision int64, expected int,
 	if err != nil {
 		return LaunchState{}, err
 	}
-	if err = s.core.Store.SaveRoomPlugins(store.SetupAccountID, expected, b.directory, string(payload)); err != nil {
+	// Deleting a project need not bump the room directory revision.
+	guard := store.RoomPluginGuard{ProjectID: next.project}
+	if err = s.core.Store.SaveGuardedRoomPlugins(store.SetupAccountID, expected, b.directory, string(payload), guard); err != nil {
 		return LaunchState{}, err
 	}
 	next.revision = expected + 1

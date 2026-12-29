@@ -1,3 +1,5 @@
+import { terminalOptions } from '../lib/terminalType'
+import { useTerminalType, useTerminalGrid } from '../store/useTerminalType'
 import { hostTool } from './desktop/navigation'
 import { ChevronDown, ChevronUp, CircleAlert, ClipboardPaste, Copy, Eraser, FileText, LoaderCircle, Search, TextSelect, Unplug, X } from 'lucide-react'
 import { FitAddon } from '@xterm/addon-fit'
@@ -404,10 +406,7 @@ function AttachedTerminalPane({ tab, active, visible = active, findRef }: PanePr
   useEffect(() => {
     if (!hostRef.current) return
     const term = new Terminal({
-      fontFamily:
-        "'JetBrains Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
-      fontSize: 12.5,
-      lineHeight: 1.25,
+      ...terminalOptions(useTerminalType.getState()),
       cursorBlink: true,
       allowProposedApi: true,
       // macOS is the only platform where xterm defaults this to true, and
@@ -537,7 +536,7 @@ function AttachedTerminalPane({ tab, active, visible = active, findRef }: PanePr
     })
 
     let tellFar = 0
-    const observer = new ResizeObserver(() => {
+    const fitViewport = () => {
       // A hidden pane reports zero size; fitting then would collapse the PTY.
       if (!hostRef.current?.clientWidth || !hostRef.current?.clientHeight) return
       try {
@@ -554,10 +553,18 @@ function AttachedTerminalPane({ tab, active, visible = active, findRef }: PanePr
         const id = shellIdRef.current
         if (id) void termApi.resize(id, term.cols, term.rows).catch(() => {})
       }, 90)
-    })
+    }
+    const observer = new ResizeObserver(fitViewport)
     observer.observe(hostRef.current)
+    // Changing typography leaves the pane's bounding box untouched. Refit the
+    // grid and synchronize the existing PTY without reopening its SSH channel.
+    const stopType = useTerminalType.subscribe(style=>{
+      term.options = terminalOptions(style)
+      fitViewport()
+    })
 
     return () => {
+      stopType()
       mountedRef.current = false
       window.clearTimeout(tellFar)
       offTouch()
@@ -636,6 +643,9 @@ function AttachedTerminalPane({ tab, active, visible = active, findRef }: PanePr
         }
 
         shellIdRef.current = info.id
+        // A connection can finish after a resize or a font change.
+        if (visibleRef.current && (term.cols !== cols || term.rows !== rows))
+          void termApi.resize(info.id, term.cols, term.rows).catch(() => {})
         setTabState(tab.id, { shellId: info.id, status: 'open', error: undefined })
 
         const offData = on<{ id: string; b64: string }>(`term:data:${info.id}`, (d) => {
@@ -751,6 +761,15 @@ function AttachedTerminalPane({ tab, active, visible = active, findRef }: PanePr
   useEffect(() => {
     if (visible) outputRef.current?.flush()
   }, [visible])
+
+  useEffect(()=>{
+    const term=termRef.current
+    if(!active || !term)return
+    const update=()=>useTerminalGrid.setState({tab:tab.id,cols:term.cols,rows:term.rows})
+    const listener=term.onResize(update)
+    update()
+    return ()=>listener.dispose()
+  },[active,tab.id])
 
   // Re-fit all visible split panes; focus only the active pane.
   useEffect(() => {

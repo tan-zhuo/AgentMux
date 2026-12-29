@@ -6,6 +6,7 @@ import type { TeamRun, TeamTask } from '../../lib/team'
 import { useI18n, useT } from '../../store/useI18n'
 import { handoffText } from './handoffText'
 import { Avatar } from './RoomParts'
+import { ProfileButton } from './MemberProfile'
 
 const icons = { pending: Clock3, confirmed: CheckCheck, attention: CircleAlert, other: MessagesSquare }
 const filters = ['all', 'pending', 'attention', 'confirmed', 'other'] as const
@@ -20,17 +21,22 @@ function InboxLink({ entry, people, open }: {
   const person = (task: TeamTask) => people.get(task.agentId) || { id: task.agentId, name: task.agentName }
   const sender = person(source), recipient = person(receiver)
   const speaker = latest && person(run.tasks[latest.from - 1])
-  return <button className="rw-inbox-row" data-state={state} type="button" title={tx('jump') + ' · ' + run.goal}
-    onClick={() => open(target)}>
-    <span className="rw-inbox-pair"><Avatar person={sender} size={26}/><Avatar person={recipient} size={26}/></span>
-    <span className="rw-inbox-summary">
-      <span className="rw-inbox-path">
-        <strong>#{source.stage} {sender.name}</strong><ArrowRight size={13}/><strong>#{receiver.stage} {recipient.name}</strong>
-      </span>
-      <small>{run.workflow?.name} · {speaker ? speaker.name + ' · ' + latest!.text : run.goal}</small>
+  return <div className="rw-inbox-entry">
+    <span className="rw-inbox-pair">
+      <ProfileButton person={sender}><Avatar person={sender} size={26}/></ProfileButton>
+      <ProfileButton person={recipient}><Avatar person={recipient} size={26}/></ProfileButton>
     </span>
-    <span className="rw-inbox-status"><Icon size={14}/>{tx(detail)}</span><ChevronRight size={15}/>
-  </button>
+    <button className="rw-inbox-row" data-state={state} type="button" title={tx('jump') + ' · ' + run.goal}
+      onClick={() => open(target)}>
+      <span className="rw-inbox-summary">
+        <span className="rw-inbox-path">
+          <strong>#{source.stage} {sender.name}</strong><ArrowRight size={13}/><strong>#{receiver.stage} {recipient.name}</strong>
+        </span>
+        <small>{run.workflow?.name} · {speaker ? speaker.name + ' · ' + latest!.text : run.goal}</small>
+      </span>
+      <span className="rw-inbox-status"><Icon size={14}/>{tx(detail)}</span><ChevronRight size={15}/>
+    </button>
+  </div>
 }
 
 type Props = { messages: RoomMessage[]; runs: Map<string, TeamRun>; people: Person[]; focus: string[]; open: (target: string) => void }

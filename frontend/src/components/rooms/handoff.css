@@ -91,7 +91,7 @@
 .rw-inbox-row > svg { color: var(--am-muted); }
 .rw-inbox-pair { display: flex; flex: none; }
 .rw-inbox-pair .rw-avatar { border-radius: 50%; }
-.rw-inbox-pair .rw-avatar + .rw-avatar { margin-left: -7px; box-shadow: 0 0 0 2px var(--am-surface); }
+.rw-inbox-pair .rw-headshot + .rw-headshot { margin-left: 2px; }
 .rw-inbox-summary { flex: 1; min-width: 0; }
 .rw-inbox-summary small, .rw-inbox-path strong {
   display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -110,7 +110,7 @@
   .rw-inbox-row { padding-inline: 1px; gap: 6px; font-size: 13px; }
   .rw-inbox-row > svg { display: none; }
   .rw-inbox-pair { flex-direction: column; }
-  .rw-inbox-pair .rw-avatar + .rw-avatar { margin: -10px 0 0 8px; }
+  .rw-inbox-pair .rw-headshot + .rw-headshot { margin: 2px 0 0; }
   .rw-inbox-status { gap: 3px; }
 }
 @media (pointer: coarse) { .rw-turn-line button { min-height: 29px; } }

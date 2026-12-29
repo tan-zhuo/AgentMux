@@ -121,6 +121,22 @@ type teamRecord struct {
 
 func (o *OrchService) TeamRuns() ([]store.TeamInfo, error) { return o.core.Store.ListTeams() }
 
+func (o *OrchService) ProjectTeamCounts() ([]store.ProjectTeamCount, error) {
+	return o.core.Store.ProjectTeamCounts()
+}
+
+func (o *OrchService) ProjectTeams(projectID, roomID, bucket string) ([]store.TeamInfo, error) {
+	return o.core.Store.ProjectTeams(projectID, roomID, bucket)
+}
+
+func (o *OrchService) ProjectTeamTrend(projectID string, days int, timezone string) (store.ProjectTeamTrend, error) {
+	return o.core.Store.ProjectTeamTrend(projectID, days, timezone)
+}
+
+func (o *OrchService) ProjectTeamDetails(projectID, roomID, bucket, date string, stale bool, timezone string) ([]store.ProjectTeamDetail, error) {
+	return o.core.Store.ProjectTeamDetails(projectID, roomID, bucket, date, stale, timezone)
+}
+
 func (o *OrchService) TeamGet(id string) (TeamRun, error) {
 	rec, err := o.loadTeam(id)
 	return rec.TeamRun, err

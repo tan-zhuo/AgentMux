@@ -1,5 +1,6 @@
 import type { WorkflowTemplate } from './workflow'
 import type { StaffHire } from './staff'
+import type { Bucket, ProjectTeamCount, ProjectOrder, ProjectTrend, OrderFilter } from './projectOverview'
 import type { IntakeRoute, Assignment, RoomChatRequest, TeamInfo, TeamRequest, TeamRun } from './team'
 import { Call, Events } from '@wailsio/runtime'
 import { httpCall, isDesktop, sseOn } from './webTransport'
@@ -74,7 +75,7 @@ import type {
   Step,
 } from './types'
 
-import type { RoomDirectory, RoomMessage } from './rooms'
+import type { RoomAttachment, RoomDirectory, RoomMessage } from './rooms'
 import { roomRead } from './roomRefresh'
 
 // Wails binds methods as "<go package path>.<Type>.<Method>".
@@ -86,7 +87,7 @@ export function call<T>(service: string, method: string, ...args: unknown[]): Pr
   return httpCall<T>(name, args)
 }
 
-/** Cancellable, read-only RPCs, such as polls scoped to a visible panel. */
+/** A cancelled request can still have reached the server. Never auto-retry a write. */
 export async function callWithSignal<T>(signal: AbortSignal, service: string, method: string, ...args: unknown[]): Promise<T> {
   signal.throwIfAborted()
   const name = `${PKG}.${service}.${method}`
@@ -421,6 +422,7 @@ export const skills = {
 }
 
 export interface RoomPreview {
+  attachments?: RoomAttachment[]
   sticker?: string
   roomId: string
   at: number
@@ -431,6 +433,7 @@ export interface RoomPreview {
 }
 
 type WorkflowLibrary = { revision: number; templates: WorkflowTemplate[] }
+export type WorkflowCatalog = WorkflowLibrary & { directoryRevision: number; defaults: Record<string, string> }
 
 export const rooms = {
   capacity: (room: string) => call<import('./rooms').RoomCapacityRow[]>('OrchService', 'RoomCapacity', room),
@@ -442,6 +445,9 @@ export const rooms = {
   workflows: () => call<WorkflowLibrary>('OrchService', 'RoomWorkflows'),
   saveWorkflows: (revision: number, templates: WorkflowTemplate[]) =>
     call<WorkflowLibrary>('OrchService', 'SaveRoomWorkflows', revision, templates),
+  workflowCatalog: () => call<WorkflowCatalog>('OrchService', 'WorkflowCatalog'),
+  saveWorkflowCatalog: (revision: number, directoryRevision: number, roomId: string, templates: WorkflowTemplate[], defaultId: string) =>
+    call<WorkflowCatalog>('OrchService', 'SaveWorkflowCatalog', revision, directoryRevision, roomId, templates, defaultId),
   resourceTitles: (agentId: string) => call<{ skillTitles: string[]; memoryTitles: string[] }>('OrchService', 'RoomResourceTitles', agentId),
   sticker: (room: string, id: string) => call<RoomMessage>('OrchService', 'RoomSticker', room, id),
   stickerLibrary: () => call<string[]>('OrchService', 'RoomStickerLibrary'),
@@ -461,12 +467,32 @@ export const rooms = {
   messages: (id: string, before = 0, owner?: AbortSignal) =>
     roomRead(signal => callWithSignal<RoomMessage[]>(signal, 'OrchService', 'RoomMessages', id, before), owner),
   post: (id: string, text: string) => call<RoomMessage>('OrchService', 'RoomPost', id, text),
+  postFiles: async (room: string, revision: number, text: string, files: { name: string; data: string }[]) => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 120_000)
+    try {
+      return await callWithSignal<RoomMessage>(controller.signal, 'OrchService', 'RoomPostFiles', room, revision, text, files)
+    } finally {
+      clearTimeout(timer)
+    }
+  },
+  file: (room: string, messageId: number, fileId: string, owner?: AbortSignal) =>
+    roomRead(signal => callWithSignal<{ name: string; mime: string; data: string }>(signal, 'OrchService', 'RoomFile', room, messageId, fileId), owner, 90_000),
   chat: (request: RoomChatRequest) => call<TeamRun>('OrchService', 'RoomChat', request),
 }
 
 export const teams = {
   plan: (request: TeamRequest) => call<TeamRun>('OrchService', 'TeamPlan', request),
   list: () => call<TeamInfo[]>('OrchService', 'TeamRuns'),
+  projectCounts: (signal: AbortSignal) =>
+    callWithSignal<ProjectTeamCount[]>(signal, 'OrchService', 'ProjectTeamCounts'),
+  projectTrend: (signal: AbortSignal, project: string, days: number, zone: string) =>
+    callWithSignal<ProjectTrend>(signal, 'OrchService', 'ProjectTeamTrend', project, days, zone),
+  projectDetails: (signal: AbortSignal, project: string, room: string, filter: OrderFilter, zone: string) =>
+    callWithSignal<ProjectOrder[]>(signal, 'OrchService', 'ProjectTeamDetails', project, room,
+      filter.bucket || '', filter.date || '', !!filter.stale, zone),
+  projectList: (signal: AbortSignal, project: string, room: string, bucket: Bucket) =>
+    callWithSignal<(TeamInfo & {projectId: string})[]>(signal, 'OrchService', 'ProjectTeams', project, room, bucket),
   get: (id: string, owner?: AbortSignal) =>
     roomRead(signal => callWithSignal<TeamRun>(signal, 'OrchService', 'TeamGet', id), owner),
   patch: (r: TeamRun, index: number) => call<string>('OrchService', 'TeamPatch', r.id, r.revision, index),

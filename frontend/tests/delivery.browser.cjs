@@ -45,6 +45,7 @@ async function run() {
     try{
       await page.addInitScript(value=>location.protocol==='http:'&&localStorage.setItem('agentmux.token',value),token)
       await page.goto(origin)
+      if(phone)await $('.rw-channel').filter({hasText:'全员工作群'}).click()
       const goal='修复商城结算页的金额精度，检查数量边界。'
       const input=$('.rw-compose .rw-entry textarea')
       if(phone){
@@ -93,6 +94,11 @@ async function run() {
       await $('.dl-event[data-kind='+(phone?'accepted':'ready')+']').waitFor()
       await $('.dl-event[data-kind=changes]').evaluate(el=>el.scrollIntoView({block:'center'}))
       await shot('review')
+      await $('.dl-event[data-kind=changes] > .rw-headshot').first().click()
+      await $('.emp-card[data-kind=cloud]').waitFor()
+      assert.equal(await $('.emp-card h2').innerText(),'方晴')
+      assert.equal(await $('.dl-form').count(),0)
+      await $('.emp-close').click()
       if(!phone){
         await $('.dl-return').click()
         await $('.dl-feedback').fill('请补充取整规则的注释。')
@@ -115,6 +121,7 @@ async function run() {
       await page.goto('about:blank')
       await restart()
       await page.goto(origin)
+      if(phone)await $('.rw-channel').filter({hasText:'全员工作群'}).click()
       await $('.dl-card[data-status=accepted]').waitFor()
       assert.equal(await $('.dl-event[data-kind=commit]').count(),run.delivery.round)
       assert.equal(await $('.dl-event[data-kind=changes]').count(),1)

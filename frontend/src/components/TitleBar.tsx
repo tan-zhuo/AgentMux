@@ -1,3 +1,6 @@
+import { useTerminalGrid } from '../store/useTerminalType'
+import { Command, Search } from 'lucide-react'
+import { useSearchText } from './searchText'
 import { confirmLeavingEditors } from '../lib/unsaved'
 import { Window } from '@wailsio/runtime'
 import clsx from 'clsx'
@@ -139,12 +142,20 @@ export function TitleBar() {
     return () => window.removeEventListener('resize', syncMaximised)
   }, [])
 
-  if (!isDesktop) return null
+  const tx = useSearchText()
+  const detached = useAppStore(s=>s.detached)
+  const key = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'
+  function show(commands = false) {
+    if(document.querySelector('dialog[open], [aria-modal=true]:not([inert]), [role=menu]:not([inert])'))return
+    useAppStore.getState().setPaletteOpen(true)
+    if(commands) window.dispatchEvent(new Event('agentmux:commands'))
+  }
+  const grid=useTerminalGrid()
   const active = tabs.find((t) => t.id === activeTabId)
 
   return (
     <header className="drag-region dr-title">
-      <div
+      {isDesktop && <div
         className="no-drag-region dr-controls"
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
@@ -175,10 +186,17 @@ export function TitleBar() {
             void Window.ToggleMaximise().then(syncMaximised)
           }}
         />
-      </div>
-      {!overview && active && (
-        <span>{active.title}</span>
-      )}
+      </div>}
+      {!detached && <>
+        <strong className="gs-brand"><i className="overview-logo" aria-hidden/>AgentMux</strong>
+        <button className="gs-trigger no-drag-region" data-global-search onClick={()=>show()} aria-label={tx('search')} title={tx('search')+' · '+key}>
+          <Search size={15}/><b>{tx('search')}</b><kbd>{key}</kbd>
+        </button>
+      </>}
+      {!overview && active && <span title={active.title}>{grid.tab===active.id ? (detached?active.title+' · ':'')+grid.cols+' × '+grid.rows : active.title}</span>}
+      {!detached && <button className="gs-action no-drag-region" aria-label={t('nav.palette')} title={t('nav.palette')} onClick={()=>show(true)}>
+        <Command size={15}/>{tx('actions')}
+      </button>}
     </header>
   )
 }

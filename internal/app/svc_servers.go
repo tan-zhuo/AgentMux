@@ -48,7 +48,11 @@ func (s *ServerService) Save(in store.ServerInput) (store.Server, error) {
 // Delete removes a server and disconnects it.
 func (s *ServerService) Delete(id string) error {
 	s.core.Pool.Disconnect(id)
-	return s.core.afterWorkspaceChange(s.core.Store.DeleteServer(id))
+	err := s.core.afterWorkspaceChange(s.core.Store.DeleteServer(id))
+	if err == nil {
+		s.core.Emit("host-groups:changed", "")
+	}
+	return err
 }
 
 // Test reports latency plus a short host summary. For this computer that is a
@@ -312,6 +316,7 @@ func (s *ServerService) Connections() ([]ConnStatus, error) {
 	if err != nil {
 		return nil, err
 	}
+	live := s.core.Pool.ConnectedLeases()
 	out := make([]ConnStatus, 0, len(servers))
 	for _, srv := range servers {
 		if srv.Kind == store.KindLocal || srv.Kind == store.KindLocalWin {
@@ -327,11 +332,8 @@ func (s *ServerService) Connections() ([]ConnStatus, error) {
 			})
 			continue
 		}
-		out = append(out, ConnStatus{
-			ServerID:  srv.ID,
-			Connected: s.core.Pool.IsConnected(srv.ID),
-			Leases:    s.core.Pool.ActiveRefs(srv.ID),
-		})
+		leases, connected := live[srv.ID]
+		out = append(out, ConnStatus{ServerID: srv.ID, Connected: connected, Leases: leases})
 	}
 	return out, nil
 }

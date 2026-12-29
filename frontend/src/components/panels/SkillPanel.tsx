@@ -1,3 +1,6 @@
+import type { Hit } from '../../lib/globalIndex'
+import { useSearchText } from '../searchText'
+import { useLibraryDisclosure, useLibraryLocation } from './useLibraryLocation'
 import { LoadingButton, ToolEmpty, ToolSearch } from './PanelParts'
 import {
   AlertTriangle,
@@ -74,29 +77,50 @@ export function SkillPanel() {
   const [matches, setMatches] = useState<SkillMatch[] | null>(null)
 
   const request = useRef(0)
+  const changed = useSearchText()('changed')
+  const {root, target, clear} = useLibraryLocation('skill', () => {
+    setRows([])
+    setLoading(true)
+    setText('')
+  })
+  // Opening a saved result follows the current lifecycle state, even if
+  // someone archived the skill while the search was open.
+  const filter = target ? undefined : tab
   const load = useCallback(async () => {
     const mine = ++request.current
     setLoading(true)
+    void skillApi.stats().then(s => {
+      if (mine === request.current) setStats(s)
+    }).catch(e => { if (mine === request.current) toast('error', errText(e)) })
     try {
-      const [list, s] = await Promise.all([
-        skillApi.list({ statuses: tabFilter[tab], text }),
-        skillApi.stats(),
-      ])
-      if (mine !== request.current) return
-      setRows(list ?? [])
-      setStats(s)
+      if (target) {
+        const skill = target.id ? await skillApi.get(target.id) : undefined
+        if (mine !== request.current) return
+        if (!skill || skill.id !== target.id) {
+          setRows([])
+          return
+        }
+        setTab(skill.status === 'active' || skill.status === 'draft' ? skill.status : 'other')
+        setRows([skill])
+      } else if (filter) {
+        const list = await skillApi.list({statuses:tabFilter[filter], text})
+        if (mine === request.current) setRows(list ?? [])
+      }
     } catch (e) {
-      if (mine === request.current) toast('error', errText(e))
+      if (mine !== request.current) return
+      if (target) setRows([])
+      if (!target || !/not found/i.test(errText(e))) toast('error', errText(e))
     } finally {
       if (mine === request.current) setLoading(false)
     }
-  }, [tab, text, toast])
+  }, [filter, text, toast, target])
 
   useEffect(() => {
     if (dialog) return
-    const timer = setTimeout(() => void load(), 180)
+    request.current++ // Invalidate in-flight results before the debounce.
+    const timer = setTimeout(() => void load(), target ? 0 : 180)
     return () => clearTimeout(timer)
-  }, [dialog, load])
+  }, [dialog, load, target])
 
   async function act(id: string, event: string, label: string) {
     try {
@@ -109,7 +133,7 @@ export function SkillPanel() {
   }
 
   return (
-    <div className="am-stack">
+    <div ref={root} className="am-stack">
       <div className="am-toolbar">
         <div className="am-actions">
           <Button variant="primary" onClick={() => openDialog({ kind: 'skill' })}>
@@ -147,7 +171,7 @@ export function SkillPanel() {
       <div className="am-toolbar">
         <Segmented<Tab>
           value={tab}
-          onChange={setTab}
+          onChange={next => { clear(); setTab(next) }}
           options={[
             { value: 'active', label: t('skill.tab.active') },
             {
@@ -162,7 +186,8 @@ export function SkillPanel() {
             { value: 'other', label: t('skill.tab.retired') },
           ]}
         />
-        <ToolSearch value={text} change={setText} placeholder={t('skill.find')} />
+        <ToolSearch value={target?.title || target?.id || text} change={next => { clear(); setText(next) }}
+          placeholder={t('skill.find')} />
       </div>
       {testing && (
         <TestBench
@@ -208,12 +233,13 @@ export function SkillPanel() {
         {rows.length === 0 && !loading && (
           <ToolEmpty
             icon={BookOpen}
-            title={tab === 'draft' ? t('skill.noDrafts') : t('skill.none')}
-            hint={tab === 'draft' ? t('skill.noDrafts.hint') : t('skill.none.hint')}
+            title={target ? changed : tab === 'draft' ? t('skill.noDrafts') : t('skill.none')}
+            hint={target ? undefined : tab === 'draft' ? t('skill.noDrafts.hint') : t('skill.none.hint')}
           />
         )}
         {rows.map((s) => (
-          <SkillRow key={s.id} skill={s} onAct={act} onChanged={load} />
+          <SkillRow key={s.id} skill={s} target={target} onAct={act}
+            onChanged={target ? async () => { clear(); setRows([]) } : load} />
         ))}
       </div>
     </div>
@@ -222,10 +248,12 @@ export function SkillPanel() {
 
 function SkillRow({
   skill,
+  target,
   onAct,
   onChanged,
 }: {
   skill: Skill
+  target?: Hit
   onAct: (id: string, event: string, label: string) => Promise<void>
   onChanged: () => Promise<void>
 }) {
@@ -233,12 +261,12 @@ function SkillRow({
   const t = useT()
   const fmt = useFmt()
   const openDialog = useDialogs((s) => s.open)
-  const [open, setOpen] = useState(false)
+  const {open, setOpen, button} = useLibraryDisclosure(target)
 
   return (
-    <div className="am-surface">
+    <div className="am-surface" data-skill={skill.id}>
       <div className="flex items-center gap-1.5">
-        <button aria-expanded={open} onClick={() => setOpen((v) => !v)} className="am-disclose">
+        <button ref={button} aria-expanded={open} onClick={() => setOpen((v) => !v)} className="am-disclose">
           <ChevronRight size={16} className={open ? 'rotate-90' : undefined} />
           <span>{skill.name}</span>
         </button>

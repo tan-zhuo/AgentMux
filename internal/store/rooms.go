@@ -153,16 +153,17 @@ func (s *Store) saveRoomEmployees(agents []Agent, hire bool, revision int, paylo
 }
 
 type RoomMessage struct {
-	Assistant        *RoomAssistant `json:"assistant,omitempty"`
-	ID               int64          `json:"id"`
-	RoomID           string         `json:"roomId"`
-	Text             string         `json:"text"`
-	Sticker          string         `json:"sticker,omitempty"`
-	Reactions        []RoomReaction `json:"reactions,omitempty"`
-	ReactionRevision int            `json:"reactionRevision,omitempty"`
-	RunID            string         `json:"runId"`
-	RunRevision      int            `json:"runRevision,omitempty"`
-	CreatedAt        int64          `json:"createdAt"`
+	Attachments      []RoomAttachment `json:"attachments,omitempty"`
+	Assistant        *RoomAssistant   `json:"assistant,omitempty"`
+	ID               int64            `json:"id"`
+	RoomID           string           `json:"roomId"`
+	Text             string           `json:"text"`
+	Sticker          string           `json:"sticker,omitempty"`
+	Reactions        []RoomReaction   `json:"reactions,omitempty"`
+	ReactionRevision int              `json:"reactionRevision,omitempty"`
+	RunID            string           `json:"runId"`
+	RunRevision      int              `json:"runRevision,omitempty"`
+	CreatedAt        int64            `json:"createdAt"`
 }
 
 // Check the directory revision in the INSERT itself. This also works for a
@@ -191,7 +192,7 @@ func (s *Store) PostRoomSticker(revision int, roomID, stickerID string) (RoomMes
 }
 
 func (s *Store) postRoomMessage(revision int, roomID, text, stickerID string) (RoomMessage, error) {
-	if strings.HasPrefix(text, assistantPrefix) {
+	if strings.HasPrefix(text, assistantPrefix) || strings.HasPrefix(text, roomFilePrefix) {
 		return RoomMessage{}, errors.New("invalid message")
 	}
 	body, err := s.cipher.Seal(text)
@@ -241,7 +242,7 @@ func (s *Store) scanRoomMessage(row interface{ Scan(...any) error }, roomID stri
 		return RoomMessage{}, err
 	}
 	if m.RunID == "" {
-		m.Text, m.Assistant, err = decodeAssistant(m.Text)
+		m.Text, m.Assistant, m.Attachments, err = decodeRoomPost(roomID, m.Text)
 		if err != nil {
 			return RoomMessage{}, err
 		}

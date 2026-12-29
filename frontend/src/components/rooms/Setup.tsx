@@ -1,8 +1,9 @@
-import { Browser } from '@wailsio/runtime'
+import { CredentialLink } from './CredentialLink'
+import { validOwner as ownerIsValid } from './AccessScope'
+import { useAccountText } from './accountText'
 import { useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, CheckCircle2, Circle, CircleAlert, ExternalLink, GitBranch, LoaderCircle, LockKeyhole, Pause, Play, ShieldCheck, Sparkles } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CheckCircle2, Circle, CircleAlert, GitBranch, LoaderCircle, LockKeyhole, Pause, Play, ShieldCheck, Sparkles } from 'lucide-react'
 import { BrandIcon, BrandSelect } from '../BrandIcon'
-import { isDesktop } from '../../lib/api'
 import { launch, type AutoSetup, type SetupKeys, type SetupSpec, type SetupState } from '../../lib/launch'
 import { confirmAction } from '../../store/useConfirm'
 import { useFmt } from '../../store/useI18n'
@@ -12,13 +13,6 @@ import { useLaunchText } from './launchText'
 import { setupStatus, setupStep, useSetupText } from './setupText'
 import './setup.css'
 
-const links = {
-  github:'https://github.com/settings/tokens',
-  gitlab:'https://gitlab.com/-/user_settings/personal_access_tokens',
-  vercel:'https://vercel.com/account/tokens',
-  neon:'https://console.neon.tech/app/settings/api-keys',
-  cloudflare:'https://dash.cloudflare.com/profile/api-tokens',
-}
 const names = {github:'GitHub',gitlab:'GitLab',vercel:'Vercel',neon:'Neon',cloudflare:'Cloudflare'}
 const empty:SetupSpec & {owner:string;root:string}={owner:'',root:'',provider:'github',repository:'',team:'',org:'',region:'',domain:'',zone:'',preview:false}
 const noKeys:SetupKeys={git:'',vercel:'',neon:'',cloudflare:''}
@@ -39,7 +33,7 @@ export function Setup(panel:LaunchPanel & {connect?:()=>void;leave:()=>Promise<b
   }
   const showPlan=!!setup && view==='plan'
   const once=!state.repo && !setup && view==='once'
-  const replace=!!account && view==='replace'
+  const replace=!!account && !account.roomId && !account.projectId && view==='replace'
   const paused=setup?.auto && (setup.status==='paused'||setup.status==='unknown')
   return <>
     <div className="su-menu" ref={shell}>
@@ -78,6 +72,8 @@ export function Setup(panel:LaunchPanel & {connect?:()=>void;leave:()=>Promise<b
 
 function Account({room,state,run,account,edit}:LaunchPanel & {account:AutoSetup;edit:()=>void}) {
   const su=useSetupText(), tx=useLaunchText()
+  const access=useAccountText()
+  const limited=account.roomId || account.projectId
   const {id,provider,owner,team,org,region,zone,root,preview}=account
   async function revoke() {
     if(!await confirmAction({title:su('disconnect'),message:su('revokeNote'),tone:'warning',
@@ -91,8 +87,8 @@ function Account({room,state,run,account,edit}:LaunchPanel & {account:AutoSetup;
   </li>
   return <>
     <div className="su-account">
-      <div className="su-head"><strong>{su('scope')}</strong>
-        <span className="ls-pill" role="status" data-health="ready">{tx('automaticLinked')}</span>
+      <div className="su-head"><strong>{limited ? access(account.unavailable?'missing':'limited') : su('scope')}</strong>
+        <span className="ls-pill" role="status" data-health={account.unavailable ? "unknown" : "ready"}>{account.unavailable ? access('missing') : tx('automaticLinked')}</span>
       </div>
       <small>{su('accountNote')}</small>
       <ul>
@@ -101,12 +97,12 @@ function Account({room,state,run,account,edit}:LaunchPanel & {account:AutoSetup;
         {org&&item('neon',org,region+' · PostgreSQL × 2')}
         {root&&item('cloudflare',su('site')+'.'+root,'Zone ID · '+zone)}
       </ul>
-      <div className="ls-share-note"><Sparkles size={15}/>{su('when')}</div>
+      {!limited && <div className="ls-share-note"><Sparkles size={15}/>{su('when')}</div>}
       <small>{su('newGroup')}</small>
     </div>
     <div className="ls-actions">
       <button className="rw-link su-auto-revoke" onClick={revoke}>{su('disconnect')}</button>
-      <button className="rw-btn su-auto-replace" onClick={edit}>{su('edit')}</button>
+      {!limited && <button className="rw-btn su-auto-replace" onClick={edit}>{su('edit')}</button>}
     </div>
   </>
 }
@@ -141,8 +137,7 @@ function Authorize({room,state,run,dirty,once,existing,saved}:LaunchPanel & {onc
   const slug=repository.slice(repository.lastIndexOf('/')+1)
   const validName=/^[a-z0-9][a-z0-9-]{0,46}[a-z0-9]$/.test(slug)&&!slug.includes('---')
   const validPath=validName && repository.indexOf('/')>0
-  const validOwner=provider==='github' ? /^[a-z0-9][a-z0-9-]{0,38}$/i.test(owner)&&!owner.endsWith('-') :
-    owner.split('/').every(v=>/^[a-z0-9][a-z0-9_.-]{0,99}$/i.test(v) && !v.includes('..') && !v.endsWith('.'))
+  const validOwner=ownerIsValid(provider,owner)
   const team=spec.team.trim(), org=spec.org.trim(), region=spec.region.trim(), zone=spec.zone.trim().toLowerCase()
   const reuse={
     git:existing?.provider===provider && existing.owner===owner,
@@ -181,11 +176,9 @@ function Authorize({room,state,run,dirty,once,existing,saved}:LaunchPanel & {onc
   }
   function token(key:keyof SetupKeys,hint:string) {
     const service=key==='git'?provider:key
-    const href=links[service]
     return <div className="su-credential">
       <div><label htmlFor={'su-'+key}>{names[service]} · {tx('token')}</label>
-        <a className="rw-link" href={href} target="_blank" rel="noopener noreferrer"
-          onClick={e=>{if(isDesktop){e.preventDefault();void Browser.OpenURL(href)}}}>{tx('tokenLink')}<ExternalLink size={13}/></a>
+        <CredentialLink provider={service} title={tx('tokenLink')}/>
       </div>
       <input id={'su-'+key} type="password" autoComplete="new-password" required={!reuse[key]} placeholder={reuse[key]?su('reuse'):undefined} maxLength={4096}
         className={'su-'+key+'-token'} value={tokens[key]} onChange={e=>change({},{[key]:e.target.value})}/>

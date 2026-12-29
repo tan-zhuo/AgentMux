@@ -20,9 +20,9 @@ import (
 )
 
 // Opt in with -tags headless,agentmux_loopback. Each fixture accepts only a
-// temporary test key on loopback. The endpoints share the Linux kernel and
-// filesystem. Separate checkouts make unintended cross-host assumptions visible.
-func teamEndpoint(t *testing.T, o *OrchService, name, home string) store.Server {
+// temporary test key on loopback. The session handler decides which SSH
+// requests are supported, so terminal tests need not run any commands.
+func loopbackEndpoint(t *testing.T, core *Core, name string, serve func(ssh.Channel, <-chan *ssh.Request)) store.Server {
 	t.Helper()
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -60,14 +60,14 @@ func teamEndpoint(t *testing.T, o *OrchService, name, home string) store.Server 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { listener.Close() })
-	server, err := o.core.Store.SaveServer(store.ServerInput{
+	server, err := core.Store.SaveServer(store.ServerInput{
 		Name: name, Kind: store.KindSSH, Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port,
 		Username: "fixture", AuthType: "key", KeyPath: keyfile,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { o.core.Pool.Disconnect(server.ID) })
+	t.Cleanup(func() { core.Pool.Disconnect(server.ID) })
 	go func() {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -91,27 +91,36 @@ func teamEndpoint(t *testing.T, o *OrchService, name, home string) store.Server 
 			}
 			go func() {
 				defer channel.Close()
-				for req := range incoming {
-					var msg struct{ Command string }
-					if req.Type != "exec" || ssh.Unmarshal(req.Payload, &msg) != nil || !strings.Contains(msg.Command, home+"/") {
-						req.Reply(false, nil)
-						continue
-					}
-					req.Reply(true, nil)
-					cmd := exec.Command("/bin/sh", "-c", msg.Command)
-					cmd.Dir, cmd.Env = home, []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
-					cmd.Stdin, cmd.Stdout, cmd.Stderr = channel, channel, channel.Stderr()
-					var code uint32
-					if err := cmd.Run(); err != nil {
-						code = 1
-					}
-					channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{code}))
-					return
-				}
+				serve(channel, incoming)
 			}()
 		}
 	}()
 	return server
+}
+
+// The endpoints share the Linux kernel and filesystem. Separate checkouts
+// make unintended cross-host assumptions visible.
+func teamEndpoint(t *testing.T, o *OrchService, name, home string) store.Server {
+	t.Helper()
+	return loopbackEndpoint(t, o.core, name, func(channel ssh.Channel, incoming <-chan *ssh.Request) {
+		for req := range incoming {
+			var msg struct{ Command string }
+			if req.Type != "exec" || ssh.Unmarshal(req.Payload, &msg) != nil || !strings.Contains(msg.Command, home+"/") {
+				req.Reply(false, nil)
+				continue
+			}
+			req.Reply(true, nil)
+			cmd := exec.Command("/bin/sh", "-c", msg.Command)
+			cmd.Dir, cmd.Env = home, []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = channel, channel, channel.Stderr()
+			var code uint32
+			if err := cmd.Run(); err != nil {
+				code = 1
+			}
+			channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{code}))
+			return
+		}
+	})
 }
 
 func newSSHTeam(t *testing.T, fixture string) (*OrchService, TeamRequest) {

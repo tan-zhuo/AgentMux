@@ -2,6 +2,7 @@
 // In particular, a custom MCP endpoint or command line is never an image URL.
 const marks = {
   github: [], gitlab: [], vercel: [], railway: [], render: [], neon: [], cloudflare: [],
+  figma: [], framer: [], penpot: [], v0: [], huggingface: ['hugging face'], replicate: [],
   context7: [], microsoft: ['learn', 'microsoft learn'], devin: ['deepwiki'], mcp: [],
   openai: ['chatgpt'], anthropic: ['anthropic claude'], claude: [], 'claude-code': ['claude code'],
   codex: ['codex cli', 'chatgpt · codex'], gemini: ['google gemini', 'gemini-cli', 'gemini cli'],
@@ -25,5 +26,5 @@ export function brandId(value?: string | null): Brand | undefined {
 // Keep full-colour artwork intact in dark mode. These marks have neutral ink.
 export const monochrome = new Set<Brand>([
   'github', 'vercel', 'railway', 'render', 'mcp', 'openai', 'anthropic', 'ollama',
-  'opencode', 'cursor', 'grok', 'context7', 'pipx',
+  'opencode', 'cursor', 'replicate', 'v0', 'framer', 'penpot', 'grok', 'context7', 'pipx',
 ])

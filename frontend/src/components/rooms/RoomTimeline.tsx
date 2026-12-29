@@ -1,5 +1,6 @@
 import { BrandIcon } from '../BrandIcon'
 import { PendingTurn } from './PendingTurn'
+import { ProfileButton } from './MemberProfile'
 import { BossWelcome } from './Boss'
 import type { BossControl } from './useBoss'
 import type { CloudAccount } from '../../lib/cloudAccounts'
@@ -14,6 +15,8 @@ import { awaitingWork, workflowFailure, type RoomReplyRef, type TeamRun } from '
 import { confirmStop } from '../../lib/teamControl'
 import { useFmt, useT } from '../../store/useI18n'
 import { Conversation } from './Conversation'
+import { MessageBody } from './MessageBody'
+import { ChatAttachments } from './ChatAttachments'
 import { Agenda } from './Agenda'
 import { HandoffInbox } from './HandoffInbox'
 import { conversationItems } from '../../lib/conversation'
@@ -28,7 +31,7 @@ type Actions = {
   advanced: (run?: TeamRun) => void
 }
 
-function RunProgress({ run, people, inspect, advanced, receive }: Actions & {
+function RunProgress({ run, people, advanced, receive }: Omit<Actions, 'inspect'> & {
   run: TeamRun; receive: (run: TeamRun) => void
 }) {
   const t = useT()
@@ -55,10 +58,10 @@ function RunProgress({ run, people, inspect, advanced, receive }: Actions & {
       const p = people.find(person => person.id === task.agentId)
       const name = p?.name || task.agentName
       return <article key={task.stage ?? task.agentId} className="rw-response">
-        <button className="rw-who" disabled={!p} onClick={() => p && inspect(p)}>
+        <ProfileButton className="rw-who" person={{ id: task.agentId, name }}>
           <Avatar person={p ?? { id: task.agentId, name }} size={32} />
           <span><strong>{name}</strong><small>{[task.role, task.hostName].filter(Boolean).join(' · ')}</small></span>
-        </button>
+        </ProfileButton>
         <span data-status={task.status}>{t(`team.${task.status}`)}</span>
         {!!task.endedAt && <time>{fmt.time(task.endedAt)}</time>}
         <div className="rw-result">
@@ -82,19 +85,21 @@ function Activity({ people, inspect }: Pick<Actions, 'people' | 'inspect'>) {
   return <section className="rw-activity">
     <div className="rw-row"><strong>{t('room.live')}</strong></div>
     <p className="rw-note">{t('room.liveHint')}</p>
-    {people.map(p => <button className="rw-activity-row" key={p.id} onClick={() => inspect(p)}>
-      <Avatar person={p} />
-      <span className="rw-meta">
-        <strong>{p.name} {p.leads && <Crown size={13}/>}</strong>
-        <small><BrandIcon brand={p.cli} size={13} className="mr-1" fallback={null}/>{[p.project.name, p.host.name, p.cli].filter(Boolean).join(' · ')}</small>
-      </span>
-      <span data-activity={p.disconnected ? 'offline' : p.state}>{statusLabel(p, t)}</span><ChevronRight size={15}/>
-    </button>)}
+    {people.map(p => <div className="rw-activity-entry" key={p.id}>
+      <ProfileButton person={p}><Avatar person={p}/></ProfileButton>
+      <button className="rw-activity-row" onClick={() => inspect(p)}>
+        <span className="rw-meta">
+          <strong>{p.name} {p.leads && <Crown size={13}/>}</strong>
+          <small><BrandIcon brand={p.cli} size={13} className="mr-1" fallback={null}/>{[p.project.name, p.host.name, p.cli].filter(Boolean).join(' · ')}</small>
+        </span>
+        <span data-activity={p.disconnected ? 'offline' : p.state}>{statusLabel(p, t)}</span><ChevronRight size={15}/>
+      </button>
+    </div>)}
   </section>
 }
 
 export function RoomTimeline({ setup,boss,talkTo,writeIdea,followWork, cloudStaff, feed, room, intakeId, sent, people, openMessages, reply, retryChat, inspect, advanced, name, topic, create, createLabel, focus, progress, active }: Actions & {
-  setup:()=>void; boss:BossControl; talkTo:(name:string)=>void; writeIdea:(text:string)=>void
+  setup:()=>void; boss:BossControl; talkTo:(name:string,id:string)=>void; writeIdea:(text:string)=>void
   followWork:(id:string,runId?:string)=>void
   cloudStaff: CloudAccount[]; openMessages: () => void
   reply: (ref: RoomReplyRef) => void
@@ -110,6 +115,8 @@ export function RoomTimeline({ setup,boss,talkTo,writeIdea,followWork, cloudStaf
   const [unread, setUnread] = useState(false)
   const { messages, runs, loading } = feed
   const items = useMemo(() => progress ? [] : conversationItems(messages, runs), [progress, messages, runs])
+  const position = feed.position
+  const outside = !progress && position && !messages.some(row => row.id === position.id)
   const latest = items.at(-1)
   const lastKey = latest && latest.key + (latest.kind === 'answer'
     ? [latest.task.status, latest.task.dialogue?.length, latest.task.exchanges?.length, latest.task.exchange?.answer ? 1 : 0].join('/')
@@ -185,7 +192,14 @@ export function RoomTimeline({ setup,boss,talkTo,writeIdea,followWork, cloudStaf
       el.scrollTop = previous.current.top + el.scrollHeight - previous.current.height
       previous.current = null
     } else if (!progress && follow.current) el.scrollTop = el.scrollHeight
-  }, [messages, progress, active, runs, feed.paging, feed.jumpTarget])
+  }, [messages, position, progress, active, runs, feed.paging, feed.jumpTarget])
+  const focusedRun = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    if (active && selected?.id) focusedRun.current?.scrollIntoView({ block: 'center', behavior: 'instant' })
+  }, [active, selected?.id])
+  const renderConversation = (rows: typeof items) => <Conversation boss={boss} cloudStaff={cloudStaff} talkTo={talkTo}
+    ready={active && !loading && !feed.paging} items={rows} people={people} inspect={inspect} reply={reply} retryChat={retryChat}
+    advanced={advanced} receive={feed.receive} refresh={feed.refresh} merge={feed.merge}/>
   return <div className="rw-stream">
     <div className="rw-scroll" ref={scroll} onScroll={e => {
       const el = e.currentTarget
@@ -204,10 +218,10 @@ export function RoomTimeline({ setup,boss,talkTo,writeIdea,followWork, cloudStaf
           </div>}
         </div>}
         {progress && <PMLoadPanel key={focus.join(',')+':'+intakeId} room={room} people={people} progress={followWork}/>}
-        {selected && !awaitingWork(selected) && <article className="rw-post pm-focused" data-run={selected.id}>
+        {selected && !awaitingWork(selected) && <article ref={focusedRun} className="rw-post pm-focused" data-run={selected.id}>
           <SelfAvatar size={38}/>
-          <div className="rw-body"><p>{selected.goal}</p>
-            <RunProgress run={selected} people={people} inspect={inspect} advanced={advanced} receive={feed.receive}/>
+          <div className="rw-body"><MessageBody text={selected.goal}/>
+            <RunProgress run={selected} people={people} advanced={advanced} receive={feed.receive}/>
           </div>
         </article>}
         {progress && <Agenda key={intakeId} room={room} selected={intakeId} people={people} focus={focus} receive={feed.receive}
@@ -217,7 +231,8 @@ export function RoomTimeline({ setup,boss,talkTo,writeIdea,followWork, cloudStaf
         {!progress && !boss.pending && welcome && !feed.older && !loading && !current.length && <BossWelcome setup={setup} boss={boss} write={writeIdea}/>}
         {!progress && !welcome && !feed.older && !loading && !current.length && <section className="rw-intro">
           <span className="rw-intro-mark">{roster.length ?
-            roster.slice(0, 3).map(person => <Avatar key={person.id} person={person} size={46}/>) :
+            roster.slice(0, 3).map(person => <ProfileButton key={person.id} kind={'provider' in person ? 'cloud' : 'workspace'} person={person}>
+              <Avatar person={person} size={46}/></ProfileButton>) :
             <MessagesSquare size={28} />}</span><h2>{name}</h2>
           <p>{topic || t('room.intro')}</p>
           {!roster.length && <div>
@@ -225,6 +240,7 @@ export function RoomTimeline({ setup,boss,talkTo,writeIdea,followWork, cloudStaf
         </section>}
         {loading && <p className="rw-note">{t('common.loading')}</p>}
         {progress && !loading && !current.length && !selected && <p className="rw-note">{t('room.idle')}</p>}
+        {outside && <div className="rw-search-result">{renderConversation(conversationItems([position], runs))}</div>}
         {!progress && feed.older && <button className="rw-link rw-older" disabled={feed.paging} onClick={() => {
           const el = scroll.current
           if (el) previous.current = { top: el.scrollTop, height: el.scrollHeight }
@@ -232,8 +248,7 @@ export function RoomTimeline({ setup,boss,talkTo,writeIdea,followWork, cloudStaf
         }}>{t('room.older')}</button>}
         {!progress && !loading && !current.length && !welcome && !!people.length &&
           <Activity people={people.slice(0, 5)} inspect={inspect} />}
-        {!progress ? <Conversation boss={boss} talkTo={talkTo} ready={active && !loading && !feed.paging} items={items} people={people} inspect={inspect} reply={reply} retryChat={retryChat}
-          advanced={advanced} receive={feed.receive} refresh={feed.refresh} merge={feed.merge} /> : current.map(message => {
+        {!progress ? renderConversation(items) : current.map(message => {
           const run = runs.get(message.runId)
           if (run && awaitingWork(run)) return null
           return <div key={message.id}>
@@ -242,8 +257,9 @@ export function RoomTimeline({ setup,boss,talkTo,writeIdea,followWork, cloudStaf
               <div className="rw-body">
                 <div className="rw-author"><strong>{t('room.me')}</strong><time>{fmt.dateTime(message.createdAt / 1000)}</time></div>
                 {run && <div className="rw-address">{run.tasks.filter((task, index, jobs) => jobs.findIndex(j => j.agentId === task.agentId) === index).map(a => <span key={a.agentId}>@{run.delivery ? a.agentName : people.find(p => p.id === a.agentId)?.name ?? a.agentName}</span>)}</div>}
-                <p>{message.text}</p>
-                {run && <RunProgress run={run} people={people} inspect={inspect} advanced={advanced} receive={feed.receive} />}
+                {!!message.text && <MessageBody text={message.text}/>}
+                {!!message.attachments?.length && <ChatAttachments message={message}/>}
+                {run && <RunProgress run={run} people={people} advanced={advanced} receive={feed.receive} />}
                 {message.runId && !run && <button className="rw-link" onClick={feed.refresh}>{t('room.history')}<RefreshCw size={14}/></button>}
               </div>
             </article>

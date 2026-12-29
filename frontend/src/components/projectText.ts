@@ -1,0 +1,52 @@
+import { useI18n } from '../store/useI18n'
+
+const words = {
+  overview: ['项目总览','專案總覽','プロジェクト概要','Project overview'],
+  all: ['Agent 列表','Agent 清單','エージェント一覧','Agent list'],
+  agent: ['全部 Agent','全部 Agent','全エージェント','All agents'],
+  list: ['我的项目','我的專案','プロジェクト','Projects'],
+  spaces: ['工作区','工作區','ワークスペース','Workspaces'],
+  rooms: ['关联群任务','關聯群組任務','関連グループのタスク','Group tasks'],
+  orders: ['群任务','群組任務','タスク','Tasks'],
+  pending: ['待处理','待處理','対応待ち','Pending'],
+  pendingHint: ['含待办、排队、排期与待确认','含待辦、排隊、排程與待確認','未着手、待機中、予定、確認待ちを含む','Includes to-do, queued, scheduling, scheduled and draft tasks'],
+  agents: ['Agent 状态','Agent 狀態','エージェントの状態','Agent activity'],
+  allStates: ['全部状态','所有狀態','すべての状態','All statuses'],
+  failed: ['无法读取群任务统计','無法讀取群組任務統計','タスクの集計を取得できません','Could not load group task counts'],
+  empty: ['创建第一个项目','建立第一個專案','最初のプロジェクトを作成','Create your first project'],
+  hint: ['从项目开始，关联工作群和工作区，在这里跟进任务与验收。','從專案開始，關聯工作群組和工作區，在這裡追蹤任務與驗收。','プロジェクトにグループと作業環境を関連付け、タスクと検収を管理できます。','Link groups and workspaces to track project work and reviews here.'],
+  start: ['添加工作区和 Agent，开始分配任务','新增工作區和 Agent，開始分配任務','ワークスペースとエージェントを追加','Add a workspace and agents to start'],
+  offline: ['离线','離線','オフライン','Offline'],
+  tasks: ['管理 Agent','管理 Agent','エージェント管理','Manage agents'],
+  more: ['显示更多项目','顯示更多專案','さらに表示','Show more projects'],
+  board: ['任务看板','任務看板','タスクボード','Task board'],
+  people: ['成员与工作区','成員與工作區','メンバーと作業環境','People & workspaces'],
+  screen: ['大屏模式','大螢幕模式','拡大表示','Presentation mode'],
+  exit: ['退出大屏','退出大螢幕','表示を戻す','Exit presentation'],
+  trend: ['任务趋势','任務趨勢','タスク推移','Task activity'],
+  incoming: ['新增','新增','新規','Created'],
+  accepted: ['其中已验收','其中已驗收','うち検収済み','Of which accepted'],
+  days: ['天','天','日','d'],
+  today: ['今天','今天','今日','Today'],
+  period: ['按创建日统计，验收数反映这批任务的当前状态。','依建立日統計，驗收數反映該批任務的目前狀態。','作成日ごとの件数と、そのうち現在検収済みの件数。','Grouped by creation date, with current acceptance counts.'],
+  noTrend: ['这段时间没有新增群任务','此期間沒有新增群組任務','期間内に新規タスクはありません','No group tasks created in this period'],
+  breakdown: ['任务分布','任務分布','状態別タスク','Task distribution'],
+  total: ['任务总数','任務總數','タスク総数','Total tasks'],
+  rate: ['验收率','驗收率','検収率','Acceptance'],
+  basis: ['已验收 / 未停止任务','已驗收 / 未停止任務','検収済み / 中止以外','Accepted / excluding stopped'],
+  stale: ['24 小时未更新','24 小時未更新','24 時間更新なし','No updates in 24h'],
+  except: ['不含已验收和已停止','不含已驗收及已停止','検収済み・中止を除く','Excludes accepted and stopped'],
+  load: ['成员负载','成員負載','稼働状況','Agent activity'],
+  online: ['主机在线','主機在線','接続中のホスト','On connected hosts'],
+  noGroup: ['项目还没有关联群。可在群内「项目组」中关联此项目。','專案尚未關聯群組。可在群組「專案組」中設定。','グループのプロジェクト設定で紐付けできます。','Link this project in a group’s Project team settings.'],
+  noTasks: ['暂无匹配的群任务','尚無符合的群組任務','該当するタスクなし','No matching group tasks'],
+  latest: ['筛选后最近 100 条 · 仅统计当前绑定下的群任务','篩選後最近 100 筆 · 僅統計目前綁定的群組任務','現在の関連付けに一致する最新 100 件','Latest 100 matches under current project links'],
+  info: ['仅统计创建时已关联当前项目的群任务。普通对话和归属不明的旧记录不计入。','只計入建立時已關聯當前專案的群組任務。對話和歸屬不明的歷史記錄除外。','現在の関連付けで作成されたタスクのみ。会話と所属不明の履歴は除外。','Only tasks created under current project links. Excludes chats and older records without verified links.'],
+  allGroups: ['全部关联群','所有關聯群組','関連グループすべて','All linked groups'],
+  edit: ['编辑项目','編輯專案','プロジェクトを編集','Edit project'],
+} as const
+
+export function useProjectLabels() {
+  const i = {zh:0,'zh-Hant':1,ja:2,en:3}[useI18n(s=>s.lang)]
+  return (key:keyof typeof words) => words[key][i]
+}

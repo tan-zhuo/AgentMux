@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { acceptance, orderStage, projectOrders, projectOverview } from '../src/lib/projectOverview.ts'
 import { allTasks, cliName, collectTasks, desktopTasks, filterTasks, phoneTasks, taskState, validFilters } from '../src/lib/overview.ts'
 
 test('live activity takes priority over unread flags and quiet does not imply completion', () => {
@@ -120,4 +121,42 @@ test('removing resources clears stale filters while keeping the visible search a
   assert.deepEqual(next, { ...filters, project: '', host: '' })
   assert.equal(desktopTasks(local, next).waiting.length, 2)
   assert.deepEqual(validFilters(filters, snapshot, []), { ...filters, cli: '' })
+})
+
+test('project cards separate same names, empty projects and offline agents', () => {
+  const projects = [{id:'p1',name:'Web'}, {id:'p2',name:'Web'}, {id:'empty',name:'Empty'}]
+  const workspaces = [{projectId:'p1',name:'left'},{projectId:'p2',name:'right'},{projectId:'p2',name:'spare'}]
+  const groups = [{id:'room',projectId:'p2',name:'Ops'}, {id:'orphan',projectId:'deleted'}]
+  const data = projectOverview({projects,workspaces}, tasks({local:{connected:true}}), groups)
+  assert.deepEqual(data.totals,{all:5,waiting:2,working:1,review:1,offline:1,other:0})
+  assert.deepEqual(data.rows.map(r=>[r.workspaces,r.counts.all,r.groups.length]), [[1,4,0],[2,1,1],[0,0,0]])
+  assert.equal(data.rows[1].counts.offline,1)
+  assert.equal(data.rows[1].counts.waiting,0)
+  assert(!data.rows[0].terms.includes('Ops'))
+  assert(data.rows[1].terms.includes('Ops'))
+  assert(!JSON.stringify(data.rows).includes('hidden'))
+})
+
+test('group task totals use counts independently of the 100-entry history and ignore outdated room links',()=>{
+  const projects = [{id:'a'}, {id:'b'}]
+  const groups = [{id:'x', projectId:'a'}, {id:'y',projectId:'b'}, {id:'z',projectId:'deleted'}]
+  const statuses = ['draft','todo','queued','scheduling','scheduled','running','review','accepted','cancelled','failed']
+  const counts = statuses.map(status=>({status, roomId:'x',projectId:'a',count:status==='accepted'?325:1}))
+  counts.push({status:'review',roomId:'y',projectId:'b',count:4}, {status:'failed',roomId:'y',projectId:'a',count:9},
+    {status:'failed',roomId:'z',projectId:'deleted',count:20})
+  const data = projectOrders(counts,groups,projects)
+  assert.deepEqual(data.totals,{all:338,pending:5,running:1,review:5,accepted:325,failed:1,cancelled:1})
+  assert.equal(data.byProject.get('a').all,334)
+  assert.equal(data.byProject.get('b').all,4)
+})
+
+test('dashboard and kanban share stages and exclude cancellations from the acceptance rate', () => {
+  for (const status of ['draft','todo','queued','scheduling','scheduled']) assert.equal(orderStage(status), 'pending')
+  for (const status of ['running','review','accepted','failed','cancelled']) assert.equal(orderStage(status), status)
+  assert.equal(acceptance(), '–')
+  assert.equal(acceptance({ all:0, cancelled:0, accepted:0 }), '–')
+  assert.equal(acceptance({ all:4, cancelled:4, accepted:0 }), '–')
+  assert.equal(acceptance({ all:5, cancelled:2, accepted:0 }), '0%')
+  assert.equal(acceptance({ all:5, cancelled:2, accepted:2 }), '67%')
+  assert.equal(acceptance({ all:5, cancelled:2, accepted:3 }), '100%')
 })

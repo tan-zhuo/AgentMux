@@ -19,7 +19,7 @@ import { agentActivityLabel } from '../lib/agentStatus'
 import { useTools } from './useTools'
 import { DesktopHostPanel } from './panels/DesktopHostPanel'
 import { isDesktopKind } from '../lib/types'
-import { useAppStore, type RightPanel as PanelKind } from '../store/useAppStore'
+import { selectedServerId, useAppStore, type RightPanel as PanelKind } from '../store/useAppStore'
 import { useDialogs } from '../store/useDialogs'
 import { useT } from '../store/useI18n'
 import './panels/tools.css'
@@ -35,29 +35,6 @@ import { ToolkitPanel } from './panels/ToolkitPanel'
 import { AttentionDot, Badge, Button, Empty } from './ui'
 
 /**
- * Resolves the server behind the current selection — directly, or via the
- * selected workspace or agent.
- *
- * It returns a plain string on purpose: the store compares selector results with
- * Object.is, so a component reading this only re-renders when the server
- * actually changes, not on every agent status poll.
- */
-function useSelectedServerId(): string {
-  return useAppStore((s) => {
-    const sel = s.selection
-    if (sel.kind === 'server') return sel.id
-    if (sel.kind === 'workspace') {
-      return s.snapshot.workspaces.find((w) => w.id === sel.id)?.serverId ?? ''
-    }
-    if (sel.kind === 'agent') {
-      const agent = s.snapshot.agents.find((a) => a.id === sel.id)
-      return s.snapshot.workspaces.find((w) => w.id === agent?.workspaceId)?.serverId ?? ''
-    }
-    return ''
-  })
-}
-
-/**
  * Renders a server-scoped panel for the current selection.
  *
  * This must stay at module scope. Declared inside RightPanel it would be a new
@@ -67,7 +44,7 @@ function useSelectedServerId(): string {
  */
 function ForServer({ render }: { render: (serverId: string) => React.ReactNode }) {
   const t = useT()
-  const serverId = useSelectedServerId()
+  const serverId = useAppStore(selectedServerId)
   const servers = useAppStore((s) => s.snapshot.servers)
   if (!serverId) {
     return <Empty title={t('panel.selectServer')} hint={t('panel.selectServer.hint')} />

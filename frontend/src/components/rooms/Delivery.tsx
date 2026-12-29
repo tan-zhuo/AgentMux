@@ -1,13 +1,16 @@
 import { BrandIcon, BrandSelect } from '../BrandIcon'
 import { ManagerCheck } from './ManagerCheck'
+import { ProfileButton } from './MemberProfile'
+import { MessageBody } from './MessageBody'
 import { useStaffing } from './useStaffing'
 import { staffingStamp } from '../../lib/staffing'
 import { Browser } from '@wailsio/runtime'
-import { Check, ChevronDown, CircleCheck, Cloud, ExternalLink, GitBranch, GitPullRequest, KeyRound, LoaderCircle, Plus, RotateCcw, ShieldCheck, Square, Unlink, Users, X } from 'lucide-react'
+import { Check, CircleCheck, Cloud, ExternalLink, GitBranch, GitPullRequest, KeyRound, LoaderCircle, Plus, RotateCcw, ShieldCheck, Square, Unlink, Users, X } from 'lucide-react'
 import { ReviewLaunch } from './reviewLaunch'
 import { useContext, useEffect, useState } from 'react'
 import { errText, isDesktop } from '../../lib/api'
 import type { CloudAccount } from '../../lib/cloudAccounts'
+import type { Person } from '../../lib/rooms'
 import { delivery, proposalURL, sameWorker, workerBlock, type Delivery, type DeliveryAction, type DeliveryEvent, type DeliveryInput, type DeliveryOptions, type DeliveryRepo } from '../../lib/delivery'
 import type { TeamRun } from '../../lib/team'
 import { confirmAction } from '../../store/useConfirm'
@@ -432,17 +435,15 @@ export function DeliveryCard({run,receive}: CardProps) {
   </section>
 }
 
-export function DeliveryBubble({run,event,latest,receive,history=false}: CardProps & { event: DeliveryEvent; latest: boolean; history?: boolean }) {
+export function DeliveryBubble({run,event,latest,receive,history=false,linked}: CardProps & { event: DeliveryEvent; linked?: Person; latest: boolean; history?: boolean }) {
   const tx = useDeliveryText()
-  const t = useT()
   const fmt = useFmt()
-  const [expanded,expand] = useState(false)
-  const long = event.body.length>640 || event.body.split('\n').length>9
   const own = event.kind==='feedback'
-  const avatar = run.tasks.find(task=>task.agentName===event.name)?.agentId || event.accountId
+  const author = {id:event.accountId, name:event.name}
   const id = history ? undefined : 'rw-delivery/'+run.id+'/'+run.delivery!.events.indexOf(event)
   return <article id={id} className={'rw-message dl-event'+(own?' rw-own':'')} data-kind={event.kind} tabIndex={-1}>
-    {event.accountId || own ? <Avatar person={{id:own?'me':avatar,name:event.name}}/> :
+    {own ? <Avatar person={{id:'me',name:event.name}}/> :
+      event.accountId ? <ProfileButton person={author} kind="cloud"><Avatar person={linked && !linked.agent.archived ? linked : author}/></ProfileButton> :
       <span className="dl-symbol"><GitPullRequest size={19}/></span>}
     <div className="rw-message-content">
       <div className="rw-sender">
@@ -453,10 +454,7 @@ export function DeliveryBubble({run,event,latest,receive,history=false}: CardPro
         <time title={fmt.dateTime(event.at/1000)}>{fmt.shortTime(event.at/1000)}</time>
       </div>
       <div className="rw-balloon">
-        <p className={!expanded&&long?'line-clamp-6':''}>{event.body}</p>
-        {long && <button className="rw-link" aria-expanded={expanded} onClick={()=>expand(!expanded)}>
-          {t(expanded?'desk.collapse':'desk.expand')}<ChevronDown size={14}/>
-        </button>}
+        <MessageBody text={event.body}/>
       </div>
       {latest && <DeliveryCard run={run} receive={receive}/>}
     </div>

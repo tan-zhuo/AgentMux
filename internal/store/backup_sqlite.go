@@ -71,13 +71,25 @@ func checkSnapshot(ctx context.Context, db *sql.DB, allowLegacy bool) error {
 		return err
 	}
 	count := 0
-	hasPlugins := false
+	hasPlugins, hasProjectScope, hasHostGroups, hasRoomFiles := false, false, false, false
+	hostGroupTable := func(name string) bool {
+		return name == "host_groups" || name == "host_group_members" || name == "host_group_state"
+	}
 	err = visitLayout(ctx, db, func(item layoutItem) error {
 		if !expected[item] {
 			return errors.New("unsupported database object in backup")
 		}
 		if item.name == "room_plugins" {
 			hasPlugins = true
+		}
+		if item.name == "room_file_chunks" {
+			hasRoomFiles = true
+		}
+		if hostGroupTable(item.name) {
+			hasHostGroups = true
+		}
+		if item.name == "team_runs" && item.member == "project_scope" {
+			hasProjectScope = true
 		}
 		count++
 		return nil
@@ -88,21 +100,46 @@ func checkSnapshot(ctx context.Context, db *sql.DB, allowLegacy bool) error {
 	if count == len(expected) {
 		return nil
 	}
-	// Early v1 archives predate room plugins. Upgrade only a temporary
-	// verify/restore copy missing that entire table and nothing else.
-	// Never repair partial tables or silently omit data on new exports.
-	if allowLegacy && !hasPlugins {
+	// Upgrade only a temporary verify/restore copy missing known additions.
+	// Never repair other partial tables or silently omit data on new exports.
+	if !allowLegacy {
+		return errors.New("backup database schema is incomplete")
+	}
+	// Only archives predating the entire host grouping feature can add it.
+	// Missing individual tables or columns indicate a damaged backup.
+	if !hasPlugins || !hasHostGroups || !hasRoomFiles {
 		for item := range expected {
-			if item.kind == "table" && item.name == "room_plugins" {
+			if item.kind == "table" && (!hasPlugins && item.name == "room_plugins" ||
+				!hasHostGroups && hostGroupTable(item.name) || !hasRoomFiles && item.name == "room_file_chunks") {
 				count++
 			}
 		}
-		if count == len(expected) {
-			_, err := db.ExecContext(ctx, roomPluginsSchema)
+	}
+	if !hasProjectScope {
+		count++
+	}
+	if count != len(expected) {
+		return errors.New("backup database schema is incomplete")
+	}
+	if !hasPlugins {
+		if _, err = db.ExecContext(ctx, roomPluginsSchema); err != nil {
 			return err
 		}
 	}
-	return errors.New("backup database schema is incomplete")
+	if !hasHostGroups {
+		if _, err = db.ExecContext(ctx, hostGroupsSchema); err != nil {
+			return err
+		}
+	}
+	if !hasRoomFiles {
+		if _, err = db.ExecContext(ctx, roomFileSchema); err != nil {
+			return err
+		}
+	}
+	if !hasProjectScope {
+		_, err = db.ExecContext(ctx, addTeamProjectScope)
+	}
+	return err
 }
 
 // Compare column names independently of migration order and require the

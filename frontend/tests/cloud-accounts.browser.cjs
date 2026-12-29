@@ -113,6 +113,7 @@ withCore(async ({ browser, rpc, origin, token }) => {
     try {
       await page.addInitScript(value => localStorage.setItem('agentmux.token', value), token)
       await page.goto(origin)
+      if (phone) await $('.rw-channel').filter({ hasText: '全员工作群' }).click()
       await $('.ba-tools').click()
       await $('.ba-tools-list .rw-cloud').click()
       await provider('codex').waitFor()

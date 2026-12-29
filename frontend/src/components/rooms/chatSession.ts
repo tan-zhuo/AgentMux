@@ -3,6 +3,9 @@ import type { RoomReplyRef } from '../../lib/team'
 import type { ChatEmployee } from './useBoss'
 
 export interface Draft {
+  files?: File[]
+  uploading?: boolean
+  uploadError?: string
   ids: string[]
   text: string
   chatId?: string
@@ -37,13 +40,27 @@ export class ChatSession {
   delivery = () => this.outgoing
 
   edit = (value: Draft) => {
+    if (this.current.uploading) return
     if (this.outgoing?.status === 'failed' && this.outgoing.restored) this.outgoing = undefined
     this.current = value
     this.publish()
   }
 
+  // A pending upload outlives a composer when switching groups. Only its
+  // completion may release this draft or make it available for retry.
+  beginUpload(draft: Draft) {
+    if (this.current !== draft || draft.uploading || this.outgoing || !draft.files?.length) return
+    const pending = {...draft, uploading:true, uploadError:undefined}
+    this.edit(pending)
+    return (error?: string) => {
+      if (this.current !== pending) return
+      this.current = error ? {...draft, uploadError:error} : empty()
+      this.publish()
+    }
+  }
+
   start(revision: number, person?: ChatEmployee) {
-    if (this.outgoing || !this.current.text.trim()) return false
+    if (this.outgoing || this.current.files?.length || !this.current.text.trim()) return false
     this.outgoing = { status: 'sending', revision, draft: this.current, person, started: Date.now() }
     this.current = empty()
     this.publish()
@@ -72,7 +89,7 @@ export class ChatSession {
   fail(error: string) {
     const turn = this.outgoing
     if (!turn || turn.status === 'received' || turn.status === 'failed') return
-    const restored = !this.current.text && !this.current.ids.length && !this.current.thread
+    const restored = !this.current.text && !this.current.files?.length && !this.current.ids.length && !this.current.thread
     if (restored) this.current = turn.draft
     this.outgoing = { status: 'failed', draft: turn.draft, error, restored }
     this.publish()

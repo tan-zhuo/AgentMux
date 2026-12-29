@@ -75,6 +75,7 @@ if n>=4: print('[PASS]')
     try {
       await page.addInitScript(v => localStorage.setItem('agentmux.token', v), token)
       await page.goto(origin)
+      if (phone) await $('.rw-channel').filter({ hasText: '全员工作群' }).click()
       await press($('.rw-workflow'))
       await node(6).waitFor()
       if (!phone) {
@@ -132,7 +133,8 @@ if n>=4: print('[PASS]')
         await $('.wf-goal').fill('检查下单流程，研发和测试分别汇报，最后由小禾验收。')
         await $('.wf-save').click()
         await $('.wc-feedback [role=status]').waitFor()
-        saved = (await rpc('OrchService.RoomWorkflows')).templates[0]
+        saved = (await rpc('OrchService.WorkflowCatalog')).templates[0]
+        assert.equal(saved.roomId, 'all', 'all hands is one group, not the shared library')
         assert.ok(saved.steps[0].position.x < 0)
         assert.equal(saved.steps[1].memberIds.length, 2)
         assert.deepEqual(saved.steps[2].repairTo, [2])
@@ -141,7 +143,7 @@ if n>=4: print('[PASS]')
       } else {
         await $('.wf-template select').selectOption(saved.id)
         await $('.wc-node[data-kind=department]').first().waitFor()
-        const library = await rpc('OrchService.RoomWorkflows')
+        const library = await rpc('OrchService.WorkflowCatalog')
         assert.deepEqual(library.templates[0], saved)
         await $('.wf-goal').fill('检查下单流程，研发和测试分别汇报，最后由小禾验收。')
       }

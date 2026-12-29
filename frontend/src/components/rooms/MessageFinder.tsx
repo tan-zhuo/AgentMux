@@ -6,6 +6,37 @@ import { intakeMessageText } from './intakeMessageText'
 import type { useRoomFeed } from './useChannels'
 import { useMessageLabels } from './messageLabels'
 
+function highlightMatches(row: HTMLElement, query: string) {
+  const highlight = new Highlight()
+  const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node && highlight.size < 100;) {
+    // Treat a code snippet as one string even when syntax tokens have their
+    // own spans. Don't join unrelated captions, controls or adjacent snippets.
+    const root = node.parentElement?.closest('code') ?? node
+    const parts: {node: Node; start: number}[] = []
+    let raw = ''
+    do {
+      parts.push({node, start: raw.length})
+      raw += node.textContent ?? ''
+      node = walker.nextNode()
+    } while (node && root.contains(node))
+    let text = raw.normalize('NFKC').toLowerCase()
+    if (text.length !== raw.length) text = raw.toLowerCase()
+    if (text.length !== raw.length) continue
+    let part = 0
+    for (let at = text.indexOf(query); at !== -1 && highlight.size < 100; at = text.indexOf(query, at + query.length)) {
+      const end = at + query.length
+      const range = new Range()
+      while (parts[part + 1]?.start <= at) part++
+      range.setStart(parts[part].node, at - parts[part].start)
+      while (parts[part + 1]?.start < end) part++
+      range.setEnd(parts[part].node, end - parts[part].start)
+      highlight.add(range)
+    }
+  }
+  return highlight
+}
+
 export function MessageFinder({feed, close}: {feed: ReturnType<typeof useRoomFeed>; close: () => void}) {
   const tx = useMessageLabels()
   const t = useT()
@@ -17,7 +48,7 @@ export function MessageFinder({feed, close}: {feed: ReturnType<typeof useRoomFee
   const query = value.trim().normalize('NFKC').toLowerCase()
   const indexRows = useMemo(() => {
     return conversationItems(feed.messages, feed.runs).map(item => {
-      const text = item.kind === 'post' ? item.message.text : item.kind === 'answer' ? item.task.result :
+      const text = item.kind === 'post' ? [item.message.text, ...(item.message.attachments ?? []).map(f => f.name)].join(' ') : item.kind === 'answer' ? item.task.result :
         item.kind === 'delivery' ? [item.event.name, item.event.body, item.event.sha].join(' ') :
         item.kind === 'intake' ? Object.values(intakeMessageText(item, lang, fmt)).join(' ') : item.turn.text
       return { key:(item.kind === 'answer' ? 'rw-answer-' : 'rw-') + item.key,
@@ -39,23 +70,27 @@ export function MessageFinder({feed, close}: {feed: ReturnType<typeof useRoomFee
     // Highlight the matching text without rewriting any message HTML. On
     // older webviews the row outline remains the navigation fallback.
     const registry = window.CSS?.highlights
+    let observer: MutationObserver | undefined
+    let frame = 0
     if (registry && typeof Highlight !== 'undefined') {
-      const highlight = new Highlight()
-      const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
-      for (let node=walker.nextNode(); node && highlight.size<100; node=walker.nextNode()) {
-        const raw = node.textContent ?? ''
-        const text = raw.normalize('NFKC').toLowerCase()
-        if (raw.length !== text.length) continue
-        for (let at=text.indexOf(query); at!==-1 && highlight.size<100; at=text.indexOf(query,at+query.length)) {
-          const range = new Range()
-          range.setStart(node, at)
-          range.setEnd(node, at + query.length)
-          highlight.add(range)
-        }
+      const paint = () => {
+        frame = 0
+        registry.set('agentmux-query', highlightMatches(row, query))
       }
-      registry.set('agentmux-query', highlight)
+      paint()
+      // Lazy tokenization replaces the original text nodes, invalidating
+      // their ranges. Repaint only this hit without scrolling it again.
+      observer = new MutationObserver(() => {
+        if (!frame) frame = requestAnimationFrame(paint)
+      })
+      observer.observe(row, {subtree:true, childList:true, characterData:true})
     }
-    return () => { row.removeAttribute('data-match'); registry?.delete('agentmux-query') }
+    return () => {
+      observer?.disconnect()
+      if (frame) cancelAnimationFrame(frame)
+      row.removeAttribute('data-match')
+      registry?.delete('agentmux-query')
+    }
   }, [current, query, indexRows])
   useEffect(() => {
     input.current?.focus()

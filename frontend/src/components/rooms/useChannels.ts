@@ -4,6 +4,9 @@ import { combineMessages, emptyDirectory, type RoomDirectory, type RoomMessage }
 import { readChanges, readRoomPages, roomPageSize, RoomReadTimeout, roomRefresh } from '../../lib/roomRefresh'
 import { awaitingWork, type TeamRun } from '../../lib/team'
 import { useI18n } from '../../store/useI18n'
+import { useAppStore } from '../../store/useAppStore'
+import { missingResult, searchRoom, type RoomDestination, type RoomSearchTarget } from './roomSearch'
+export type { RoomSearchTarget } from './roomSearch'
 
 function roomError(error: unknown) {
   if (!(error instanceof RoomReadTimeout)) return errText(error)
@@ -76,15 +79,62 @@ export function useChannels(active: boolean) {
   const [edit, setEdit] = useState<Edit>()
   const [linked, link] = useState<TeamRun>()
   const [reload, refresh] = useState(0)
+  const [destination, reveal] = useState<RoomDestination>()
+  const seeking = useRef<AbortController | undefined>(undefined)
+  const serial = useRef(0)
+  const cancelSearch = useCallback(() => {
+    seeking.current?.abort()
+    seeking.current = undefined
+    reveal(undefined)
+  }, [])
+  useEffect(() => () => seeking.current?.abort(), [])
   function pick(next: string) {
+    cancelSearch()
     choose(next)
     setEdit(undefined)
   }
-  function receive(value: RoomDirectory) {
+  const latest = useRef(emptyDirectory)
+  const receive = useCallback((value: RoomDirectory) => {
+    if (latest.current.revision > value.revision) return
+    latest.current = value
     setDirectory(prev => prev.revision > value.revision ? prev : value)
     ready(true)
     setError('')
-  }
+  }, [])
+  const openSearch = useCallback(async (target: RoomSearchTarget) => {
+    cancelSearch()
+    const owner = new AbortController()
+    seeking.current = owner
+    const missing = missingResult(useI18n.getState().lang)
+    try {
+      const directory = await rooms.directory(owner.signal)
+      const room = searchRoom(target, directory)
+      if (!room) throw new Error(missing)
+      if (target.scope === 'project' && !useAppStore.getState().snapshot.projects.some(p => p.id === target.scopeId)) {
+        throw new Error(missing)
+      }
+      const hit: RoomDestination = { target, room, serial: ++serial.current }
+      if (target.kind === 'message') {
+        const message = await rooms.message(room, Number(target.id), owner.signal)
+        if (message.roomId !== room || String(message.id) !== target.id) throw new Error(missing)
+        hit.message = message
+      } else if (target.kind === 'task') {
+        const run = await teams.get(target.id, owner.signal)
+        if (run.roomId !== room || run.id !== target.id) throw new Error(missing)
+        hit.run = run
+      }
+      if (owner.signal.aborted) return
+      if (latest.current.revision > directory.revision && searchRoom(target, latest.current) !== room) throw new Error(missing)
+      receive(directory)
+      setEdit(undefined)
+      choose(room)
+      reveal(hit)
+    } catch (e) {
+      if (!owner.signal.aborted) useAppStore.getState().toast('error', roomError(e))
+    } finally {
+      if (seeking.current === owner) seeking.current = undefined
+    }
+  }, [cancelSearch, receive])
   const needsDirectory = active || !loaded
   useEffect(() => {
     if (!needsDirectory) return
@@ -123,14 +173,14 @@ export function useChannels(active: boolean) {
       window.removeEventListener('focus', load)
       document.removeEventListener('visibilitychange', load)
     }
-  }, [needsDirectory, reload])
+  }, [needsDirectory, reload, receive])
   const save = async (next: RoomDirectory, roomId?: string) => {
     const value = await rooms.save(next)
     receive(value)
     const selected = roomId || id
     pick(value.groups.some(g => g.id === selected) ? selected : 'all')
   }
-  return { id, pins, pin, directory, previews, loaded, error, edit, pick, setEdit, save, linked, link, retry: () => refresh(v => v + 1) }
+  return { id, pins, pin, destination, cancelSearch, openSearch, directory, previews, loaded, error, edit, pick, setEdit, save, linked, link, retry: () => refresh(v => v + 1) }
 }
 
 // Fetch messages at the channel boundary, and fetch each linked report only
@@ -176,6 +226,19 @@ export function useRoomFeed(id: string, active: boolean) {
     stage(rows)
     if (pending.current.size) requestRuns.current()
   }, [stage])
+  // A direct hit may be years older than the loaded window. Keep that one
+  // record outside the paging cursor so "load earlier" never skips a page.
+  const [position, locate] = useState<RoomMessage>()
+  const seek = useCallback((message: RoomMessage) => {
+    if (message.roomId !== id) return
+    jumpTarget.current = 'rw-post/' + message.id
+    locate(message)
+    if (oldest.current && message.id >= oldest.current) stage([message])
+    if (message.runId) {
+      pending.current.add(message.runId)
+      requestRuns.current()
+    }
+  }, [id, stage])
   const more = async () => {
     if (loadingOlder.current || !older || !messages.length) return
     const signal = reader.current
@@ -183,7 +246,7 @@ export function useRoomFeed(id: string, active: boolean) {
     setPaging(true)
     try {
       const rows = await readRoomPages(id, 0, (room, before) => rooms.messages(room, before, signal),
-        () => !signal?.aborted, messages[0].id)
+        () => !signal?.aborted, oldest.current || messages[0].id)
       if (signal?.aborted) return
       if (rows.length) oldest.current = rows[0].id
       setOlder(rows.length === roomPageSize)
@@ -306,5 +369,5 @@ export function useRoomFeed(id: string, active: boolean) {
       document.removeEventListener('visibilitychange', resume)
     }
   }, [id, active, stage, merge, acceptRuns])
-  return { messages, runs, error, stamp, loading, older, more, paging, receive, merge, jumpTarget, refresh: () => retry.current() }
+  return { messages, position, seek, runs, error, stamp, loading, older, more, paging, receive, merge, jumpTarget, refresh: () => retry.current() }
 }

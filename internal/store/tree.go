@@ -88,6 +88,12 @@ func (s *Store) DeleteFolder(id string) error {
 
 // --- projects ---------------------------------------------------------------
 
+// ProjectExists fails closed for a revoked or deleted project scope.
+func (s *Store) ProjectExists(id string) bool {
+	var exists bool
+	return id != "" && s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM projects WHERE id=?)", id).Scan(&exists) == nil && exists
+}
+
 // ListProjects returns every project.
 func (s *Store) ListProjects() ([]Project, error) {
 	rows, err := s.db.Query(`SELECT id, name, description, folder_id, sort, created_at

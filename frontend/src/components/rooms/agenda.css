@@ -8,8 +8,8 @@
 .rw-agenda select { max-width: 43%; }
 .rw-agenda nav { margin: 10px 0; gap: 4px; }
 .rw-agenda nav button { padding: 5px 9px; display: flex; align-items: center; gap: 5px; border-radius: 6px; font-size: 13px; color: var(--am-muted); }
-.rw-agenda nav button[aria-pressed=true], .rw-agenda-item header span { background: var(--am-tint); color: var(--am-accent); }
-.rw-agenda-item header span { padding: 2px 7px; border-radius: 5px; font-size: 12px; }
+.rw-agenda nav button[aria-pressed=true], .rw-agenda-item header > span { background: var(--am-tint); color: var(--am-accent); }
+.rw-agenda-item header > span { padding: 2px 7px; border-radius: 5px; font-size: 12px; }
 .rw-agenda-list { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
 .rw-agenda-item { padding: 14px 16px; border-radius: 12px; border: 1px solid var(--am-line); background: var(--am-bg); overflow-wrap: anywhere; }
 .rw-agenda-item[data-highlight=true] { border-color: color-mix(in srgb, var(--am-accent) 55%, var(--am-line)); }

@@ -88,7 +88,6 @@ if step >= 7:
     try {
       await page.addInitScript(v => localStorage.setItem('agentmux.token', v), token)
       await page.goto(origin)
-      if (phone) await $('.mx-back').click()
       await $('.rw-channel').filter({ hasText: group.name }).click()
       await $('.rw-name h1').filter({ hasText: group.name }).waitFor()
       await $('.rw-workflow').click()

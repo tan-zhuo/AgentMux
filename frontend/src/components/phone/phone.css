@@ -34,6 +34,9 @@
 .ph-header, .ph-bar, .ph-sectionbar, .ph-sub { display: flex; align-items: center; flex-shrink: 0; }
 .ph-header { justify-content: space-between; min-height: 76px; padding: 14px 0; }
 .ph-header h1 { font-size: 26px; font-weight: 700; }
+.ph-tasks-header { gap: 6px; min-height: 64px; padding: 10px 0; }
+.ph-tasks-header h1 { flex: 1; font-size: 18px; }
+.ph-project-back { margin-left: -8px; }
 .ph-brand { display: flex; align-items: center; font-size: 23px; font-weight: 730; letter-spacing: -.9px; gap: 10px; }
 .ph-icon, .ph-glyph, .ph-primary { flex-shrink: 0; display: inline-flex; justify-content: center; align-items: center; }
 .ph-icon { width: 44px; height: 44px; border-radius: 50%; color: var(--color-ink-200); }
@@ -73,7 +76,8 @@
   border: 1px solid color-mix(in srgb, var(--color-accent) 16%, transparent);
 }
 .ph-art { width: calc(100% + 36px); max-width: none; height: clamp(120px, 21vh, 190px); margin: 2px -18px 0; color: var(--color-accent); }
-.ph-hero h1 { font-size: 23px; font-weight: 700; letter-spacing: -.45px; }
+.ph-hero .ph-glyph { margin: 22px auto 12px; width: 50px; height: 50px; border-radius: 16px; }
+.ph-hero h2 { font-size: 21px; font-weight: 700; letter-spacing: -.45px; }
 .ph-hero p { max-width: 310px; margin: 7px auto 19px; font-size: 14px; color: var(--color-ink-300); line-height: 1.65; text-wrap: balance; }
 .ph-steps { display: grid; }
 .ph-steps li { display: flex; min-height: clamp(58px, 8.5vh, 76px); align-items: center; gap: 14px; position: relative; }
@@ -167,3 +171,41 @@
 .phone-root .d-mark .am-brand { width: 22px; height: 22px; }
 .phone-root .d-mark[data-cli=codex] { color: var(--am-accent); }
 .ph-bar > strong { font-size: 17px; }
+
+/* Both shortcuts belong to Hosts, including when the host list is empty. */
+.ph-host-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: 12px;
+  background: var(--phone-surface);
+  border: 1px solid var(--phone-border);
+  border-radius: 13px;
+  overflow: hidden;
+}
+.ph-host-shortcuts button {
+  display: flex;
+  min-height: 44px;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 6px;
+  color: var(--color-accent);
+  font-size: 14px;
+  font-weight: 550;
+}
+.ph-host-shortcuts button + button { border-left: 1px solid var(--phone-border); }
+.ph-host-shortcuts svg { flex: none; }
+.ph-host-shortcuts span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ph-sessions-link b {
+  padding: 2px 5px;
+  border-radius: 8px;
+  background: var(--phone-tint);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ph-host-shortcuts button:active { background: var(--phone-tint); }
+:is(.ph-sessions,.ph-tools) .ph-header h1 { font-size: 19px; }
+.ph-tools .ph-header h1 { flex: 1; text-align: center; padding-right: 44px; }
+:is(.ph-sessions,.ph-tools) > section:first-of-type .ph-sub { margin-top: 0; }
+.ph-host-sessions .ph-sub { margin-top: 14px; }

@@ -97,7 +97,6 @@ print(json.dumps(dict(picks=picks)))
     }
     const open=async()=>{
       await page.goto(origin)
-      if(phone)await $('.mx-back').click()
       await $('.rw-channel').filter({hasText:group.name}).click()
       await $('.rw-name h1').filter({hasText:group.name}).waitFor()
     }
@@ -123,6 +122,7 @@ print(json.dumps(dict(picks=picks)))
       await $('.pm-search input').fill('幂等')
       await $('.pm-job[data-run="'+todo+'"] .pm-follow').click()
       await $('.rw-agenda-item[data-run="'+todo+'"]').waitFor()
+      if (phone) await $('.ba-tools').click()
       await $('.rw-project-team').click()
       await $('.pt-delivery').click()
       await $('.wc-node[data-number="12"]').waitFor()

@@ -146,3 +146,44 @@ func TestFleetTimeoutRetainsCompletedSiblings(t *testing.T) {
 		t.Fatal("blocked probe duplicated")
 	}
 }
+
+func TestFleetThousandOfflineHostsStayPassive(t *testing.T) {
+	t.Setenv("AGENTMUX_DATA_DIR", t.TempDir())
+	c, err := NewCore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Shutdown)
+	pool := sshx.NewPool(nil, 0, nil)
+	defer pool.Stop()
+	core := &Core{Store: c.Store, Pool: pool}
+	for i := range 1001 {
+		_, err := c.Store.SaveServer(store.ServerInput{Kind: store.KindSSH, Name: strconv.Itoa(i), Host: "offline.invalid", Username: "test", AuthType: store.AuthAgent})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	status, err := NewServerService(core).Connections()
+	if err != nil || len(status) != 1001 {
+		t.Fatalf("connection snapshot: %d, %v", len(status), err)
+	}
+	m := NewMetricsService(core)
+	for i := 0; i < len(status); i += fleetLimit {
+		var ids []string
+		for _, host := range status[i:min(i+fleetLimit, len(status))] {
+			if host.Connected || host.Leases > 0 {
+				t.Fatal("sampler created a connection")
+			}
+			ids = append(ids, host.ServerID)
+		}
+		rows, err := m.Fleet(ids)
+		if err != nil || len(rows) != len(ids) {
+			t.Fatalf("bad batch: %v, %v", rows, err)
+		}
+		for j, row := range rows {
+			if row.ServerID != ids[j] || row.Memory != nil || row.CPU != nil || row.Disk != nil || row.Load != nil {
+				t.Fatal("offline reading presented as a measurement")
+			}
+		}
+	}
+}

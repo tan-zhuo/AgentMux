@@ -1,12 +1,16 @@
-import { useRef } from 'react'
-import { ArrowLeft, Bot, ChevronRight, FileCode2, FolderOpen, Layers, Monitor, Plus, Search, Server, SquareTerminal, X } from 'lucide-react'
+import { TerminalTypeControl } from '../TerminalTypeControl'
+import { useMemo, useRef, useState } from 'react'
+import { Bot, ChevronLeft, ChevronRight, FileCode2, FolderOpen, Laptop, Layers, Monitor, Plus, Search, Server, SquareTerminal, X } from 'lucide-react'
+import { hostIndex, inventoryPage, scopedHosts } from '../../lib/hostInventory'
 import type { TFunc } from '../../lib/i18n'
+import { phoneAddress } from './phoneAddress'
 import { isDesktopKind, isLocalKind } from '../../lib/types'
 import { useAppStore, type Tab } from '../../store/useAppStore'
 import { useDialogs } from '../../store/useDialogs'
 import { useT } from '../../store/useI18n'
 import { cliName } from '../../lib/overview'
 import { BrandIcon } from '../BrandIcon'
+import { HostPager } from '../HostPager'
 import { TerminalArea } from '../TerminalArea'
 import { TerminalKeyBar } from '../TerminalKeyBar'
 
@@ -42,7 +46,7 @@ function TabRow({ tab }: { tab: Tab }) {
   const Icon = tabIcons[tab.kind]
   const command = useAppStore(s => tab.kind === 'agent' ? s.snapshot.agents.find(a => a.id === tab.agentId)?.command : undefined)
   return (
-    <div className="ph-row">
+    <div className="ph-row" data-shortcut={tab.kind}>
       <button className="ph-pick" onClick={() => {
         const store = useAppStore.getState()
         store.setActiveTab(tab.id)
@@ -63,22 +67,89 @@ function TabRow({ tab }: { tab: Tab }) {
   )
 }
 
-export function PhoneSessions() {
+export function HostSessions({ serverId, workspaceId }: { serverId: string; workspaceId?: string }) {
+  const t = useT()
+  const tabs = useAppStore(s => s.tabs).filter(tab =>
+    tab.serverId === serverId && (!workspaceId || tab.workspaceId === workspaceId))
+  return tabs.length ? <section className="ph-host-sessions">
+    <h2 className="ph-sub">{t('phone.sessions')} <small>{tabs.length}</small></h2>
+    <div className="ph-list">{tabs.map(tab => <TabRow key={tab.id} tab={tab} />)}</div>
+  </section> : null
+}
+
+function QuickShells({ add }: { add: () => void }) {
+  const t = useT()
+  const servers = useAppStore(s => s.snapshot.servers)
+  const connections = useAppStore(s => s.connections)
+  const [query, setQuery] = useState('')
+  const [page, change] = useState(0)
+  const section = useRef<HTMLElement>(null)
+  // Reuse inventory matching and paging without starting a second metrics poll.
+  const hosts = useMemo(() => servers.filter(s => !isDesktopKind(s.kind)), [servers])
+  const searching = !!query.trim()
+  const index = useMemo(() => searching ? hostIndex(hosts) : null, [hosts, searching])
+  const matches = useMemo(() => index ? scopedHosts(hosts, index, '', query) : hosts, [hosts, index, query])
+  const paging = inventoryPage(matches, page, 20)
+  function search(value: string) {
+    setQuery(value)
+    change(0)
+  }
+  function turn(next: number) {
+    change(next)
+    section.current?.scrollIntoView({ block: 'start' })
+  }
+  return (
+    <section className="pd-quick" ref={section}>
+      <h2 className="ph-sub">{t('phone.quick')} <small>{matches.length}</small></h2>
+      {(hosts.length > 8 || query) && <div className="pd-search">
+        <Search size={17} />
+        <input type="search" aria-label={t('phone.findHost')} placeholder={t('phone.findHost')}
+          autoCapitalize="off" autoComplete="off" spellCheck={false} enterKeyHint="search"
+          value={query} onChange={e => search(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur() }} />
+        {query && <button className="ph-icon" aria-label={t('tree.clear')} onClick={() => search('')}><X size={18} /></button>}
+      </div>}
+      {query && !matches.length && <p className="ph-blank" role="status">{t('palette.noMatches')}</p>}
+      <HostPager paging={paging} total={matches.length} change={turn} />
+      <div className="ph-list">
+        {paging.items.map(h => {
+          const Icon = isLocalKind(h.kind) ? Laptop : Server
+          return <button key={h.id} className="ph-row ph-pick" onClick={() => {
+            const store = useAppStore.getState()
+            store.select({ kind: 'server', id: h.id })
+            store.openTab({ title: h.name, kind: 'shell', serverId: h.id, workspaceId: '', agentId: '', tmuxSession: '' })
+          }}>
+            <span className="ph-glyph"><Icon size={20} /></span>
+            <span className="min-w-0 flex-1">
+              <strong className="block truncate">{h.name}</strong>
+              <small className="block truncate">{phoneAddress(h, t)}</small>
+            </span>
+            {connections[h.id]?.connected && <i className="ph-dot" data-tone="open" aria-label={t('serverDetail.connected')} />}
+            <ChevronRight size={18} />
+          </button>
+        })}
+        <button onClick={add} className="ph-row ph-pick text-accent"><span className="ph-glyph"><Plus size={20} /></span>{t('server.addHost')}</button>
+      </div>
+      <HostPager paging={paging} total={matches.length} change={turn} />
+    </section>
+  )
+}
+
+export function PhoneSessions({ back }: { back: () => void }) {
   const t = useT()
   const tabs = useAppStore(s => s.tabs)
-  const hosts = useAppStore(s => s.snapshot.servers).filter(s => !isDesktopKind(s.kind))
-  const connections = useAppStore(s => s.connections)
   const add = () => useDialogs.getState().open({ kind: 'server' })
   return (
-    <main className="ph-page ph-scroll">
-      <header className="ph-header">
-        <h1>{t('overview.terminal')}</h1>
+    <main className="ph-page ph-scroll ph-directory ph-sessions">
+      <header className="ph-header pd-backbar">
+        <button className="ph-icon" aria-label={t('team.back')} onClick={back}><ChevronLeft size={24}/></button>
+        <h1>{t('phone.manage')}</h1>
         <button className="ph-icon ph-filled" aria-label={t('server.addHost')} onClick={add}><Plus /></button>
       </header>
       {tabs.length === 0 ? (
-        <div className="ph-blank">
-          <span className="ph-glyph"><SquareTerminal size={32} /></span>
-          <h2>{t('phone.noShell')}</h2><p>{t('phone.shellHint')}</p>
+        <div className="ph-blank pd-no-shell">
+          <span className="ph-glyph"><SquareTerminal size={23} /></span>
+          <div><h2>{t('phone.noShell')}</h2><p>{t('phone.shellHint')}</p></div>
         </div>
       ) : (
         <section>
@@ -86,25 +157,7 @@ export function PhoneSessions() {
           <div className="ph-list">{tabs.map(tab => <TabRow key={tab.id} tab={tab} />)}</div>
         </section>
       )}
-      <section>
-        <h2 className="ph-sub">{t('phone.quick')}</h2>
-        <div className="ph-list">
-          {hosts.map(h => <button key={h.id} className="ph-row ph-pick" onClick={() => {
-            const store = useAppStore.getState()
-            store.select({ kind: 'server', id: h.id })
-            store.openTab({ title: h.name, kind: 'shell', serverId: h.id, workspaceId: '', agentId: '', tmuxSession: '' })
-          }}>
-            <span className="ph-glyph"><Server size={20} /></span>
-            <span className="min-w-0 flex-1">
-              <strong className="block truncate">{h.name}</strong>
-              <small className="block truncate">{isLocalKind(h.kind) ? t('tree.thisComputer') : [h.username, h.host].filter(Boolean).join('@')}</small>
-            </span>
-            {connections[h.id]?.connected && <i className="ph-dot" data-tone="open" />}
-            <ChevronRight size={18} />
-          </button>)}
-          <button onClick={add} className="ph-row ph-pick text-accent"><Plus size={20} /> {t('server.addHost')}</button>
-        </div>
-      </section>
+      <QuickShells add={add} />
     </main>
   )
 }
@@ -125,12 +178,13 @@ export function PhoneTerminal({ focused, onSessions, onAgent, back }: {
   return (
     <div className="ph-terminal" inert={!focused} style={{ visibility: focused ? 'visible' : 'hidden' }}>
       <header className="ph-bar">
-        <button className="ph-icon" aria-label={t('team.back')} onClick={back}><ArrowLeft size={22} /></button>
+        <button className="ph-icon" aria-label={t('team.back')} onClick={back}><ChevronLeft size={24} /></button>
         <button className="min-w-0 flex-1 text-left" title={agent ? t('control.agent') : t('phone.manage')}
           onClick={agent ? () => onAgent(agent.id) : onSessions}>
           <strong className="block truncate">{editor ? t('phone.editor') : active?.title}</strong>
           <small className="block truncate">{context}</small>
         </button>
+        {keyboard && <TerminalTypeControl phone/>}
         {keyboard && <button className="ph-icon" aria-label={t('term.find.prompt')} onClick={() => find.current?.()}><Search size={20} /></button>}
         <button className="ph-icon" aria-label={t('phone.manage')} onClick={onSessions}><span className="ph-count">{count}</span></button>
         {active && <button className="ph-icon" aria-label={t('area.closeTab')} onClick={() => void useAppStore.getState().closeTab(active.id)}><X size={20} /></button>}

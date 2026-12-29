@@ -42,6 +42,7 @@ func decodeAssistant(text string) (string, *RoomAssistant, error) {
 // SetupAccountID is reserved for an encrypted installation-wide authorization.
 // It can never be a user room ID (UUID or "all").
 const SetupAccountID = "@setup-account"
+const DefaultAssistantID = "@default-assistant"
 
 type ProjectTurn struct {
 	Room                         string
@@ -51,6 +52,9 @@ type ProjectTurn struct {
 	Child, Roster, ChildSnapshot string
 	ChildAuthor                  RoomAssistant
 	AccountRevision              int
+	AccountProject               string
+	AssistantRevision            int
+	AssistantProject             string
 }
 
 // SaveAssistantTurn commits a user/assistant message pair and the updated
@@ -61,6 +65,15 @@ func (s *Store) SaveAssistantTurn(room string, directory, revision int, snapshot
 		Room: room, Directory: directory, Revision: revision, Snapshot: snapshot,
 		Question: question, Answer: answer, Author: author,
 	})
+}
+
+// A default assistant may answer before this room has any local settings.
+// The first room snapshot and both messages must still commit together.
+func (s *Store) SaveDefaultTurn(in ProjectTurn) ([]RoomMessage, error) {
+	if in.AssistantRevision < 1 || in.Child != "" || in.AccountRevision != 0 || in.AccountProject != "" {
+		return nil, ErrRoomPluginsChanged
+	}
+	return s.saveAssistantTurn(in)
 }
 
 // SaveProjectTurn additionally checks the account revision in the same write
@@ -105,7 +118,10 @@ func (d sealedTurn) insert(tx *sql.Tx, directory int, room string, now int64) (i
 }
 
 func (s *Store) saveAssistantTurn(in ProjectTurn) ([]RoomMessage, error) {
-	if in.Room == "" || in.Room == SetupAccountID || in.Revision < 1 || in.Snapshot == "" || strings.HasPrefix(in.Question, assistantPrefix) || in.Question == "" || in.Answer == "" || in.Author.ID == "" {
+	if in.Room == "" || in.Room == SetupAccountID || in.Room == DefaultAssistantID || in.Room == RailwayAccessID ||
+		in.Revision < 0 || in.Revision == 0 && in.AssistantRevision < 1 || in.Snapshot == "" ||
+		strings.HasPrefix(in.Question, assistantPrefix) || strings.HasPrefix(in.Question, roomFilePrefix) ||
+		in.Question == "" || in.Answer == "" || in.Author.ID == "" {
 		return nil, errors.New("invalid assistant turn")
 	}
 	source, err := s.sealTurn(in.Snapshot, in.Question, in.Answer, in.Author)
@@ -115,7 +131,7 @@ func (s *Store) saveAssistantTurn(in ProjectTurn) ([]RoomMessage, error) {
 	var child sealedTurn
 	var roster []byte
 	if in.Child != "" {
-		if in.Child == "all" || in.Child == SetupAccountID || in.Child == in.Room || in.ChildSnapshot == "" || in.Roster == "" || in.ChildAuthor.ID == "" {
+		if in.Child == "all" || in.Child == SetupAccountID || in.Child == DefaultAssistantID || in.Child == RailwayAccessID || in.Child == in.Room || in.ChildSnapshot == "" || in.Roster == "" || in.ChildAuthor.ID == "" {
 			return nil, errors.New("invalid project group")
 		}
 		if roster, err = s.cipher.Seal(in.Roster); err != nil {
@@ -132,10 +148,32 @@ func (s *Store) saveAssistantTurn(in ProjectTurn) ([]RoomMessage, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`UPDATE room_plugins SET revision=revision+1,payload=?
-		WHERE room_id=? AND revision=? AND
-		(?=0 OR EXISTS(SELECT 1 FROM room_plugins WHERE room_id=? AND revision=?))`,
-		source.snapshot, in.Room, in.Revision, in.AccountRevision, SetupAccountID, in.AccountRevision)
+	// Deleting a project does not change the directory or either grant.
+	// Check each grant's scope independently: the assistant can be global
+	// or configured directly in the room while setup is project-specific.
+	if in.AssistantRevision != 0 || in.AccountRevision != 0 {
+		var current bool
+		err = tx.QueryRow(`SELECT (?=0 OR EXISTS (SELECT 1 FROM room_plugins WHERE room_id=? AND revision=?))
+			AND (?='' OR EXISTS (SELECT 1 FROM projects WHERE id=?))
+			AND (?=0 OR EXISTS (SELECT 1 FROM room_plugins WHERE room_id=? AND revision=?))
+			AND (?='' OR EXISTS (SELECT 1 FROM projects WHERE id=?))`,
+			in.AssistantRevision, DefaultAssistantID, in.AssistantRevision, in.AssistantProject, in.AssistantProject,
+			in.AccountRevision, SetupAccountID, in.AccountRevision, in.AccountProject, in.AccountProject).Scan(&current)
+		if err != nil {
+			return nil, err
+		}
+		if !current {
+			return nil, ErrRoomPluginsChanged
+		}
+	}
+	var res sql.Result
+	if in.Revision == 0 {
+		res, err = tx.Exec(`INSERT INTO room_plugins(room_id,revision,payload)
+			VALUES (?,1,?) ON CONFLICT(room_id) DO NOTHING`, in.Room, source.snapshot)
+	} else {
+		res, err = tx.Exec(`UPDATE room_plugins SET revision=revision+1,payload=?
+			WHERE room_id=? AND revision=?`, source.snapshot, in.Room, in.Revision)
+	}
 	if err != nil {
 		return nil, err
 	}

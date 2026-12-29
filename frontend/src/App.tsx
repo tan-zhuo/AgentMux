@@ -1,3 +1,4 @@
+import { SelfProfile } from './components/rooms/SelfProfile'
 import clsx from 'clsx'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { CommandPalette } from './components/CommandPalette'
@@ -6,7 +7,7 @@ import { ContextMenu } from './components/ContextMenu'
 import { Dialogs } from './components/Dialogs'
 import { showEditMenu } from './lib/editMenu'
 import { PhoneApp } from './components/phone/PhoneApp'
-import { closeSettings, closeTools, useDesktopNav } from './components/desktop/navigation'
+import { closeTools, closeUtility, openSettings, useDesktopNav } from './components/desktop/navigation'
 import { RightPanel } from './components/RightPanel'
 import { Sidebar } from './components/Sidebar'
 import { Splitter } from './components/Splitter'
@@ -23,10 +24,10 @@ import { STREAM_RESUMED } from './lib/webTransport'
 import { useCompact, useKeyboardInset, useMedium, usePhoneLayout, useTouchDevice, useViewport, useViewportResizing } from './lib/useCompact'
 import { usePresence } from './lib/motion'
 import { desktopShortcut } from './lib/shortcuts'
-import { useFittedPanes } from './lib/panes'
-import { railWidth, SPLITTER, terminalWidth } from './lib/paneLayout'
+import { useFittedPanes, useNavigationPanes, type NavigationPanes } from './lib/panes'
+import { SPLITTER, terminalWidth } from './lib/paneLayout'
 import type { Agent, ConnState } from './lib/types'
-import { RIGHT_DEFAULT, RIGHT_MIN, SIDEBAR_DEFAULT, SIDEBAR_MIN, useAppStore } from './store/useAppStore'
+import { RIGHT_DEFAULT, RIGHT_MAX, RIGHT_MIN, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN, useAppStore } from './store/useAppStore'
 import { useI18n, useT } from './store/useI18n'
 import { useTermKeys } from './store/useTermKeys'
 import { useTheme } from './store/useTheme'
@@ -88,7 +89,8 @@ export default function App() {
   const min = terminalWidth(count)
   const collapsed = useDesktopNav(s => s.collapsed)
   const focus = useDesktopNav(s => s.focus) && !overview
-  const rail = useViewport(w => focus || phone ? 0 : railWidth(w, collapsed, min))
+  const layout = useNavigationPanes(min, collapsed, focus || phone)
+  const { rail } = layout
   // The project tree is an additional, user-opened tool. Only dock it on
   // wide displays where the fixed project navigation and terminal also fit.
   const floatSide = useViewport(width => width < 1500 || width - rail < min + 264 + SPLITTER) || phone || focus
@@ -102,6 +104,7 @@ export default function App() {
     !floatRight && right.value ? rightWidth : null,
     min, rail,
   )
+  const drawerLimit = useViewport(w => Math.max(0, w - rail - 32))
   const covered = !phone && ((floatSide && !!side.value) || (floatRight && !!right.value))
 
   // Entering a terminal or changing panes restores its context after a
@@ -221,7 +224,7 @@ export default function App() {
         return
       }
       if (e.key === 'Escape' && !phone && store.overview && !el?.closest('input, textarea, select, [contenteditable=true]')) {
-        if (useDesktopNav.getState().settings) closeSettings()
+        if (useDesktopNav.getState().utility) closeUtility()
         else if (store.toolPage) closeTools()
         return
       }
@@ -229,6 +232,12 @@ export default function App() {
         if (floatSide && sidebarOpen) toggleSidebar()
         else if (floatRight && rightOpen) toggleRight()
         else if (focus) useDesktopNav.getState().toggleFocus()
+        return
+      }
+      if (shortcut === 'settings' && !phone) {
+        e.preventDefault()
+        if (terminal) e.stopPropagation()
+        openSettings()
         return
       }
       if (!shortcut) return
@@ -271,9 +280,9 @@ export default function App() {
       // keyboard instead. Elsewhere this is zero and changes nothing.
       style={keyboardInset ? { paddingBottom: keyboardInset } : undefined}
     >
-      {isDesktop && <TitleBar />}
+      {(isDesktop || !phone) && <TitleBar />}
       <UpdateBanner />
-      <Workspace phone={phone} covered={covered} rail={rail}>
+      <Workspace phone={phone} covered={covered} layout={layout}>
         {side.value &&
           (fit.side == null ? (
             // Float the tree when docking would squeeze the terminal grid.
@@ -292,11 +301,17 @@ export default function App() {
               />
               <div
                 className={clsx(
-                  'bg-[var(--am-surface)] absolute inset-y-0 left-0 z-40 w-[min(320px,85vw)] border-r hairline shadow-2xl',
+                  'bg-[var(--am-surface)] absolute inset-y-0 left-0 z-40 border-r hairline shadow-2xl',
                   side.exiting ? 'animate-drawer-out pointer-events-none' : 'animate-drawer-in',
                 )}
+                style={{ width: Math.min(sidebarWidth, drawerLimit) }}
               >
                 <Sidebar floating />
+                {drawerLimit > SIDEBAR_MIN && <Splitter overlay
+                  label={t('layout.sideWidth')} value={Math.min(sidebarWidth, drawerLimit)}
+                  min={SIDEBAR_MIN} max={Math.min(SIDEBAR_MAX, drawerLimit)} resetTo={SIDEBAR_DEFAULT}
+                  onChange={w => setSidebarWidth(w)} onCommit={w => setSidebarWidth(w, true)}
+                />}
               </div>
             </>
           ) : (
@@ -346,11 +361,17 @@ export default function App() {
               />
               <div
                 className={clsx(
-                  'bg-[var(--am-surface)] absolute inset-y-0 right-0 z-40 w-[min(360px,92vw)] border-l hairline shadow-2xl',
+                  'bg-[var(--am-surface)] absolute inset-y-0 right-0 z-40 border-l hairline shadow-2xl',
                   right.exiting ? 'animate-drawer-out-right pointer-events-none' : 'animate-drawer-in-right',
                 )}
+                style={{ width: Math.min(rightWidth, drawerLimit) }}
               >
                 <RightPanel />
+                {drawerLimit > RIGHT_MIN && <Splitter overlay invert
+                  label={t('layout.panelWidth')} value={Math.min(rightWidth, drawerLimit)}
+                  min={RIGHT_MIN} max={Math.min(RIGHT_MAX, drawerLimit)} resetTo={RIGHT_DEFAULT}
+                  onChange={w => setRightWidth(w)} onCommit={w => setRightWidth(w, true)}
+                />}
               </div>
             </>
           ) : (
@@ -383,6 +404,7 @@ export default function App() {
             </>
           ))}
       </Workspace>
+      <SelfProfile />
       <Dialogs />
       <TerminalTextSheet />
       <CommandPalette />
@@ -395,7 +417,7 @@ export default function App() {
 
 /** Both views share one grid cell. Keeping the workspace at its full size,
  * including its bars, avoids resizing every live PTY on each round trip. */
-function Workspace({ children, phone, covered, rail }: { children: React.ReactNode; phone: boolean; covered: boolean; rail: number }) {
+function Workspace({ children, phone, covered, layout }: { children: React.ReactNode; phone: boolean; covered: boolean; layout: NavigationPanes }) {
   const overview = useAppStore((s) => s.overview)
   const activeKind = useAppStore((s) => s.tabs.find((tb) => tb.id === s.activeTabId)?.kind)
   const touch = useTouchDevice()
@@ -405,7 +427,7 @@ function Workspace({ children, phone, covered, rail }: { children: React.ReactNo
   const onTerminal = activeKind !== undefined && activeKind !== 'files' && activeKind !== 'editor' && activeKind !== 'desktop'
 
   return (
-    <TaskOverview rail={rail}>
+    <TaskOverview layout={layout}>
       <div inert={overview} className={clsx('d-workspace', overview && 'invisible')}>
         <WorkspaceHeader />
         <div className="relative flex min-h-0 flex-1">{children}</div>

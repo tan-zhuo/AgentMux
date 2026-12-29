@@ -2,6 +2,8 @@ import { Clock3, Sparkles, Square } from 'lucide-react'
 import { useFmt } from '../../store/useI18n'
 import { Avatar, SelfAvatar } from './RoomParts'
 import { useBossText } from './bossText'
+import { ProfileButton } from './MemberProfile'
+import { MessageBody } from './MessageBody'
 import type { BossControl } from './useBoss'
 
 // This is an in-memory preview. A successful turn replaces both rows with the
@@ -18,14 +20,16 @@ export function PendingTurn({ boss, turn }: { boss:BossControl; turn:NonNullable
         <div className="rw-balloon-row">
           <div className="rw-balloon">
             {draft.quote && <div className="mx-quoted">{draft.quote.by} · {draft.quote.excerpt}</div>}
-            <p className="line-clamp-6">{draft.text}</p>
+            <MessageBody text={draft.text}/>
           </div>
           <span className="mx-wait-icon" title={bt('notSaved')}><Clock3 size={14}/><span className="sr-only">{bt('notSaved')}</span></span>
         </div>
       </div>
     </article>
     <article className="rw-message rw-reply-message">
-      {person ? <Avatar person={person}/> : <span className="ba-symbol"><Sparkles size={19}/></span>}
+      <ProfileButton kind={person ? 'chat' : 'assistant'} person={person || {id:'', name:bt('title')}}>
+        {person ? <Avatar person={person}/> : <span className="ba-symbol"><Sparkles size={19}/></span>}
+      </ProfileButton>
       <div className="rw-message-content">
         <div className="rw-sender"><strong>{person?.name || bt('title')}</strong><span className="rw-agent-mark">AI</span><time>{fmt.shortTime(started/1000)}</time></div>
         <div className="rw-balloon-row">

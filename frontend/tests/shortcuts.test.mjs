@@ -26,3 +26,11 @@ test('split, zoom and focus keys have a single owner inside the terminal', () =>
   assert.equal(ctrl('ArrowUp', { altKey: true }), 'previous')
   assert.equal(ctrl('ArrowRight'), undefined)
 })
+
+test('settings can open from the terminal and project view without capturing AltGr or IME input', () => {
+  assert.equal(ctrl(','), 'settings')
+  assert.equal(desktopShortcut({ key: ',', metaKey:true }, false), 'settings')
+  assert.equal(ctrl(',', {altKey:true}), undefined)
+  assert.equal(ctrl(',', {shiftKey:true}), undefined)
+  assert.equal(ctrl(',', {isComposing:true}), undefined)
+})

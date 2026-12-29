@@ -43,7 +43,9 @@ test('invalid counters are absent instead of breaking metric labels or creating 
 })
 
 function simulation(t) {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
+  // The scheduler computes deadlines with Date.now(). Advance both clocks
+  // together so a busy test runner cannot consume a simulated millisecond.
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: at })
   const calls = []
   const readings = new Map()
   const events = []
@@ -141,4 +143,115 @@ test('a permanently flapping connection cannot postpone stable machines indefini
     await Promise.resolve()
   }
   assert(calls[6].ids.includes('steady'))
+})
+
+test('1200 hosts: detail first, visible and FIFO lanes advance without waiting for a slow peer', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: at })
+  const hosts = new Map(Array.from({length: 1200}, (_, i) => [String(i), 'first']))
+  const active = new Set()
+  const seen = new Map()
+  const calls = []
+  let peak = 0
+  const poller = fleetMonitor((ids, signal) => new Promise(resolve => {
+    calls.push({ ids, signal })
+    for (const id of ids) {
+      assert(!active.has(id), 'duplicate probe ' + id)
+      active.add(id)
+    }
+    peak = Math.max(peak, active.size)
+    const release = () => ids.forEach(id => active.delete(id))
+    signal.addEventListener('abort', release, {once:true})
+    // The bridge ignores cancellation and never resolves the first call.
+    if (calls.length === 1) return
+    setTimeout(() => {
+      release()
+      resolve(ids.map(serverId => ({ ...sample, serverId })))
+    }, 500)
+  }), updates => {
+    for (const [id, value] of updates) {
+      const history = seen.get(id) || []
+      history.push(value)
+      seen.set(id, history)
+    }
+  })
+  t.after(() => poller.stop())
+  poller.prioritize(['1198', '1197', '1196'], '1199')
+  poller.update(hosts)
+  assert.deepEqual(calls[0].ids, ['1199', '1198'])
+  assert.deepEqual(calls[1].ids, ['0', '1'])
+  assert.deepEqual(calls[2].ids, ['1197', '1196'])
+  for (let i=1; i<=430; i++) {
+    poller.prioritize([String(1100 - (i % 32)), '1198'], '1199')
+    t.mock.timers.tick(500)
+    await Promise.resolve()
+    if (i===10) {
+      assert(!seen.has('1199'))
+      assert(seen.has('0'))
+      assert(seen.has('1099'))
+    }
+    if (i===24) {
+      assert(calls[0].signal.aborted)
+      assert.equal(seen.get('1199')[0].sample, undefined)
+    }
+  }
+  assert.equal(peak, 6)
+  assert.equal(seen.size, hosts.size)
+  assert(seen.get('1199').length > 5)
+  assert(seen.get('1199').at(-1).sample)
+  assert.equal(fleetReading(Date.now(), seen.get('1199').at(-1).at, sample).state, 'ready')
+  poller.stop()
+  assert.equal(active.size, 0)
+  const count = calls.length
+  t.mock.timers.tick(120_000)
+  await Promise.resolve()
+  assert.equal(calls.length, count)
+})
+
+test('resume prioritizes the unseen tail and aborts only batches with no connected peers', async t => {
+  const {poller, calls, readings} = simulation(t)
+  const hosts = new Map(Array.from({length:1000}, (_, i) => [String(i), 'a']))
+  const prior = new Map([...hosts.keys()].slice(0, 990).map(id => [id, {fingerprint:'a', at}]))
+  poller.prioritize([], '4')
+  poller.update(hosts, prior)
+  assert.deepEqual(calls[0].ids, ['4','990'])
+  assert.deepEqual(calls[1].ids, ['991','992'])
+  hosts.delete('4')
+  hosts.delete('991')
+  hosts.delete('992')
+  poller.update(hosts)
+  assert(!calls[0].signal.aborted)
+  assert(calls[1].signal.aborted)
+  calls[0].reply()
+  calls[1].reply()
+  await Promise.resolve()
+  assert(!readings.has('4'))
+  assert(!readings.has('991'))
+  assert.equal(readings.get('990').sample.serverId, '990')
+})
+
+test('a delayed success cannot overwrite a newer result even if the bridge ignores abort', async t => {
+  t.mock.timers.enable({apis:['setTimeout','Date'], now:at})
+  const calls = []
+  const samples = []
+  const poller = fleetMonitor((_ids, signal) => new Promise(resolve => calls.push({signal, resolve})), updates => {
+    if (updates.has('a')) samples.push(updates.get('a'))
+  })
+  t.after(() => poller.stop())
+  poller.update(new Map([['a','old']]))
+  t.mock.timers.tick(12_000)
+  assert(calls[0].signal.aborted)
+  poller.update(new Map([['a','new']]))
+  calls[1].resolve([{ ...sample, serverId:'a' }])
+  await Promise.resolve()
+  calls[0].resolve([{ ...sample, serverId:'a', cpu: 99 }])
+  await Promise.resolve()
+  assert.deepEqual(samples.map(v => v.sample?.cpu), [undefined, 0])
+  assert.equal(samples.at(-1).fingerprint, 'new')
+})
+
+test('invalid or missing hardware totals cannot turn into available employee capacity', () => {
+  const hit = fleetReading(at, at, {...sample, total:Infinity, cores:0.5, mount:{}})
+  assert.equal(hit.sample.total, 0)
+  assert.equal(hit.sample.cores, 0)
+  assert.equal(hit.sample.mount, '')
 })

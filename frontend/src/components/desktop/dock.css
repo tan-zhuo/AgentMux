@@ -3,13 +3,14 @@
   --dock-bg: color-mix(in srgb, var(--am-surface) 92%, var(--am-primary));
   --dock-selected: color-mix(in srgb, var(--am-accent) 19%, var(--dock-bg));
   --dock-text: var(--am-text);
-  flex-direction: row; padding: 0; border: 0; min-height: 0;
+  position: relative; flex-direction: row; padding: 0; border: 0; min-height: 0;
 }
 [data-mode=light] .mx-dock {
   --dock-bg: #edf2fa; --dock-selected: #d7e5ff; --dock-text: #495771;
 }
+.mx-menu { position: relative; flex: none; min-height: 0; container: menu / inline-size; }
 .mx-strip {
-  flex: none; width: 64px; display: flex; flex-direction: column; align-items: center;
+  width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center;
   padding: 16px 5px 10px; overflow-x: hidden; overflow-y: auto; scrollbar-width: none;
   background: var(--dock-bg); border-right: 1px solid color-mix(in srgb, var(--am-line) 60%, transparent);
 }
@@ -18,11 +19,11 @@
 .mx-strip > nav { display: flex; flex-direction: column; gap: 6px; width: 100%; }
 .mx-dock .mx-strip nav button {
   position: relative; height: 54px; color: var(--dock-text); border-radius: 10px; padding: 0;
-  font-size: 11px; gap: 4px; line-height: 1.25; flex-direction: column; justify-content: center; margin: 0;
+  font-size: 12px; gap: 4px; line-height: 1.25; flex-direction: column; justify-content: center; margin: 0;
 }
 .mx-dock .mx-strip nav button span { max-width: 100%; }
 .mx-dock .mx-strip nav button svg { stroke-width: 1.75; color: inherit; }
-.mx-dock .mx-strip nav button[aria-current], .mx-dock .mx-strip footer button[aria-current] {
+.mx-dock .mx-strip nav button[aria-current], .mx-dock .mx-strip nav button[aria-expanded=true], .mx-dock .mx-strip footer button[aria-current] {
   background: var(--dock-selected); color: var(--am-accent); font-weight: 620;
 }
 .mx-dock .mx-strip nav button[aria-current] svg { stroke-width: 2.15; }
@@ -38,16 +39,9 @@
   padding: 0 8px; background: var(--am-surface); color: var(--am-fg);
   border-right: 1px solid var(--am-line); overflow-x: hidden; min-width: 0;
 }
-.mx-places[popover] {
-  position: fixed; inset: 74px auto auto 70px; margin: 0; width: min(260px, 74vw);
-  max-height: 74vh; padding-bottom: 12px; border: 1px solid var(--am-line);
-  border-radius: 14px; box-shadow: 0 8px 36px #14294c22;
-}
-.mx-dock .mx-places .d-brand { justify-content: center; gap: 4px; padding: 0; height: 64px; font-size: 16px; }
-.mx-dock .mx-places .d-brand .overview-logo { transform: scale(.61); margin-right: -11px; }
 .mx-dock .mx-places section { margin: 0 0 16px; padding-top: 16px; }
 .mx-dock .mx-places h2 { margin-inline: 7px; }
-.mx-dock .mx-places .d-nav-item { padding: 0 6px; gap: 6px; font-size: 13px; }
+.mx-dock .mx-places .d-nav-item { padding: 0 10px; gap: 9px; font-size: 14px; height: 40px; }
 .mx-dock .mx-places .d-nav-item svg { flex: none; }
 @media (max-height: 660px) {
   .mx-strip { padding: 8px 4px; }
@@ -58,4 +52,17 @@
 @media (prefers-reduced-motion: no-preference) {
   .mx-strip button { transition: background-color .15s, color .15s, transform .15s; }
   .mx-strip button:active { transform: scale(.94); }
+}
+
+.mx-places .d-nav-item small { flex: none; font-variant-numeric: tabular-nums; }
+@container menu (min-width: 122px) {
+  .mx-strip { padding-inline: 9px; }
+  .mx-dock .mx-strip nav button {
+    flex-direction: row;
+    height: 44px;
+    gap: 10px;
+    justify-content: flex-start;
+    padding-inline: 10px;
+    font-size: 14px;
+  }
 }

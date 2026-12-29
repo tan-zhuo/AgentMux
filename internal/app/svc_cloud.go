@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"agentmux/internal/cloudlogin"
+	"agentmux/internal/hosting"
 	"agentmux/internal/memory"
 	"agentmux/internal/plugin"
 
@@ -20,16 +21,18 @@ import (
 // Only the Wails instance on the local desktop may use the OS user's
 // authenticated CLIs. The web registry always has a separate restricted instance.
 type CloudService struct {
-	provision setupOperation
-	hosting   func(launchBinding, DeliveryRepo) launchProvider
-	bossTurn  func(context.Context, pluginBook, string, string, string, string) (string, error)
-	forge     func(deliveryRepoSecret) deliveryForge
-	turn      deliveryTurn
-	core      *Core
-	desktop   bool
-	inspect   func(context.Context, string) (cloudlogin.Status, error)
-	run       func(context.Context, ...string) (string, error)
-	hosted    func(string, string) hostedClient
+	provision       setupOperation
+	hosting         func(launchBinding, DeliveryRepo) launchProvider
+	railwayCheck    func(context.Context, hosting.Client) error
+	railwayDiscover func(context.Context, hosting.Client) ([]hosting.RailwayTarget, error)
+	bossTurn        func(context.Context, pluginBook, string, string, string, string) (string, error)
+	forge           func(deliveryRepoSecret) deliveryForge
+	turn            deliveryTurn
+	core            *Core
+	desktop         bool
+	inspect         func(context.Context, string) (cloudlogin.Status, error)
+	run             func(context.Context, ...string) (string, error)
+	hosted          func(string, string) hostedClient
 }
 
 type hostedClient interface {
@@ -82,6 +85,13 @@ type cloudBinding struct {
 	Account                CloudAccount
 	Project, Identity, Key string
 	BootAttempted          bool
+	ScopeStamp             string `json:",omitempty"`
+}
+
+// Old groups keep their empty generation until the project changes.
+// A -> B -> A must not make previously detached accounts current again.
+func (e cloudBinding) matches(g RoomGroup) bool {
+	return e.Project == g.ProjectID && e.ScopeStamp == g.ScopeStamp
 }
 
 func personal(p string) bool       { return p == "codex" || p == "claude" }
@@ -100,7 +110,7 @@ func (s *CloudService) state(b pluginBook) CloudState {
 	result := CloudState{Revision: b.version(), Desktop: s.desktop, Accounts: []CloudAccount{}}
 	for _, e := range b.Cloud {
 		a := e.Account
-		a.ProjectMismatch = b.room.ProjectID != e.Project || a.AgentID != "" && b.room.ID != "all" && !slices.Contains(b.room.MemberIDs, a.AgentID)
+		a.ProjectMismatch = !e.matches(b.room) || a.AgentID != "" && b.room.ID != "all" && !slices.Contains(b.room.MemberIDs, a.AgentID)
 		result.Accounts = append(result.Accounts, a)
 	}
 	return result
@@ -180,7 +190,7 @@ func (s *CloudService) binding(b pluginBook, in CloudInput, key string) (cloudBi
 		if key != "" || in.Identity == "" {
 			return e, errors.New("check the official CLI account again")
 		}
-	} else if in.Identity != "" || key == "" || len(key) > 4096 || !validToken.MatchString(key) {
+	} else if in.Identity != "" || key == "" || len(key) > 4096 || !validToken.MatchString(key) || b.railway.contains(key) {
 		return e, errors.New("a separate developer key is required")
 	}
 	in.Name = strings.TrimSpace(in.Name)
@@ -194,7 +204,7 @@ func (s *CloudService) binding(b pluginBook, in CloudInput, key string) (cloudBi
 		return e, errors.New("invalid Git branch")
 	}
 	meta := strings.Join([]string{in.Name, in.Repository, in.Branch, in.EnvironmentID}, "\n")
-	if _, secret := memory.Redact(meta); secret || key != "" && strings.Contains(meta, key) {
+	if _, secret := memory.Redact(meta); secret || key != "" && strings.Contains(meta, key) || b.railway.contains(meta) {
 		return e, errors.New("do not put credentials in connection details")
 	}
 	if err := s.checkAgent(b.room, in.AgentID); err != nil {
@@ -206,6 +216,7 @@ func (s *CloudService) binding(b pluginBook, in CloudInput, key string) (cloudBi
 		}
 	}
 	e.Project = b.room.ProjectID
+	e.ScopeStamp = b.room.ScopeStamp
 	e.Account = CloudAccount{ID: uuid.NewString(), Name: in.Name, Provider: in.Provider, AgentID: in.AgentID, Repository: in.Repository, Branch: in.Branch, EnvironmentID: in.EnvironmentID, CheckedAt: time.Now().Unix()}
 	return e, nil
 }
@@ -317,7 +328,7 @@ func (s *CloudService) target(b pluginBook, id string) (*cloudBinding, error) {
 		return nil, err
 	}
 	e := &b.Cloud[n]
-	if e.Project != b.room.ProjectID || s.checkAgent(b.room, e.Account.AgentID) != nil {
+	if !e.matches(b.room) || s.checkAgent(b.room, e.Account.AgentID) != nil {
 		return nil, errCloudScope
 	}
 	return e, nil

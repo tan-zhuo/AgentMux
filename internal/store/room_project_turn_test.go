@@ -159,3 +159,47 @@ func TestProjectTurnInPlace(t *testing.T) {
 		t.Fatal("ordinary chat", err)
 	}
 }
+
+func TestProjectTurnSetupProjectDeleted(t *testing.T) {
+	for _, assistant := range []string{"local", "global"} {
+		t.Run(assistant, func(t *testing.T) {
+			s, in := projectTurnFixture(t)
+			project, err := s.SaveProject(Project{Name: "Engineering"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			in.AccountProject = project.ID
+			in.Room = "engineering"
+			if assistant == "local" {
+				if err := s.SaveRoomPlugins(in.Room, 0, 0, "local assistant"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := s.SaveRoomPlugins(DefaultAssistantID, 0, 0, "global assistant"); err != nil {
+					t.Fatal(err)
+				}
+				in.AssistantRevision = 1
+				in.Revision = 0 // first use would also create the group's settings
+			}
+			// The setup grant's revision and room directory both still match
+			// the model's plan when its project disappears just before commit.
+			if err := s.DeleteProject(project.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.SaveProjectTurn(in); !errors.Is(err, ErrRoomPluginsChanged) {
+				t.Fatalf("accepted plan after project deletion: %v", err)
+			}
+			if rev, _, err := s.RoomDirectory(); err != nil || rev != 0 {
+				t.Fatal("unexpected project group", rev, err)
+			}
+			for room, expected := range map[string]int{in.Room: in.Revision, in.Child: 0} {
+				if rev, _, err := s.RoomPlugins(room); err != nil || rev != expected {
+					t.Fatal("unexpected settings write", room, rev, err)
+				}
+				if rows, err := s.RoomMessages(room, 0); err != nil || len(rows) != 0 {
+					t.Fatal("unexpected messages", room, err)
+				}
+			}
+		})
+	}
+}

@@ -1,10 +1,11 @@
-.rw-intake-message .rw-headshot, .rw-intake-icon {
+.rw-intake-faces, .rw-intake-icon {
   flex: none;
   position: relative;
   width: 36px;
   height: 36px;
 }
-.rw-intake-message .rw-avatar + .rw-avatar {
+.rw-intake-faces:has(.rw-headshot + .rw-headshot) { height: 46px; }
+.rw-intake-faces .rw-headshot + .rw-headshot {
   position: absolute;
   right: 0;
   bottom: 0;

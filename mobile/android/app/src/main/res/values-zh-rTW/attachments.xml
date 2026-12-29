@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="attachment_saved">附件已儲存</string>
+    <string name="attachment_failed">無法儲存附件</string>
+</resources>

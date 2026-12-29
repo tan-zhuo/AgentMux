@@ -20,6 +20,7 @@ export interface WorkflowStep extends Assignment {
 
 export interface WorkflowTemplate extends WorkflowSpec {
   id: string
+  roomId?: string
   steps: WorkflowStep[]
 }
 
@@ -299,7 +300,7 @@ export function canvasPosition(position?: WorkflowStep['position']) {
 export function normalizeTemplate(flow: WorkflowTemplate): WorkflowTemplate {
   const { id, name, rules, clarify, steps } = flow
   return {
-    id, name: name.trim(), rules: rules.trim(), clarify: !!clarify,
+    id, ...(flow.roomId && { roomId: flow.roomId }), name: name.trim(), rules: rules.trim(), clarify: !!clarify,
     maxQuestions: questionLimit(flow), maxRepairs: hasRoutes(steps) ? flow.maxRepairs : 0,
     steps: steps.map(step => ({
       ...step, name: step.name.trim(), role: step.role.trim(), instruction: step.instruction.trim(),
@@ -364,6 +365,41 @@ const labels = {
   guidance: ['所有步骤都将收到这些规范', '所有步驟都會收到這些規範', 'すべてのステップに渡されます', 'Shared with every step'],
   save: ['保存模板', '儲存範本', 'テンプレート保存', 'Save template'],
   saved: ['共享模板已保存', '共享範本已儲存', '共有テンプレートを保存しました', 'Shared template saved'],
+  local: ['本群模板', '本群組範本', 'このグループのテンプレート', 'Group templates'],
+  localSaved: ['已保存到本群', '已儲存到本群組', 'このグループに保存しました', 'Saved to this group'],
+  localOnly: ['仅本群', '僅本群組', 'このグループのみ', 'This group'],
+  availableToAll: ['所有群共享', '所有群組共享', '全グループで共有', 'All groups'],
+  destination: ['保存到', '儲存到', '保存先', 'Save to'],
+  copyDestination: ['副本保存到', '副本儲存到', 'コピー先', 'Save copy to'],
+  suffix: ['副本', '副本', 'コピー', 'Copy'],
+  localNote: [
+    '保存本群的分工、连线和协作规范。任务目标和 Git 选项仅本次生效。',
+    '儲存本群組的分工、連線和協作規範。任務目標和 Git 選項僅本次生效。',
+    '担当、接続、ルールをこのグループに保存します。目標と Git 設定は今回だけ適用されます。',
+    'Save assignments, links and rules for this group. The goal and Git options apply only to this run.',
+  ],
+  groupDefault: ['本群默认流程', '本群組預設流程', 'このグループの既定フロー', 'Group default workflow'],
+  defaultTag: ['群默认', '群組預設', '既定', 'Default'],
+  defaultNone: ['不指定', '不指定', '指定なし', 'No default'],
+  defaultUpdated: ['本群默认流程已更新', '本群組預設流程已更新', '既定のフローを更新しました', 'Group default updated'],
+  defaultCleared: ['已取消本群默认流程', '已取消本群組預設流程', '既定のフローを解除しました', 'Group default cleared'],
+  catalogError: ['模板库数据不完整，请检查服务端版本。', '範本庫資料不完整，請檢查伺服器版本。', 'テンプレート一覧が不完全です。サーバーのバージョンを確認してください。', 'Incomplete workflow catalog. Check your server version.'],
+  missingTemplate: [
+    '此流程已失效或不属于本群，请重新选择模板。',
+    '此流程已失效或不屬於本群組，請重新選擇範本。',
+    'このフローは削除されたか、このグループで使えません。選び直してください。',
+    'This workflow is no longer available in this group. Select another template.',
+  ],
+  editShared: ['更新所有群的共享模板？', '更新所有群組的共享範本？', '全グループの共有テンプレートを更新しますか？', 'Update this template for all groups?'],
+  editSharedNote: [
+    '更新会影响所有使用它的群。若只想修改本群流程，请取消并在流程设置中另存副本。',
+    '更新會影響所有使用它的群組。如只需修改本群組流程，請取消並在流程設定中另存副本。',
+    'このテンプレートを使う全グループに影響します。このグループだけに保存するには、キャンセルして設定からコピーを保存してください。',
+    'Changes apply to every group using this template. To keep changes in this group, cancel and save a copy from workflow settings.',
+  ],
+  removeLocal: ['删除本群模板？', '刪除本群組範本？', 'このグループのテンプレートを削除しますか？', 'Delete this group template?'],
+  removeShared: ['所有群都将无法再使用此模板。', '所有群組都將無法再使用此範本。', 'どのグループでも使えなくなります。', 'No group will be able to use this template.'],
+  removeDefault: ['将同时清除 {n} 个群的默认流程。', '將同時清除 {n} 個群組的預設流程。', '{n} グループの既定のフローも解除されます。', 'Group defaults to be cleared · {n}'],
   partialSave: [
     '服务端未完整保存流程设置，请更新服务端后重新保存。',
     '伺服器未完整儲存流程設定，請更新伺服器後重新儲存。',
@@ -372,9 +408,10 @@ const labels = {
   ],
   copy: ['另存为', '另存新檔', '別名で保存', 'Save as new'],
   remove: ['删除共享模板？', '刪除共享範本？', '共有テンプレートを削除しますか？', 'Delete shared template?'],
-  changed: ['共享模板已变更，请先复制自己的修改，再重新打开工作流。', '共享範本已變更，請先複製自己的修改，再重新開啟工作流程。', '共有テンプレートが変更されました。編集内容をコピーしてから開き直してください。', 'Shared templates changed. Copy your edits before reopening the workflow.'],
+  changed: ['模板或群信息已变更，请先保留自己的修改，再重新打开工作流。', '範本或群組資訊已變更，請先保留自己的修改，再重新開啟工作流程。', 'テンプレートまたはグループが変更されました。編集内容を控えて開き直してください。', 'Templates or group details changed. Keep a copy of your edits and reopen the workflow.'],
   duplicate: ['已有同名模板，请修改流程名称。', '已有同名範本，請修改流程名稱。', '同名のテンプレートがあります。名前を変更してください。', 'Choose a unique workflow name.'],
-  full: ['已达 32 个共享模板上限。', '已達 32 個共享範本上限。', '共有テンプレートは最大 32 件です。', 'The limit is 32 shared templates.'],
+  full: ['该范围已达 32 个模板上限。', '該範圍已達 32 個範本上限。', 'この範囲のテンプレートは最大 32 件です。', 'This scope has reached its limit of 32 templates.'],
+  catalogFull: ['模板库已达 256 个模板上限。', '範本庫已達 256 個範本上限。', 'ライブラリは最大 256 件です。', 'The library has reached its limit of 256 templates.'],
   sharing: [
     '模板向当前服务端用户共享流程规范、分工和已选员工。目标和 Git 设置只用于本次执行。',
     '範本向目前伺服器使用者共享流程規範、分工和已選員工。目標和 Git 設定只用於本次執行。',

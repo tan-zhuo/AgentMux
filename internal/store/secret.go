@@ -82,6 +82,7 @@ var protectedColumns = []struct{ table, columns, secondKey string }{
 	{"room_directory", "payload", ""},
 	{"room_plugins", "payload", ""},
 	{"room_messages", "body sticker reactions", ""},
+	{"room_file_chunks", "data", "number"},
 	{"room_artwork", "image", ""},
 	{"team_runs", "goal payload room_reply", ""},
 	{"room_workflows", "payload", ""},

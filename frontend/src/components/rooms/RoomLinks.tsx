@@ -1,5 +1,8 @@
 import { Pin, Plus, Search, X } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
+import { useSearchText } from '../searchText'
+import { useAppStore } from '../../store/useAppStore'
+import { SelfAvatar } from './SelfProfile'
 import { stickerTitle } from '../../lib/expressions'
 import { useFmt, useT } from '../../store/useI18n'
 import { useMessageLabels } from './messageLabels'
@@ -7,22 +10,22 @@ import { GroupBadge } from './GroupBadge'
 import type { Channels } from './useChannels'
 import type { ChatSession } from './chatSession'
 
-type Filter = 'all' | 'groups' | 'contacts' | 'pinned'
-const filters: Filter[] = ['all', 'groups', 'contacts', 'pinned']
+const filters = ['all','pinned'] as const
 
-export function RoomLinks({ channels, open, drafts, members, create }: {
+export function RoomLinks({ channels, open, drafts, mobile, create }: {
   channels: Channels
   open: () => void
   drafts?: Map<string, ChatSession>
-  members?: (query: string) => ReactNode
+  mobile?: boolean
   create?: () => void
 }) {
   const t = useT()
   const tx = useMessageLabels()
   const fmt = useFmt()
+  const st = useSearchText()
   const { directory, previews, pins, pin } = channels
   const [query, search] = useState('')
-  const [filter, select] = useState<Filter>('all')
+  const [filter, select] = useState<typeof filters[number]>('all')
   const profiles = new Map(directory.profiles.map(p => [p.agentId, p]))
   const groups = [{ id: 'all', name: t('room.all'), topic: t('room.topic'), memberIds: [] }, ...directory.groups]
     .filter(g => filter !== 'pinned' || pins.includes(g.id))
@@ -31,6 +34,13 @@ export function RoomLinks({ channels, open, drafts, members, create }: {
       (previews.get(b.id)?.at ?? 0) - (previews.get(a.id)?.at ?? 0))
   const today = fmt.date(Date.now() / 1000)
   return <section className="rw-links">
+    {mobile && <header className="mx-mobile-heading">
+      <SelfAvatar size={32}/>
+      <h1>{tx('rooms')}</h1>
+      <button className="mx-global" data-global-search aria-label={st('search')}
+        onClick={() => useAppStore.getState().setPaletteOpen(true)}><Search size={21}/></button>
+      {create && <button className="mx-add" aria-label={t('room.create')} onClick={create}><Plus size={23}/></button>}
+    </header>}
     <div className="mx-search-row">
       <label className="mx-search">
         <Search size={16}/>
@@ -40,23 +50,25 @@ export function RoomLinks({ channels, open, drafts, members, create }: {
           }}/>
         {query && <button type="button" aria-label={t('overview.clear')} onClick={() => search('')}><X size={15}/></button>}
       </label>
-      {create && <button className="mx-add" aria-label={t('room.create')} title={t('room.create')} onClick={create}><Plus size={19}/></button>}
+      {!mobile && create && <button className="mx-add" aria-label={t('room.create')} title={t('room.create')} onClick={create}><Plus size={19}/></button>}
     </div>
     <div className="mx-filters">
-      {filters.filter(key => key !== 'contacts' || members).map(key =>
+      {filters.map(key =>
         <button key={key} aria-pressed={filter === key} onClick={() => select(key)}>{tx(key)}</button>)}
     </div>
     <div className="mx-channels">
-      {filter !== 'contacts' && groups.map(group => {
+      {groups.map(group => {
         const latest = previews.get(group.id)
         const sender = latest?.agentId ? profiles.get(latest.agentId)?.nickname || latest.name : latest?.name || t('room.me')
-        const draft = channels.id !== group.id && drafts?.get(group.id)?.draft().text.trim()
-        const summary = draft || (latest ? [sender, latest.sticker ? '[' + stickerTitle(latest.sticker, t) + ']' : latest.text].filter(Boolean).join(' · ') :
+        const pending = !mobile && channels.id === group.id ? undefined : drafts?.get(group.id)?.draft()
+        const draft = pending?.text.trim() || pending?.files?.[0]?.name
+        const preview = latest?.text?.replace(/\x60{3,}[\s\S]*/u,'['+tx('code')+']')
+        const summary = draft || (latest ? [sender, latest.sticker ? '[' + stickerTitle(latest.sticker, t) + ']' : preview || latest.attachments?.[0]?.name].filter(Boolean).join(' · ') :
           group.topic || t('room.members') + ' · ' + group.memberIds.length)
         const stamp = latest && latest.at / 1000
         const pinned = pins.includes(group.id)
         return <div key={group.id} className="mx-channel-row">
-          <button className="d-nav-item rw-channel" aria-pressed={channels.id === group.id}
+          <button className="d-nav-item rw-channel" aria-pressed={mobile ? undefined : channels.id === group.id}
             title={group.name} onClick={() => { channels.pick(group.id); open() }}>
             <GroupBadge id={group.id} name={group.name}/>
             <span className="rw-channel-info">
@@ -78,8 +90,7 @@ export function RoomLinks({ channels, open, drafts, members, create }: {
             <Pin size={15}/></button>
         </div>
       })}
-      {!groups.length && (filter === 'pinned' || filter === 'groups') && <p className="rw-note">{t('room.noMatch')}</p>}
-      {(filter === 'all' || filter === 'contacts') && members?.(query.trim())}
+      {!groups.length && <p className="rw-note">{tx(filter === 'pinned' && !query.trim() ? 'noPinned' : 'noGroups')}</p>}
     </div>
   </section>
 }

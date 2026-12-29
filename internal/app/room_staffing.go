@@ -202,7 +202,7 @@ func (o *OrchService) RoomStaffing(room string) (Staffing, error) {
 	for _, binding := range book.Cloud {
 		a := binding.Account
 		local, exists := locals[a.AgentID]
-		if binding.Project != g.ProjectID || a.AgentID != "" && !exists {
+		if !binding.matches(g) || a.AgentID != "" && !exists {
 			continue
 		}
 		c, _, err := cloudCandidate(g, a, local)

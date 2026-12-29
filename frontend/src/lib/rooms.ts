@@ -1,6 +1,7 @@
 import type { LibraryFile } from './libraryFiles'
+import { codeSpans } from './chatCode.ts'
 import { employeeCode } from './staff.ts'
-import type { ITRole } from './itRoles'
+import { itRoles, type ITRole } from './itRoles.ts'
 import type { Task } from './overview'
 import type { Assignment } from './team'
 
@@ -96,7 +97,9 @@ export interface RoomDirectory {
   departments: RoomDepartment[]
 }
 export interface RoomReaction { stage?: number; agentId?: string; attempt?: number; emoji: string }
+export interface RoomAttachment { id: string; name: string; size: number; mime: string }
 export interface RoomMessage {
+  attachments?: RoomAttachment[]
   assistant?: { setupRoom?:string; setupId?:string; id:string; name:string; role:import('./itRoles').ITRole|'assistant'; avatar?:string; joined?:string[]; joinedIds?:string[] }
   sticker?: string
   reactions?: RoomReaction[]
@@ -148,6 +151,13 @@ export function projectDocumentVersions(person: Person): Record<string, number> 
   return Object.fromEntries(person.knowledge.filter(d => d.projectId).map(d => [d.id, d.version ?? 0]))
 }
 
+export function workflowBindings(group?: RoomGroup) {
+  return Object.fromEntries(itRoles.flatMap(role => {
+    const ids = group?.roles?.[role]
+    return ids?.length ? [[role, ids.length === 1 ? ids[0] : '']] : []
+  }))
+}
+
 export function participants(tasks: Task[], directory: RoomDirectory, roomId: string): Person[] {
   const group = directory.groups.find(g => g.id === roomId)
   const ids = new Set(group?.memberIds)
@@ -195,7 +205,12 @@ export function matchesMention(people: Person[], query: string) {
 export function parseMentions(text: string, people: Person[]) {
   const ids = new Set<string>()
   const unresolved: string[] = []
-  const body = text.replace(/(^|\s)[@＠]([^\s，。！？、,!?;]*)/gu, (_, space: string, token: string) => {
+  const code = codeSpans(text)
+  let span = 0
+  const body = text.replace(/(^|\s)[@＠]([^\s\x60，。！？、,!?;]*)/gu, (match, space: string, token: string, offset: number) => {
+    const at = offset + space.length
+    while (span < code.length && at >= code[span].end) span++
+    if (span < code.length && at >= code[span].start) return match
     const candidates = /^#[0-9]+$/.test(token) ? people.filter(p => p.agent.employeeNo === Number(token.slice(1))) :
       token ? people.filter(p => (leader.test(token) && p.leads)
       || p.name.toLowerCase() === token.toLowerCase()) : []

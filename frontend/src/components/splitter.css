@@ -1,0 +1,33 @@
+.am-splitter {
+  position: relative;
+  z-index: 10;
+  flex: none;
+  width: 4px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+  color: var(--am-line);
+}
+/* Keep overlay hit targets inside their pane to avoid horizontal scrolling. */
+.am-splitter[data-edge] { position: absolute; inset-block: 0; width: 7px; }
+.am-splitter[data-edge=left] { left: 0; }
+.am-splitter[data-edge=right] { right: 0; }
+.am-splitter:not([data-edge])::before { content: ''; position: absolute; inset: 0 -3px; }
+.am-splitter::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 50%;
+  width: 1px;
+  background: currentColor;
+  transform: translateX(-50%);
+  transition: background-color .12s, width .12s;
+}
+.am-splitter[data-edge=left]::after { left: 1px; }
+.am-splitter[data-edge=right]::after { left: calc(100% - 1px); }
+.am-splitter[data-edge]::after { width: 3px; height: 32px; border-radius: 4px; margin: auto; }
+.am-splitter:is(:hover,:focus-visible,[data-dragging])::after {
+  background: var(--am-accent);
+  width: 2px;
+  height: 100%;
+}

@@ -56,6 +56,8 @@ type Memory struct {
 // MemoryFilter narrows a listing. Zero values mean "no constraint", so the
 // empty filter lists everything.
 type MemoryFilter struct {
+	ID        string   `json:"id"`
+	Visible   bool     `json:"visible"` // Require a live project or active employee for scoped rows.
 	Kinds     []string `json:"kinds"`
 	Scope     string   `json:"scope"`
 	ProjectID string   `json:"projectId"`

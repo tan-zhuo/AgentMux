@@ -101,6 +101,7 @@ type setupGrant struct {
 	AccountID     string        `json:",omitempty"`
 	Origin        string        `json:",omitempty"`
 	OriginProject string        `json:",omitempty"`
+	OriginStamp   string        `json:",omitempty"`
 	Preview       *hosting.Info `json:",omitempty"`
 	Project       string
 	Keys          SetupKeys
@@ -151,12 +152,14 @@ func (s *CloudService) setupState(b pluginBook) *SetupState {
 	if v.Status == "running" && !s.core.setups.live(b.room.ID, v.ID) {
 		v.Status = "paused"
 		v.Error = "服务中断，未自动重放。请核对后继续。"
-		if v.Auto && b.account.Scope.ID != f.AccountID {
-			v.Error = errAutoAccount.Error()
-		}
 		if f.Pending {
 			v.Status = "unknown"
 			v.Error = errSetupPending.Error()
+		}
+	}
+	if v.Auto && v.Status == "paused" {
+		if _, err := s.setupOrigin(b); err != nil || b.account.Scope.ID != f.AccountID {
+			v.Error = errAutoAccount.Error()
 		}
 	}
 	if v.Status == "armed" && time.Now().UnixMilli() >= v.Expires {
@@ -294,6 +297,56 @@ func (s *CloudService) SetupForget(room string, revision int64, id string) (Laun
 	return s.saveSetup(&b)
 }
 func (s *CloudService) SetupPause(room, id string) error { return s.core.setups.pause(room, id) }
+
+// A projected child can finish only the plan approved by its original
+// group. It gets no new-project permission from the parent's scope.
+func (s *CloudService) setupOrigin(b pluginBook) (pluginBook, error) {
+	f := b.Factory
+	source := b
+	if f.Origin != "" {
+		var err error
+		source, err = NewOrchService(s.core).readBook(f.Origin, true)
+		if err != nil || source.directory != b.directory || source.account.revision != b.account.revision ||
+			f.Origin == b.room.ID || f.State.RoomID != b.room.ID ||
+			source.room.ProjectID != f.OriginProject || source.room.ScopeStamp != f.OriginStamp {
+			return pluginBook{}, errAutoAccount
+		}
+	}
+	if source.autoForRoom() == nil {
+		return pluginBook{}, errAutoAccount
+	}
+	return source, nil
+}
+
+// An explicit resume can pick up a replacement account only if the new
+// grant still authorizes the same source and exact resource destinations.
+func (s *CloudService) setupKeys(b pluginBook, resume bool) (SetupKeys, error) {
+	f := b.Factory
+	check := b
+	if f.State.Auto {
+		source, err := s.setupOrigin(b)
+		if err != nil || !resume && b.account.Scope.ID != f.AccountID {
+			return SetupKeys{}, errAutoAccount
+		}
+		// A default AI grant restricted to the parent is deliberately
+		// inactive in the child. Check the initiating assistant without
+		// granting the child any access to its model or chat context.
+		if f.Origin != "" && b.Boss != nil && b.Boss.SourceID == defaultSource {
+			if source.Boss == nil || source.Boss.SourceID != defaultSource || b.Boss.GrantID == "" || source.Boss.GrantID != b.Boss.GrantID {
+				return SetupKeys{}, errSetupScope
+			}
+			check = source
+		}
+	}
+	if bot, err := s.bossState(check); err != nil || !bot.Enabled {
+		return SetupKeys{}, errSetupScope
+	}
+	if f.State.Auto {
+		return b.account.resolve(f.State.Spec)
+	}
+	return f.Keys, nil
+}
+
 func (s *CloudService) SetupResume(room string, revision int64, id string) (LaunchState, error) {
 	b, release, err := s.edit(room, revision)
 	if err != nil {
@@ -304,14 +357,11 @@ func (s *CloudService) SetupResume(room string, revision int64, id string) (Laun
 	if st == nil || st.ID != id || !slices.Contains([]string{"paused", "unknown"}, st.Status) || b.Repo != nil && b.Repo.Project == b.room.ProjectID {
 		return LaunchState{}, errSetupScope
 	}
-	if bot, e := s.bossState(b); e != nil || !bot.Enabled {
-		return LaunchState{}, errSetupScope
+	if _, err := s.setupKeys(b, true); err != nil {
+		return LaunchState{}, err
 	}
 	f := b.Factory
 	if f.State.Auto {
-		if _, err := b.account.resolve(f.State.Spec); err != nil {
-			return LaunchState{}, err
-		}
 		f.AccountID = b.account.Scope.ID
 	}
 	f.State.Status, f.State.Error = "running", ""

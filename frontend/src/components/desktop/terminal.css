@@ -3,10 +3,11 @@
 .dterm-workspace {
   container: terminal / inline-size;
   min-height: 0;
-  --terminal-inset: var(--d-pad);
-  --terminal-bar: 50px;
+  --terminal-inset: clamp(10px, 1vw, 16px);
+  --terminal-bar: 42px;
 }
 
+.d-work-header { --d-header:58px; }
 .dterm-bar {
   height: var(--terminal-bar);
   color: var(--d-light);
@@ -73,7 +74,7 @@
 /* FitAddon reads the computed dimensions of .xterm's parent, including its
    padding. Put the inset one level farther out so it never costs a row. */
 .dterm-workspace [data-terminal] > .am-term { padding: 4px 8px; }
-.dterm-workspace [data-terminal='single'] > .am-term { padding: 22px var(--terminal-inset) 8px; }
+.dterm-workspace [data-terminal='single'] > .am-term { padding: 10px var(--terminal-inset) 8px; }
 /* xterm otherwise paints a black rectangle inside the default dark inset. */
 [data-theme='macos-dark'] .am-term .xterm-scrollable-element {
   background-color: transparent !important;
@@ -234,7 +235,6 @@
 }
 @media (max-height: 720px) {
   .dterm-panel-bar { height: 48px; }
-  .dterm-workspace { --terminal-bar: 42px; }
   .dterm-detail { --session-inset: 16px; }
   .dterm-workspace [data-terminal='single'] > .am-term { padding-block: 10px 6px; }
 }
@@ -274,6 +274,35 @@
   background: var(--color-ink-950);
 }
 .am-term-view { min-height: 0; flex: 1; overflow: hidden; }
+/* Isolate grid shaping from the application typography. The renderer sets
+   per-cell spacing for double-width glyphs, selection and cursor geometry. */
+.am-term-view, .tt-example {
+  font-kerning:none; font-variant-ligatures:none;
+  font-feature-settings:"kern" 0, "liga" 0, "calt" 0;
+  text-rendering:auto; -webkit-text-size-adjust:100%; text-size-adjust:100%;
+}
+.tt-panel {
+  position:fixed; inset:auto; margin:0; padding:0; width:min(322px,calc(100vw - 12px)); max-height:calc(100dvh - 12px);
+  border:1px solid var(--am-line); border-radius:13px; background:var(--am-surface);
+  color:var(--am-fg); font-size:13px; box-shadow:0 12px 38px #08163635;
+}
+.tt-panel::backdrop { background:transparent; }
+.tt-panel > div { padding:12px 15px; }
+.tt-panel header,.tt-panel footer,.tt-row,.tt-panel button { display:flex; align-items:center; gap:5px; }
+.tt-panel button,.tt-panel select { min-height:32px; border-radius:7px; padding:4px 8px; background:var(--am-field); color:var(--am-text); }
+.tt-panel button:hover,.tt-panel button[aria-pressed=true] { background:var(--am-tint); color:var(--am-accent); }
+.tt-panel header,.tt-panel footer { justify-content:space-between; }
+.tt-panel header strong { font-size:15px; }
+.tt-panel :is(header,footer) button { background:none; color:var(--am-muted); }
+.tt-row { margin:10px 0; font-weight:500; }
+.tt-row > span { margin-right:auto; }
+.tt-row output { width:50px; text-align:center; font-variant-numeric:tabular-nums; }
+.tt-row select { min-width:0; max-width:64%; }
+.tt-panel footer { color:var(--am-muted); padding-top:8px; border-top:1px solid var(--am-line); }
+.tt-panel small { font-size:12px; }
+.tt-example { padding:10px 12px; border-radius:7px; background:var(--color-ink-950); color:var(--am-fg); margin-block:8px 14px; overflow:hidden; white-space:nowrap; }
+.tt-example div:last-child { color:var(--am-accent); }
+@media (pointer:coarse) { .tt-panel button,.tt-panel select { min-height:40px; } }
 .am-term-find, .am-term-state {
   display: flex;
   flex: none;

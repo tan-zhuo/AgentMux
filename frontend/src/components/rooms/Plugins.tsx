@@ -6,13 +6,14 @@ import { useEffect, useState } from 'react'
 import { errText } from '../../lib/api'
 import { copyText } from '../../lib/clipboard'
 import { itRoles, rolePreset, type ITRole } from '../../lib/itRoles'
-import { plugins, type PluginConnection, type PluginPreset, type PluginState, type PluginTool } from '../../lib/plugins'
+import { createConnection, plugins, type PluginConnection, type PluginPreset, type PluginState, type PluginTool } from '../../lib/plugins'
 import type { Person, RoomGroup } from '../../lib/rooms'
 import { employeeCode } from '../../lib/staff'
 import { confirmAction } from '../../store/useConfirm'
 import { useFmt, useI18n, useT } from '../../store/useI18n'
 import { BrandIcon } from '../BrandIcon'
 import { Avatar } from './RoomParts'
+import { useIntegrationText } from './integrationText'
 import { usePluginText } from './pluginText'
 import { useProjectText } from './projectTeamText'
 import './plugins.css'
@@ -29,13 +30,6 @@ interface Selection {
   mode: 'edit' | 'run'
 }
 type FormProps = Context & Selection & { revision: number }
-
-function createConnection(p: PluginPreset): PluginConnection {
-  return {
-    id: '', kind: p.kind, name: p.name, endpoint: p.endpoint, model: p.model ?? '',
-    tools: [], roles: p.roles ?? [], hasKey: false, enabled: true,
-  }
-}
 
 function authorized(group: RoomGroup, people: Person[], roles: ITRole[]) {
   const ids = new Set(roles.flatMap(role => group.roles?.[role] ?? []))
@@ -120,7 +114,7 @@ function toolLabel(name: string, ai: boolean, tx: ReturnType<typeof usePluginTex
   return ai && (name === 'summarize' || name === 'translate' || name === 'review') ? tx(name) + ' · ' + name : name
 }
 
-function Editor({ group, people, revision, preset, connection, busy, wait, done }: FormProps & {
+export function PluginEditor({ group, people, revision, preset, connection, busy, wait, done }: FormProps & {
   done: (data: PluginState, notice: 'saved'|'deleted') => void
 }) {
   const t = useT()
@@ -131,6 +125,9 @@ function Editor({ group, people, revision, preset, connection, busy, wait, done 
   const [discovered, setDiscovered] = useState<PluginTool[]>()
   const [error, warn] = useState('')
   const ai = preset.protocol === 'ai'
+  const it = useIntegrationText()
+  const rest = preset.protocol === 'rest'
+  const gateway = preset.kind === 'penpot' || preset.kind === 'framer'
   const newEndpoint = connection.hasKey && draft.endpoint !== connection.endpoint
   const required = newEndpoint || (preset.needsKey && !connection.hasKey)
   const invalidModel = ai && !/^[A-Za-z0-9._:-]{1,120}$/.test(draft.model)
@@ -166,6 +163,8 @@ function Editor({ group, people, revision, preset, connection, busy, wait, done 
     } finally { wait(false) }
   }
   return <>
+    {rest && <p className="rw-note">{it(preset.kind === 'figma' ? 'authFigma' : preset.kind === 'v0' ? 'authV0' : preset.kind === 'replicate' ? 'authReplicate' : 'authHub')}</p>}
+    {gateway && <p className="pl-risk">{it('gatewayHelp')}</p>}
     {connection.id && !connection.enabled && <p className="rw-note">{tx('project')}</p>}
     <section className="pl-fields">
       <label>{tx('name')}<input className="pl-name" maxLength={64} value={draft.name} onChange={e => patch({name:e.target.value})}/></label>
@@ -173,10 +172,10 @@ function Editor({ group, people, revision, preset, connection, busy, wait, done 
         aria-invalid={invalidModel} onChange={e => patch({model:e.target.value}, true)}/></label>}
       {invalidModel && <p className="pl-wide pl-risk">{tx('badModel')}</p>}
       <label className={ai ? 'pl-wide' : ''}>{tx('endpoint')}
-        <input className="pl-endpoint" type="url" placeholder="https://" spellCheck={false} autoComplete="off" readOnly={preset.kind!=='mcp'}
+        <input className="pl-endpoint" type="url" placeholder="https://" spellCheck={false} autoComplete="off" readOnly={!!preset.endpoint}
           value={draft.endpoint} onChange={e => { setSecret(''); patch({endpoint:e.target.value},true) }}/>
       </label>
-      {preset.kind==='mcp' && <p className="pl-wide rw-note">{tx('https')}</p>}
+      {!preset.endpoint && <p className="pl-wide rw-note">{tx('https')}</p>}
       <label className="pl-wide"><span><KeyRound size={14}/>{tx('key')}</span>
         <input className="pl-key" type="password" value={secret} autoComplete="new-password" spellCheck={false} maxLength={4096}
           placeholder={tx(required ? 'required' : connection.hasKey ? 'keep' : 'optional')}
@@ -201,17 +200,20 @@ function Editor({ group, people, revision, preset, connection, busy, wait, done 
         <h3>{tx('tools')} <small>{draft.tools.length} / 64</small></h3>
         <button className="rw-btn pl-probe" disabled={!valid} onClick={() => void apply('probe')}><Wrench/>{tx('probe')}</button>
       </div>
-      <p className="rw-note">{tx(ai ? 'probeAI' : 'probeHelp')}</p>
-      {!ai && <p className="pl-risk">{tx('write')}</p>}
+      <p className="rw-note">{rest ? it('probe') : tx(ai ? 'probeAI' : 'probeHelp')}</p>
+      {preset.protocol === 'mcp' && <p className="pl-risk">{tx('write')}</p>}
+      {rest && (preset.kind==='v0'||preset.kind==='replicate') && <p className="pl-risk">{it('cost')}</p>}
       {discovered && !names.length && <p role="status">{tx('noTools')}</p>}
       {!!names.length && <div className="pl-tools">{names.map((name,i) => {
         const tool = discovered?.[i]
+        const paid = rest && name.startsWith('generate_')
+        const readOnly = rest ? !paid : tool?.readOnly
         const selected = draft.tools.includes(name)
         return <div key={name}><label>
           <input type="checkbox" className="pl-tool" data-tool={name} checked={selected}
             disabled={!selected && draft.tools.length>=64} onChange={() => patch({tools:toggle(draft.tools,name)})}/>
           <strong>{toolLabel(name,ai,tx)}</strong>
-          {!ai && <small className={tool?.readOnly ? '' : 'pl-risk'}>{tx(tool?.readOnly ? 'readOnly' : 'mayWrite')}</small>}
+          {!ai && <small className={readOnly ? '' : 'pl-risk'}>{paid ? it('billable') : tx(readOnly ? 'readOnly' : 'mayWrite')}</small>}
         </label>
         {tool && <ToolInfo tool={tool}/>}</div>
       })}</div>}
@@ -276,6 +278,17 @@ function argumentSample(tool: PluginTool | undefined) {
   })), null, 2)
 }
 
+// Only first-party REST adapters have fixed fields. A remote MCP catalog
+// cannot inject field labels, sample prompts or default arguments here.
+const restHints = { fileKey:'…figma.com/design/<fileKey>/…', nodeId:'12:34', model:'owner/model', dataset:'owner/dataset',
+  predictionId:'', chatId:'', prompt:'' }
+type RestField = keyof typeof restHints
+const restFields = new Map<string, RestField[]>([
+  ['file_outline',['fileKey']], ['node_outline',['fileKey','nodeId']], ['list_projects',[]], ['chat_status',['chatId']],
+  ['generate_prototype',['prompt']], ['model_info',['model']], ['dataset_info',['dataset']],
+  ['prediction_status',['predictionId']], ['generate_prediction',['model','prompt']],
+])
+
 function Runner({ group, people, preset, revision, connection, busy, wait, insert, refresh }: FormProps & {
   insert: (text: string) => void; refresh: () => Promise<void>
 }) {
@@ -287,14 +300,22 @@ function Runner({ group, people, preset, revision, connection, busy, wait, inser
   const [id, setId] = useState(members[0]?.id)
   const [tool, setTool] = useState(connection.tools[0])
   const [text, setText] = useState(ai ? '' : '{}')
+  const [advanced, toggleJSON] = useState(false)
   const [language, setLanguage] = useState('')
   const [output, show] = useState<string>()
   const [tools, setTools] = useState<PluginTool[]>()
   const [error, warn] = useState('')
+  const it = useIntegrationText()
+  const paid = preset.protocol==='rest' && tool?.startsWith('generate_')
   const agent = members.find(p => p.id === id)
   const translate = ai && tool==='translate'
   const args = ai ? JSON.stringify(translate ? {text, language:language.trim()} : {text}) : text
   const issue = argumentError(args)
+  const fields = preset.protocol==='rest' ? restFields.get(tool) : undefined
+  const values: Record<string,string> = fields && !issue ? JSON.parse(text) : {}
+  const mismatch = fields && Object.keys(values).some(key=>!fields.includes(key as RestField)||typeof values[key]!=='string')
+  const incomplete = fields?.some(key=>!values[key]?.trim() || (key==='prompt' && [...values[key]].length>4000))
+  const form = !!fields && !advanced && !issue && !mismatch
   const spec = tools?.find(item => item.name===tool)
   const sample = argumentSample(spec)
   function label(p:Person) {
@@ -312,13 +333,13 @@ function Runner({ group, people, preset, revision, connection, busy, wait, inser
     if (!agent || !await confirmAction({
       title: tx('run') + ' · ' + tool,
       message:[connection.name,connection.model,connection.endpoint].filter(Boolean).join(' · '),
-      points:[group.name + ' · ' + label(agent), tx('fee'), ...(!ai ? [tx('write')] : []), args],
-      confirmLabel:tx('approve'), tone:'warning',
+      points:[group.name + ' · ' + label(agent), tx('fee'), ...(paid ? [it('cost')] : preset.protocol==='mcp' ? [tx('write')] : []), args],
+      confirmLabel:paid ? it('approve') : tx('approve'), tone:'warning',
     })) return
     wait(true)
     show(undefined)
     warn('')
-    try { show(await plugins.run(group.id, revision, connection.id, agent.id, tool, args)) }
+    try { show(await (paid ? plugins.generate : plugins.run)(group.id, revision, connection.id, agent.id, tool, args)) }
     catch(e) { warn(errText(e) + ' ' + tx('check')) }
     finally { await refresh(); wait(false) }
   }
@@ -343,15 +364,17 @@ function Runner({ group, people, preset, revision, connection, busy, wait, inser
         <label>{tx('method')}<select className="pl-method" value={tool} onChange={e => {
           setTool(e.target.value)
           if (!ai) setText('{}')
+          toggleJSON(false)
         }}>
           {connection.tools.map(name => <option key={name} value={name}>{toolLabel(name,ai,tx)}</option>)}
         </select></label>
       </div>
       {!ai && <div className="pl-schema">
-        <p className="pl-risk">{tx('write')}</p>
+        {paid && <p className="pl-risk">{it('cost')}</p>}
+        {preset.protocol==='mcp' && <p className="pl-risk">{tx('write')}</p>}
         <button className="rw-link pl-inspect" onClick={() => void inspect()}><RefreshCw size={14}/>{tx('probe')}</button>
         {spec ? <ToolInfo tool={spec}/> : tools && <p role="status">{tx('noTools')}</p>}
-        {sample && (!text.trim() || text.trim()==='{}') &&
+        {!form && sample && (!text.trim() || text.trim()==='{}') &&
           <button className="rw-link pl-sample" onClick={() => { setText(sample); show(undefined); warn('') }}>{tx('sample')}</button>}
         {sample && text===sample && <p className="pl-risk">{tx('checkSample')}</p>}
       </div>}
@@ -359,16 +382,28 @@ function Runner({ group, people, preset, revision, connection, busy, wait, inser
       <div className="pl-fields">
         {translate && <label className="pl-wide">{tx('language')}
           <input className="pl-language" maxLength={64} value={language} onChange={e => setLanguage(e.target.value)}/></label>}
-        <label className="pl-wide">{tx(ai ? 'text' : 'args')}
+        {fields && <button type="button" className="rw-link pl-format" disabled={!!issue||!!mismatch}
+          onClick={()=>toggleJSON(form)}>{it(form?'advanced':'simple')}</button>}
+        {form && !fields.length && <small className="pl-wide">{it('none')}</small>}
+        {form ? fields.map(field=>{
+          const input = {
+            value:values[field]??'', placeholder:restHints[field], autoComplete:'off', 'data-field':field,
+            onChange:(e:React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>)=>setText(JSON.stringify({...values,[field]:e.target.value},null,2)),
+          }
+          return <label key={field} className="pl-wide">{it(field)}
+            {field==='prompt' ? <textarea {...input} rows={4} maxLength={4000}/> : <input {...input} spellCheck={false} maxLength={256}/>}
+          </label>
+        }) : <label className="pl-wide">{tx(ai ? 'text' : 'args')}
           <textarea className="pl-args" rows={5} maxLength={ai ? 8000 : 32768} value={text} spellCheck={false}
-            onChange={e => setText(e.target.value)}/></label>
+            onChange={e => setText(e.target.value)}/></label>}
       </div>
       {issue && <p role="alert">{tx(issue)}</p>}
+      {mismatch && <p role="alert">{it('badArgs')}</p>}
     </div>
     {error && <p role="alert">{error}</p>}
     <div className="pl-bar">
       <small>{tx('fee')}</small>
-      <button className="rw-btn rw-primary pl-run" disabled={!agent || !!issue || !text.trim() || (translate && !language.trim()) || (!!tools && !spec)}
+      <button className="rw-btn rw-primary pl-run" disabled={!agent || !!issue || mismatch || incomplete || !text.trim() || (translate && !language.trim()) || (!!tools && !spec)}
         onClick={() => void run()}>{busy ? t('common.loading') : tx('run')}<ChevronRight/></button>
     </div>
     {output !== undefined && <Preview output={output} insert={insert}/>}
@@ -424,7 +459,7 @@ export function Plugins({ group, people, busy, wait, insert, leave, mark, change
     {!data ? !error && <p>{t('common.loading')}</p> :
       <fieldset disabled={busy || stale || !!error} onChange={() => { if (editing) mark(true) }}>
         {!selection ? <Catalog data={data} group={group} people={people} select={item => { notify(undefined); select(item) }}/> :
-          editing ? <Editor {...props} {...selection} done={(next, message) => {
+          editing ? <PluginEditor {...props} {...selection} done={(next, message) => {
             mark(false)
             update(next)
             select(undefined)

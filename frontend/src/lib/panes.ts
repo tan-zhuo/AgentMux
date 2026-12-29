@@ -1,7 +1,23 @@
 import { shallow } from 'zustand/shallow'
 import { RIGHT_MAX, RIGHT_MIN, SIDEBAR_MAX, SIDEBAR_MIN } from '../store/useAppStore'
 import { useViewport } from './useCompact'
-import { SPLITTER, TERMINAL_MIN } from './paneLayout'
+import { INBOX_MIN, MENU_MIN, menuLimit, navigationLimits, PROJECTS_MIN, SPLITTER, TERMINAL_MIN } from './paneLayout'
+import { usePanelWidth } from './usePanelWidth'
+
+export function useNavigationPanes(terminalMin: number, collapsed: boolean, hidden: boolean) {
+  const width = useViewport(w => w)
+  const menu = usePanelWidth('menu', MENU_MIN, menuLimit(width, terminalMin), 76)
+  const limits = navigationLimits(width, terminalMin, menu.value)
+  const projects = usePanelWidth('projects', PROJECTS_MIN, limits.projects,
+    Math.min(304, Math.max(236, Math.round(width * .20))))
+  const inbox = usePanelWidth('inbox', INBOX_MIN, limits.inbox, Math.min(350, Math.max(268, Math.round(width * .22))))
+  const docked = !collapsed && limits.projects >= PROJECTS_MIN
+  const rail = hidden || width < 640 ? 0 : menu.value + (docked ? projects.value : 0)
+  return { menu, rail, projects: docked ? projects : null,
+    inbox: !collapsed && limits.inbox >= INBOX_MIN ? inbox : null }
+}
+
+export type NavigationPanes = ReturnType<typeof useNavigationPanes>
 
 export type PaneFit = {
   /** Width each docked panel gets, or null for one with no dock: closed,

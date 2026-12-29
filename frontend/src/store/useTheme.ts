@@ -1,6 +1,6 @@
 import { Window } from '@wailsio/runtime'
 import { create } from 'zustand'
-import { tree } from '../lib/api'
+import { isShellDesktop, tree } from '../lib/api'
 import { defaultThemeId, getTheme, hexToRgb, type Theme } from '../lib/themes'
 
 const SETTING_KEY = 'theme'
@@ -24,6 +24,7 @@ export function applyTheme(theme: Theme) {
 
   // Paint the native window frame to match, so resizing does not flash the old
   // colour behind the webview.
+  if (!isShellDesktop) return
   const { r, g, b } = hexToRgb(theme.window)
   void Window.SetBackgroundColour(r, g, b, 255).catch(() => {})
 }
@@ -36,17 +37,24 @@ interface ThemeState {
   setTheme: (id: string) => void
 }
 
+// Reading settings, capturing a frame and saving a choice can all finish
+// after the next click. Only the current request may paint or start a write.
+let revision = 0
+let saving = Promise.resolve()
+
 export const useTheme = create<ThemeState>((set) => ({
   themeId: defaultThemeId,
   theme: getTheme(defaultThemeId),
 
   async init() {
+    const request = revision
     let id = defaultThemeId
     try {
       id = await tree.getSetting(SETTING_KEY, defaultThemeId)
     } catch {
       /* first run, or the store is unavailable — the default is fine */
     }
+    if (request !== revision) return
     const theme = getTheme(id)
     applyTheme(theme)
     set({ themeId: theme.id, theme })
@@ -54,31 +62,35 @@ export const useTheme = create<ThemeState>((set) => ({
 
   setTheme(id) {
     const theme = getTheme(id)
+    const request = ++revision
+    let applied = false
     const apply = () => {
+      if (applied || request !== revision) return
+      applied = true
       applyTheme(theme)
       set({ themeId: theme.id, theme })
     }
-    // A recolour of every surface at once is a hard cut; the View Transitions
-    // API snapshots the old paint and dissolves it into the new, which is how
-    // the system itself switches appearance. Webviews without it just cut.
-    const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown }
+
+    // WebKitGTK 2.52 can SIGSEGV in the UI process during a root snapshot.
+    // A JS exception handler cannot recover that process. Keep both the CSS
+    // and native background updates, but never request the snapshot there.
+    const linuxWebview = isShellDesktop && /Linux/i.test(navigator.platform || navigator.userAgent)
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    if (doc.startViewTransition && !reduced) {
-      // The update callback runs once the old frame is captured, which a
-      // webview that is not producing frames — hidden, or being torn down —
-      // may never get round to. Applying is idempotent, so a short deadline
-      // guarantees the theme lands whether or not the dissolve does.
-      let applied = false
-      doc.startViewTransition(() => {
-        applied = true
-        apply()
-      })
-      window.setTimeout(() => {
-        if (!applied) apply()
-      }, 250)
-    } else {
+    if (linuxWebview || reduced || !document.startViewTransition || document.hidden ||
+        document.documentElement.dataset.theme === theme.id) {
       apply()
+    } else {
+      try {
+        const transition = document.startViewTransition(apply)
+        // A second click can skip a transition before its snapshot is ready.
+        void transition.ready.catch(apply)
+        window.setTimeout(apply, 250)
+      } catch {
+        apply()
+      }
     }
-    void tree.setSetting(SETTING_KEY, theme.id).catch(() => {})
+    saving = saving.then(async () => {
+      if (request === revision) await tree.setSetting(SETTING_KEY, theme.id)
+    }).catch(() => {})
   },
 }))

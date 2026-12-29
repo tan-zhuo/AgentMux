@@ -4,7 +4,7 @@ import type { ITRole } from './itRoles'
 export interface PluginPreset {
   kind: string
   name: string
-  protocol: 'mcp' | 'ai'
+  protocol: 'mcp' | 'ai' | 'rest'
   endpoint: string
   model: string
   needsKey: boolean
@@ -22,6 +22,13 @@ export interface PluginConnection {
   tools: string[]
   hasKey: boolean
   enabled: boolean
+}
+
+export function createConnection(p: PluginPreset): PluginConnection {
+  return {
+    id: '', kind: p.kind, name: p.name, endpoint: p.endpoint, model: p.model ?? '',
+    tools: [], roles: p.roles ?? [], hasKey: false, enabled: true,
+  }
 }
 
 export interface PluginTool {
@@ -56,6 +63,8 @@ export const plugins = {
     call<PluginState>('OrchService', 'PluginSave', room, revision, connection, key),
   remove: (room: string, revision: number, id: string) =>
     call<PluginState>('OrchService', 'PluginDelete', room, revision, id),
+  generate: (room: string, revision: number, id: string, agent: string, tool: string, args: string) =>
+    call<string>('OrchService', 'PluginGenerate', room, revision, id, agent, tool, args, tool),
   run: (room: string, revision: number, id: string, agent: string, tool: string, args: string) =>
     call<string>('OrchService', 'PluginRun', room, revision, id, agent, tool, args),
 }

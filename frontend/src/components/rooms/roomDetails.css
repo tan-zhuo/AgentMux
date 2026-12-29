@@ -1,0 +1,81 @@
+/* Keep the conversation list independent of this room's settings. */
+.rw-hub .rw-top > button[aria-expanded=true] { color:var(--am-accent); background:var(--am-tint); }
+.mx-room-details {
+  display:flex; flex-direction:column; min-height:0; min-width:0; flex:none;
+  width:clamp(316px,23vw,356px); border-inline-start:1px solid var(--am-line);
+  background:var(--am-surface); color:var(--am-fg);
+}
+.mx-room-details > header, .mx-detail-info {
+  display:flex; align-items:center; flex:none; gap:12px;
+}
+.mx-room-details > header {
+  min-height:54px; padding:0 10px 0 18px; justify-content:space-between;
+  border-bottom:1px solid var(--am-line);
+}
+.mx-room-details > header h2 { font-size:16px; }
+.mx-room-details > header button, .mx-detail-info button { width:38px; min-height:38px; }
+.mx-room-details > header svg, .mx-detail-info button svg { width:18px; height:18px; }
+.mx-detail-info { padding:18px 12px 12px 17px; }
+.mx-detail-info .rw-meta { flex:1; min-width:0; }
+.mx-detail-info strong { font-size:16px; }
+.mx-detail-info small { margin-top:3px; }
+.mx-room-details .mx-room-options {
+  grid-template-columns:repeat(4,minmax(0,1fr)); padding:0 8px 12px; flex:none;
+  border-bottom:1px solid var(--am-line);
+}
+.mx-room-details .mx-room-options button {
+  flex-direction:column; padding:8px 2px; line-height:1.4; gap:6px;
+  font-size:12px; color:var(--am-text); text-wrap:balance; overflow-wrap:anywhere;
+}
+.mx-room-details .mx-room-options svg { width:20px; height:20px; stroke-width:1.8; color:inherit; }
+.mx-room-options button:is([aria-pressed=true],:hover) { color:var(--am-accent); }
+.mx-room-details .rw-roster { padding:10px 16px 0; }
+.mx-room-details .rw-row { justify-content:space-between; margin-bottom:6px; }
+.mx-room-details .rw-row strong { font-size:15px; }
+.mx-room-details .rw-row small { margin-left:3px; font-weight:450; }
+.mx-room-details .rw-filter { border-color:transparent; border-radius:9px; flex:none; }
+.mx-room-details .rw-filter:focus-within { border-color:var(--am-accent); }
+.mx-room-details .rw-filter input { height:36px; outline:none; }
+.mx-room-details .rw-list { flex:1; padding-block:5px 10px; scrollbar-width:thin; }
+.mx-room-details .rw-person { min-height:56px; }
+.mx-room-details .rw-person .rw-icon { height:36px; width:34px; }
+.mx-room-details .rw-person .rw-icon svg { width:17px; height:17px; }
+.mx-room-details > footer { padding:10px 16px; flex:none; border-top:1px solid var(--am-line); }
+.mx-room-details > footer button {
+  width:100%; min-height:38px; border:none; background:var(--am-tint); color:var(--am-accent); border-radius:8px;
+}
+/* A separate drawer on narrow desktops and a full-screen page on phones. */
+.rw-shade:has(> .rw-dialog > .mx-room-details) {
+  justify-items:end; grid-template-rows:minmax(0,1fr); padding:0;
+  background:#11244333; backdrop-filter:none;
+}
+.rw-shade .rw-dialog:has(> .mx-room-details) {
+  width:min(366px,100%); height:100%; max-height:100%; border:0; border-radius:0;
+}
+.rw-dialog > .mx-room-details { width:100%; flex:1; border:0; }
+.phone-root .rw-shade .rw-dialog:has(> .mx-room-details) {
+  width:100%; box-shadow:none;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.phone-root .mx-room-details > header { position:relative; justify-content:center; min-height:50px; padding:0 52px; }
+.phone-root .mx-room-details > header h2 { font-size:17px; }
+.phone-root .mx-detail-close { position:absolute; left:4px; width:44px; height:44px; color:var(--am-fg); }
+.phone-root .mx-detail-close svg { width:24px; height:24px; }
+.phone-root .mx-room-details .rw-person { min-height:62px; }
+.phone-root .mx-room-details .rw-person-name { min-height:52px; }
+.phone-root .mx-room-details .rw-person .rw-icon { height:44px; width:40px; }
+.phone-root .mx-room-details .rw-person + .rw-person { border-top:1px solid var(--am-line); border-radius:0; }
+.phone-root .mx-room-details .rw-filter input { font-size:15px; }
+.phone-root .mx-room-details > footer button { min-height:44px; font-size:15px; }
+@media (max-height:560px) {
+  .mx-room-details { overflow-y:auto; overscroll-behavior:contain; }
+  .mx-room-details > header { position:sticky; top:0; z-index:1; background:var(--am-surface); }
+  .phone-root .mx-room-details > header { position:sticky; }
+  .mx-room-details .rw-roster, .mx-room-details .rw-list { flex:1 0 auto; overflow:visible; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .rw-hub > .mx-room-details, .rw-shade .rw-dialog:has(> .mx-room-details) {
+    animation:mx-drawer-in .18s cubic-bezier(.2,.7,.25,1);
+  }
+}
+@keyframes mx-drawer-in { from { opacity:.4; transform:translateX(28px); } }

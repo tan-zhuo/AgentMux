@@ -88,10 +88,10 @@ const emptySnapshot: Snapshot = {
 /** Pane width limits, for the widths as stored. What a panel is actually given
  *  on a particular window — and how far its splitter will go — is decided by
  *  the fit in lib/panes.ts, which keeps room for a usable terminal. */
-export const SIDEBAR_DEFAULT = 288
+export const SIDEBAR_DEFAULT = 336
 export const SIDEBAR_MIN = 200
 export const SIDEBAR_MAX = 620
-export const RIGHT_DEFAULT = 384
+export const RIGHT_DEFAULT = 416
 export const RIGHT_MIN = 300
 export const RIGHT_MAX = 760
 
@@ -239,6 +239,33 @@ function syncAgentTabs(tabs: Tab[], agents: Agent[]): Tab[] {
   return changed ? next : tabs
 }
 
+// A deletion can arrive from another window or device. Clear stale resource
+// references on a complete tree refresh, while keeping live PTYs and direct
+// tmux-session recipients independent of the removed employee definitions.
+function reconcileTree(s: AppState, snapshot: Snapshot) {
+  const projects = new Set(snapshot.projects.map(p => p.id))
+  const workspaces = new Set(snapshot.workspaces.map(w => w.id))
+  const agents = new Set(snapshot.agents.map(a => a.id))
+  const selected = s.selection
+  const missing = selected.kind === 'project' && !projects.has(selected.id)
+    || selected.kind === 'workspace' && !workspaces.has(selected.id)
+    || selected.kind === 'agent' && !agents.has(selected.id)
+  const targets = s.broadcastTargets.filter(t => !t.agentId || agents.has(t.agentId))
+  let expanded = s.expanded
+  for (const key of Object.keys(expanded)) {
+    const ids = key.startsWith('p:') ? projects : key.startsWith('w:') ? workspaces : undefined
+    if (ids && !ids.has(key.slice(2))) {
+      if (expanded === s.expanded) expanded = { ...expanded }
+      delete expanded[key]
+    }
+  }
+  return {
+    selection: missing ? { kind: 'none' as const } : selected,
+    broadcastTargets: targets.length === s.broadcastTargets.length ? s.broadcastTargets : targets,
+    expanded,
+  }
+}
+
 interface AppState {
   snapshot: Snapshot
   connections: Record<string, ConnStatus>
@@ -357,6 +384,15 @@ interface AppState {
   dismissToast: (id: string) => void
 }
 
+// Use one host resolution for the tools page, the nav highlight and the
+// terminal dock. The resource selection may differ from the live session.
+export function selectedServerId({ selection, snapshot }: Pick<AppState, 'selection' | 'snapshot'>): string {
+  if (selection.kind === 'server') return selection.id
+  const workspaceId = selection.kind === 'agent' ? snapshot.agents.find(a => a.id === selection.id)?.workspaceId
+    : selection.kind === 'workspace' ? selection.id : undefined
+  return workspaceId ? snapshot.workspaces.find(w => w.id === workspaceId)?.serverId ?? '' : ''
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   snapshot: emptySnapshot,
   connections: {},
@@ -431,7 +467,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set((s) => {
         const tabs = syncAgentTabs(s.tabs, snapshot.agents)
         synced = tabs !== s.tabs
-        return { snapshot, tabs, loadError: '' }
+        return { snapshot, tabs, loadError: '', ...reconcileTree(s, snapshot) }
       })
       if (synced) void get().persistTabs()
       // A newly added local host has no SSH connection event of its own.

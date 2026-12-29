@@ -10,6 +10,7 @@ export function desktopShortcut(e: Key, terminal: boolean) {
     if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') return 'previous'
     return
   }
+  if (e.key === ',' && !e.shiftKey) return 'settings'
   if (e.key.toLowerCase() === 'k' && !e.shiftKey) return 'palette'
   if (e.key.toLowerCase() === 'b') {
     if (terminal && !e.metaKey && !e.shiftKey) return

@@ -25,6 +25,9 @@ func TestBossModelSourceScope(t *testing.T) {
 		{Account: CloudAccount{ID: personalID, Provider: "claude", Name: "Local", Status: "linked"}, Identity: "private-identity", Project: b.room.ProjectID},
 		{Account: CloudAccount{ID: uuid.NewString(), Provider: "claude", Name: "Another", Status: "switched"}, Identity: "private-identity", Project: b.room.ProjectID},
 	}
+	for i := range b.Cloud {
+		b.Cloud[i].ScopeStamp = b.room.ScopeStamp
+	}
 	sources := s.bossSources(b)
 	if len(sources) != 3 || sources[0].ID != "direct" || sources[0].Model != "text-v1" || sources[1].Model != "" || !sources[2].Personal {
 		t.Fatal("unexpected source projection")
@@ -59,6 +62,11 @@ func TestBossModelSourceScope(t *testing.T) {
 		t.Fatal("ambiguous source ID could route the wrong credential")
 	}
 	b.Cloud = b.Cloud[1:]
+	b.Cloud[0].ScopeStamp = uuid.NewString()
+	if _, _, err = s.bossTarget(b, apiID, "chat-model"); err == nil {
+		t.Fatal("detached cloud credential accepted after project rebind")
+	}
+	b.Cloud[0].ScopeStamp = b.room.ScopeStamp
 	b.Cloud[0].Account.AgentID = uuid.NewString()
 	if _, _, err = s.bossTarget(b, apiID, "chat-model"); err == nil {
 		t.Fatal("invalid agent binding accepted")

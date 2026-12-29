@@ -71,7 +71,7 @@ delivered. Fan-out to a fleet is auditable rather than assumed.
 
 ![Broadcast receipts](docs/broadcast.png)
 
-**AI collaboration.** Split one goal across Codex, Claude Code and Gemini CLI on separate machines. A selected member or Ollama can draft the assignments. Review the plan, run tasks in dependency order and inspect the reports and optional Git patches before accepting the result.
+**Team workflows.** Connect steps on a canvas, choose reviewers and define handoffs and rework across hosts. Each group can have its own default workflow. Advanced planning supports manual assignment and drafts from a selected agent or Ollama.
 
 **Local orchestration under human approval.** A local model, served by Ollama,
 can be given an objective — for example, determining why a specific agent has
@@ -210,11 +210,21 @@ downloading with `curl -L -O <url>` avoids it.
    the forms: browse the host's files, find the directory and add it as a
    project there, since its name, path and host are already known.
 3. **Add an agent**: a name and the command that starts it. Select Start.
-4. `Ctrl+K` opens the command palette — the fastest route to attaching to an
-   agent, opening a shell, installing a CLI or changing theme.
+4. Press `Ctrl+K` (`⌘K` on macOS) for **Global search**. Find messages, groups, people, tasks, projects, workspaces, hosts, knowledge and integrations. Choose **Commands** to open the command palette.
 
-**Task overview** opens by default. Filter by project, host, CLI or status, or
-search for a task, directory or host. **Waiting** lists the oldest prompts first.
+### Find a project, agent or group task
+
+AgentMux opens in **General**. Choose **Projects** in the desktop sidebar or mobile tab bar for the cross-project dashboard. Select a project name to see the same dashboard for that project. **Presentation mode** fills the window. Press `Esc` to exit.
+
+- **Task activity** shows the last 7 or 30 calendar days including today in your selected time zone. Each day shows new group tasks and how many of those are now accepted. **Acceptance** divides accepted tasks by all tasks except stopped ones. **No updates in 24h** counts tasks last updated over 24 hours ago, excluding accepted and stopped tasks. Both metrics cover the full history in scope.
+- **Task board** shows the 100 most recently updated matches after filtering. Select a day, status or overdue update count on the dashboard, then narrow by group. Open a task for progress and reports, or select its group name to open chat. Totals include every verified group task and exclude ordinary chats.
+- **People & workspaces** lets you choose a workspace and open a member card for controls. Select **Manage agents** on the overview to see members across projects. Each workspace agent counts once. Choose **Advanced** for the agent list. On desktop, the top search bar finds projects by name, workspace name or path, or agent name. **Hosts** has its own entry.
+
+New tasks record the group’s project link when saved. Relinking or deleting and recreating a group or project does not transfer old tasks to the new one. Older tasks without a verifiable link stay out of project totals. Look for them in **Run history** under **Teams** (desktop) or **Team** (mobile), or in the original chat, subject to the usual history limits.
+
+To remove a project, use the trash icon on its card or dashboard. Review the affected resources and active work before confirming. Deletion is permanent. Group chats and collaboration history remain. Host files, running processes, tmux sessions and third-party tokens are unaffected.
+
+In the **Advanced** agent list, filter by CLI or status, narrow a project to one workspace, or search for a task or directory. **Waiting** lists the oldest prompts first.
 On desktop, select a task to inspect its host, directory and recent output.
 Press `/` to search, use `↑` and `↓` to browse results and press `Enter` to inspect
 a task and focus its reply box if available. In narrow windows, `Esc` returns to the selected row.
@@ -222,25 +232,57 @@ Double-click the task or select **Open terminal** to attach. Quick replies fill
 the draft. Check the destination and text, then click Send or press `Ctrl+Enter`
 (`⌘+Enter` on macOS). Drafts stay with each session until you reload or close the window.
 
+### Manage hosts and terminals
+
+On desktop, open **Hosts** and select a host. Use **Open terminal** for a new
+shell or choose an existing session. Switch between **Hosts**, **Terminal**
+and **Tools** at the top to keep your cross-host splits. From a terminal,
+Tools starts on the active session's host. On mobile, open **Resources → Hosts**.
+
+Drag the divider beside the menu, projects, conversations or details to resize.
+Use the arrow keys for small changes or hold Shift for larger steps. Double-click
+the divider or focus it and press Home to restore its default width.
+
 In the terminal workspace, click **Resource tree** or press `Ctrl+Shift+B`
 (`⌘+B` on macOS) to manage projects, workspaces and hosts. The terminal
 passes `Ctrl+B` through to tmux. Click the right panel title to access agent
 controls, broadcasting and monitoring. **Back to overview** keeps your filters,
 open terminals and splits. Project pins are saved on this device.
 
-Open **Tools** on desktop or **More** on mobile for broadcasts, automation, shared memory, skills and host tools. From a host menu, open details or monitoring and go back to the same filtered list.
+Open **Hosts → Tools** for resource details, metrics, tmux sessions and CLI installation. Agent tools include broadcasts, automation, shared memory and skills.
 
-Switch settings categories in the left column on desktop or the top-right selector on mobile. The native desktop app in local mode supports **Data transfer** and file uploads and downloads. Browsers and phones support browsing remote files and editing text.
+### Accounts and access
 
-### Coordinate three hosts
+Open **Access** in the desktop sidebar or **More → Accounts & access** on mobile. This page is separate from Settings. Expand a provider row to connect or manage it in place.
+
+Each AgentMux service can have one default text assistant, one automatic project setup grant and one Railway grant. Each has its own scope and defaults to **Global**. You can limit a grant to a single group or to the groups linked to one project. Choosing **General** covers only that group. Changing a scope updates that grant for the whole service.
+
+- **AI chat** uses the official Codex or Claude Code CLI on the local desktop, or an OpenAI, Anthropic, Gemini or DeepSeek API key. AgentMux encrypts the key on the service and checks model access and quota on first use. API calls may incur charges. In-scope groups inherit the default unless they have their own assistant or have explicitly disabled it. Choose **Group assistant → Use default assistant** to resume inheritance. Revoking the default preserves chat history, separate group credentials and CLI sign-in.
+- **Source control** lets AI-enabled groups in scope create new private repositories on either GitHub or GitLab. Optional Vercel, Neon and Cloudflare connections under **Deployment & data** share this scope. Resource creation may incur charges. Production deployment requires separate approval.
+- **Deployment & data → Railway** connects an existing Railway account or workspace independently of automatic setup. Enter a [Railway API token](https://railway.com/account/tokens) and choose **Verify and connect**. This checks workspace visibility only. Project tokens are unsupported.
+- In each group, link an existing GitHub or GitLab repository under **Project settings** and manage employee environments under **Cloud accounts**. These connections are independent of automatic project setup.
+
+For Railway, link the group's **GitHub** repository first. Under **Testing** and **Production**, select **Railway → Existing Railway access → Find environments**. Choose an existing project, service and environment linked to that repository, or enter their UUIDs. Use distinct environments, save each binding and select **Check setup**. Discovery is read-only and creates no resources. Deployment requires separate confirmation. Replacing or revoking the grant invalidates bindings that use it. Reconnect and check them before deploying again. Independent group tokens and submitted deployments are unaffected. See [matching rules and offline checks (中文)](docs/project-launch.zh-CN.md#railway-已有服务).
+
+On desktop, open **Settings** with the gear or `Ctrl+,` (`⌘+,` on macOS). Its left column lists settings categories only. On mobile, use the top-right category selector. The native desktop app in local mode supports **Data transfer** and file uploads and downloads. Browsers and phones support browsing remote files and editing text.
+
+Select your avatar in the desktop sidebar, under **More** on mobile or beside your own message to open **My profile**. Your avatar, name, job title, organization and bio are saved only on this device.
+
+### Choose a workflow for a group
+
+Open **Teams** in the desktop sidebar or **Team** in the mobile tab bar. In **Workflows**, choose a group and search by workflow or step name. Open a card or select **New workflow**. Star a built-in, group or shared template to make it the group default. Select the star again to clear it. Opening **Workflows** in the chat loads the group's default. Saving a template or setting a default never starts a run. Check the people, hosts, directories and permissions before approving work.
+
+New templates can be saved to **This group** or **All groups**. To adapt a shared template for one group, choose **Save copy to → This group** and then **Save as new**. Template edits leave approved runs unchanged. **Run history** lists the 100 most recent group jobs and advanced runs. Filter by group or open a run to inspect progress and reports.
+
+### Coordinate three hosts with advanced planning
 
 1. Install and sign in to a supported CLI on each Linux, macOS or WSL host. Set the agent command to exactly `codex`, `claude` or `gemini`. Use absolute workspace paths. Tasks start fresh non-interactive processes, leaving existing terminal conversations alone.
-2. Select a project and click **Start collaboration** on desktop or open **Team** on mobile. Check the project and host for each member. The execution diagram updates as you edit the assignments. Enable the orchestrator and enter a goal. For example, assign the login retry limit to Codex, boundary tests to Claude Code and review to Gemini. Select **Parallel with review**.
+2. Open **Advanced** under **Teams** on desktop or **Team** on mobile. Choose the project and members, then check each host and workspace. On desktop you can also open a project and choose **People & workspaces → Advanced → Start collaboration**. Enable the orchestrator and enter a goal. For example, assign the login retry limit to Codex, boundary tests to Claude Code and review to Gemini. Select **Parallel with review**.
 3. Pick a member or Ollama to generate assignments from the goal, CLI types and roles, or assign them manually. Check the host, path, dependencies and permissions for each member. **Approve and run** starts the workers.
 4. By default workers edit their original directories. Only direct dependency reports are forwarded. To share code, enable **Use separate Git worktrees** (**Git isolation and integration** on mobile) before planning. Select repository roots at the same commit on all hosts, with permission to create sibling directories. Each task gets a fresh detached worktree at that commit, with ancestor patches applied in dependency order. Local uncommitted changes stay in the original checkout.
-5. Inspect reports and download task patches in **History**. Retry a task with feedback to rerun it and its dependents. Previous worktrees remain available. **Accept results** records your decision. Retrieve the combined files from the final review worktree or apply the downloaded patches in dependency order. AgentMux never automatically commits, pushes or merges the result.
+5. Open the run from **Run history** to inspect reports and download task patches. Retry a task with feedback to rerun it and its dependents. Previous worktrees remain available. **Accept results** records your decision. Retrieve the combined files from the final review worktree or apply the downloaded patches in dependency order. AgentMux never automatically commits, pushes or merges the result.
 
-One plan can contain 2–12 members with one task each. Choose parallel execution, a pipeline or parallel work followed by review. One team runs at a time with up to six concurrent tasks. Direct tasks sharing a host and directory queue up. Planning has a five-minute limit, tasks one hour each and runs four hours. The backend must stay up, though browsers may disconnect. Cancellation is best effort. Check the remote process before retrying after a disconnect.
+An advanced plan can contain 2–12 members with one task each. Choose parallel execution, a pipeline or parallel work followed by review. One team runs at a time with up to six concurrent tasks. Direct tasks sharing a host and directory queue up. Planning has a five-minute limit, tasks one hour each and runs four hours. The backend must stay up, though browsers may disconnect. Cancellation is best effort. Check the remote process before retrying after a disconnect.
 
 Use trusted repositories, hosts and CLIs. Read-only modes depend on CLI support, and Git worktrees provide no security sandbox. Each patch can include new non-ignored files and is limited to 96 KiB of UTF-8 text. Conflicts, suspected secrets and unsupported files block handoff. Keep secrets outside worktrees. A returned report still needs human verification.
 
@@ -264,7 +306,7 @@ loaded text, and cannot recover history the host has already discarded.
 
 | Shortcut | Action |
 |---|---|
-| `Ctrl/⌘ K` | Command palette |
+| `Ctrl/⌘ K` | Global search |
 | `Ctrl+Shift+B` or `⌘+B` | Show or hide the tree |
 | `←`, `→`, `Home`, `End` | Browse focused tab labels. Press `Enter` or Space to switch. |
 | `Ctrl/⌘ \` | Add a pane — instantly with the next open tab, otherwise asking what to attach |

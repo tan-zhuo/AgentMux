@@ -64,7 +64,6 @@ print("${advice}")
     const inbox = () => rpc('OrchService.TeamInbox', room.id)
     const messages = () => $('.rw-tabs button').first().click()
     async function openRoom() {
-      if (phone) await $('.mx-back').click()
       await $('.rw-channel').filter({ hasText: room.name }).click()
       await $('.rw-name h1').filter({ hasText: room.name }).waitFor()
     }

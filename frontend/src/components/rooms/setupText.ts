@@ -38,7 +38,7 @@ const words = {
   reuse:['留空沿用已保存的令牌','留空沿用已儲存的權杖','空欄で保存済みトークンを利用','Leave blank to keep the saved token'],
   grant:['授权自动立项','授權自動立項','自動作成を承認','Authorize automatic setup'],
   ongoing:['本服务的管理员共享权限。授权持续到撤销，所有启用 AI 的群均可多次创建资源，可能产生费用。','本服務的管理員共用權限。授權持續至撤銷，所有啟用 AI 的群組均可多次建立資源，可能產生費用。','管理権限はサービスで共有されます。取り消すまで AI が有効な全グループで繰り返し作成でき、料金が発生する場合があります。','Admins share access on this service. Until revoked, all groups with an assistant can create resources repeatedly and incur charges.'],
-  newGroup:['从全员群或已绑定仓库的群发起时，系统自动新建项目群，沿用原群的 AI 账号进行文字对话。','從全員群組或已有儲存庫的群組發起時，系統會建立專案群組，沿用原群組的 AI 帳號進行文字對話。','全員グループやリポジトリ連携済みのグループから開始すると、元の AI アカウントでテキスト会話するプロジェクトグループを新設します。','Requests from Everyone or a group with a repository open a new project group using the original AI account for text chat.'],
+  newGroup:['从全员群或已有仓库的群发起时，系统会新建项目群。默认助手仅在授权范围内可用。','從全員群組或已有儲存庫的群組發起時，系統會建立專案群組。預設助理僅限授權範圍內使用。','全員グループやリポジトリ連携済みのグループから開始するとプロジェクトグループを新設します。既定のアシスタントは許可範囲内でのみ使えます。','Requests from Everyone or a group with a repository open a new project group. The default assistant is available only within its granted scope.'],
   accountNote:['AI 按需使用以下平台。授权长期有效，可随时撤销。正式上线仍需确认。','AI 按需使用以下平台。授權持續有效，可隨時撤銷。正式上線仍需確認。','AI は以下のサービスを必要に応じて使います。承認は取り消すまで有効です。本番公開は別途承認してください。','AI may use the following services as needed. Access lasts until revoked. Production requires separate approval.'],
   edit:['管理授权','管理授權','承認を管理','Manage access'],
   replace:['更新授权','更新授權','承認を更新','Update access'],

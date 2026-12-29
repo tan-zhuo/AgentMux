@@ -5,11 +5,25 @@ const CELL_MIN_H = 176
 export const TERMINAL_MIN = 620
 export const SPLITTER = 4
 
-// Collapse navigation before shrinking the terminal grid.
-export function railWidth(width: number, collapsed: boolean, terminalMin: number) {
-  const normal = width <= 1160 ? 177 : width <= 1280 ? 191 : Math.min(254, Math.round(width * 0.16))
-  if (width < 640) return 0
-  return collapsed || width < 1000 || width - normal < terminalMin ? 64 : normal
+// The icon strip and the project list are separate panes. Neither should
+// accidentally consume the other one's space or squeeze a live terminal.
+export const MENU_MIN = 64
+export const PROJECTS_MIN = 196
+export const INBOX_MIN = 228
+
+export function navigationLimits(width: number, terminalMin: number, menu: number) {
+  const space = width - menu
+  return {
+    // Keep the task list and inspector usable side by side.
+    projects: width < 1000 ? 0 : Math.min(440, space - Math.max(740, terminalMin)),
+    inbox: width < 900 ? 0 : Math.min(460, space - 550),
+  }
+}
+
+export function menuLimit(width: number, terminalMin: number) {
+  // On a narrow screen the strip stays compact, leaving room for content.
+  const body = width >= 1000 ? Math.max(740, terminalMin) + PROJECTS_MIN : 550 + INBOX_MIN
+  return Math.max(MENU_MIN, Math.min(184, width - body))
 }
 
 // Reserve roughly 80 terminal columns first. A split should have room for

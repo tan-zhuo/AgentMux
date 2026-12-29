@@ -1,3 +1,4 @@
+import { TerminalTypeControl } from './TerminalTypeControl'
 import clsx from 'clsx'
 import {
   Bot,
@@ -780,6 +781,7 @@ export function TerminalArea({
         </div>
 
         <div className="dterm-controls flex shrink-0 items-center" onMouseDown={e => e.preventDefault()}>
+          {canFind && <TerminalTypeControl/>}
           {canFind && <IconButton onClick={() => find.current?.()} tip={t('term.find.prompt')}>
             <Search />
           </IconButton>}

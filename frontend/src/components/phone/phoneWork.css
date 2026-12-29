@@ -1,0 +1,387 @@
+/* Use the phone shell's palette on every work surface, including presentation mode. */
+.phone-root :is(.pj-dashboard, .ph-project-tasks, .wl-hub) {
+  --work-pad: clamp(14px, 4vw, 16px);
+  --work-line: color-mix(in srgb, var(--phone-border) 78%, transparent);
+  --work-section: color-mix(in srgb, var(--am-fg) 4%, var(--phone-surface));
+  background: var(--work-section);
+  color: var(--am-fg);
+}
+.phone-root:is([data-mode=dark] *) :is(.pj-dashboard, .ph-project-tasks, .wl-hub) { --work-section: var(--phone-bg); }
+.phone-root .pj-frame .pj-dashboard {
+  --am-line: inherit;
+  --am-muted: inherit;
+  --am-fg: inherit;
+  --am-field: inherit;
+  --pj-pad: var(--work-pad);
+  --pj-gap: 8px;
+}
+.phone-root :is(.pj-dashboard .pj-header, .wl-mobile-title, .phone-team .ptm-head, .ph-project-tasks .ph-tasks-header) {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-height: 52px;
+  padding: 0 var(--work-pad);
+  gap: 0;
+  background: var(--phone-surface);
+  border-bottom: 1px solid var(--work-line);
+}
+.phone-root :is(.wl-mobile-title, .phone-team .ptm-head h1, .pj-header h1) {
+  font-size: 21px;
+  font-weight: 650;
+  letter-spacing: -.015em;
+}
+.phone-root :is(.pj-header[data-detail=true] h1, .ph-project-tasks .ph-tasks-header h1, .phone-team .ptm-detail-head h1) {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: normal;
+}
+.phone-root :is(.pj-dashboard, .ph-project-tasks, .wl-hub) :is(input[type=search], .wl-search input) { font-size: 16px; }
+.phone-root :is(.pj-header button, .wl-tabs button, .ph-project-tasks .ph-icon):enabled:active { background-color: var(--phone-tint); }
+
+/* Portfolio. Keep a full dashboard on larger tablets and all three plots in presentation mode. */
+.phone-root .pj-header :is(.am-icon-btn, .pj-screen) {
+  display: inline-flex;
+  width: 40px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--am-text);
+  background: transparent;
+}
+.phone-root .pj-header :is(.pj-parent, .pj-screen span) { display: none; }
+.phone-root .pj-header .pj-history-back { margin-left: -10px; }
+.phone-root .pj-header button svg { width: 19px; height: 19px; }
+.phone-root .pj-header .pj-screen[aria-pressed=true] { color: var(--am-accent); }
+.phone-root .pj-header .am-button.pj-create,
+.phone-root .wl-tools .am-button.wl-create,
+.phone-root .ptm-head .ptm-primary {
+  min-height: 44px;
+  font-size: 15px;
+  font-weight: 560;
+  color: var(--am-accent);
+  border: 0;
+  padding: 0 0 0 6px;
+  gap: 4px;
+  background: transparent;
+}
+.phone-root .pj-header .pj-create svg { width: 21px; height: 21px; }
+.phone-root .pj-dashboard .pj-panel, .phone-root .pj-card { border: 0; box-shadow: none; border-radius: 9px; }
+.phone-root .pj-header[data-detail=true], .phone-root .ph-project-tasks .ph-tasks-header { padding-right: 6px; }
+.phone-root .pj-dashboard :is(.pj-kpi, .pj-stat, .pj-metrics button, .pj-card button):enabled:active { background: var(--phone-tint); }
+.phone-root .pj-dashboard :is(.pj-search, .pj-people-search) { background: var(--am-field); border-radius: 8px; border-color: transparent; }
+.phone-root .pj-dashboard :is(.pj-search, .pj-people-search):focus-within { border-color: var(--am-accent); }
+.phone-root .pj-dashboard .pj-title .am-icon-btn { width: 38px; min-height: 44px; }
+.phone-root .pj-title .am-icon-btn svg { width: 17px; height: 17px; }
+
+@container portfolio (max-width: 720px) {
+  .phone-root .pj-body { padding: 0 0 22px; }
+  .phone-root .pj-dashboard :is(.pj-panel, .pj-card) { border-radius: 0; }
+  .phone-root .pj-kpis {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 0;
+    background: var(--phone-surface);
+  }
+  .phone-root .pj-kpis .pj-kpi { grid-column: span 2; align-items: center; gap: 2px; text-align: center; padding: 11px 4px; }
+  .phone-root .pj-kpi > span { font-size: 13px; color: var(--am-text); justify-content: center; }
+  .phone-root .pj-kpi:nth-child(-n+3) svg { display: none; }
+  .phone-root .pj-kpi > strong { font-size: 24px; line-height: 1.2; overflow-wrap: anywhere; }
+  .phone-root .pj-kpi:nth-child(-n+3) small { display: block; font-size: 11px; max-width: 100%; overflow-wrap: anywhere; }
+  .phone-root .pj-kpis .pj-kpi:nth-child(n+4) {
+    grid-column: span 3;
+    min-height: 42px;
+    justify-content: center;
+    gap: 8px;
+    padding: 6px;
+    border-top: 1px solid var(--work-line);
+  }
+  .phone-root .pj-kpis .pj-kpi:last-child { border-left: 1px solid var(--work-line); }
+  .phone-root .pj-kpi:nth-child(n+4) strong { font-size: 16px; }
+  .phone-root .pj-frame:not([data-screen]) .pj-chart-tabs { margin: 8px 0 0; gap: 4px; padding: 9px var(--work-pad) 0; background: var(--phone-surface); border-radius: 0; }
+  .phone-root .pj-chart-tabs button { min-height: 36px; border-radius: 7px; padding: 0 4px; font-weight: 520; color: var(--am-text); }
+  .phone-root .pj-chart-tabs button[aria-pressed=true] { color: var(--am-accent); background: var(--phone-tint); box-shadow: none; }
+  .phone-root .pj-frame:not([data-screen]) .pj-plots { margin-top: 0; }
+  .phone-root .pj-plots > .pj-panel { padding: 10px var(--work-pad) 12px; }
+  .phone-root .pj-plots .pj-ring { width: clamp(80px, 24cqw, 118px); }
+  .phone-root .pj-plots .pj-metrics { min-width: 0; }
+  .phone-root .pj-plots .pj-metrics button { padding-inline: 0; min-height: 39px; gap: 4px; overflow-wrap: anywhere; }
+  .phone-root .pj-dashboard .pj-agents .pj-stat { min-height: 42px; }
+  .phone-root .pj-period button { min-width: 44px; min-height: 30px; justify-content: center; }
+  .phone-root .pj-keys { flex-wrap: wrap; gap: 3px 10px; font-size: 12px; }
+  .phone-root .pj-plot { margin-right: 14px; }
+  .phone-root .pj-quiet { white-space: normal; width: 100%; text-align: center; }
+  .phone-root .pj-warning { margin: 0; padding: 8px var(--work-pad); }
+  .phone-root .pj-content { scroll-margin-top: 0; margin-top: 8px; }
+  .phone-root .pj-tools { padding: 0 var(--work-pad); gap: 0; margin: 0; background: var(--phone-surface); }
+  .phone-root .pj-tools .pj-tabs {
+    flex: 1 1 100%;
+    gap: 14px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--work-line);
+  }
+  .phone-root .pj-tabs button { min-height: 46px; gap: 5px; flex: 1 0 auto; justify-content: center; font-size: 15px; }
+  .phone-root .pj-tabs button[aria-pressed=true]::after { inset-inline: 24%; height: 3px; }
+  .phone-root .pj-tabs svg { display: none; }
+  .phone-root .pj-tabs small { padding: 0 5px; font-size: 11px; }
+  .phone-root .pj-search { margin: 10px 0 4px; }
+  .phone-root .pj-grid { grid-template-columns: minmax(0,1fr); gap: 0; }
+  .phone-root .pj-card { padding: 4px var(--work-pad) 2px; }
+  .phone-root .pj-card + .pj-card { border-top: 1px solid var(--work-line); }
+  .phone-root .pj-title { margin-right: -8px; gap: 0; min-height: 58px; }
+  .phone-root .pj-title .pj-open { min-height: 56px; gap: 10px; }
+  .phone-root .pj-open i { width: 38px; height: 38px; border-radius: 10px; }
+  .phone-root .pj-open small { font-size: 12px; line-height: 1.3; overflow-wrap: anywhere; }
+  .phone-root .pj-dashboard .pj-status { gap: 5px; margin: 1px 0 2px; }
+  .phone-root .pj-card .pj-bar { height: 3px; }
+  .phone-root .pj-legend { font-size: 12px; }
+  .phone-root .pj-chats { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 5px 0 0; }
+  .phone-root .pj-chats button { flex: none; min-height: 34px; background: var(--work-section); border: 0; }
+  .phone-root .pj-dashboard .pj-tools .pj-chats:not(:empty) { padding-block: 8px; }
+  .phone-root .pj-dashboard .pj-card footer { border: 0; padding-top: 0; gap: 6px; }
+  .phone-root .pj-card footer button { font-size: 13px; min-height: 40px; gap: 4px; }
+  .phone-root .pj-manage { color: var(--am-text); }
+  .phone-root .pj-board header { padding: 10px var(--work-pad); background: var(--phone-surface); margin: 0; }
+  .phone-root .pj-board header .am-input { flex: 1; min-height: 40px; width: 0; max-width: none; padding-inline: 8px; border-radius: 8px; }
+  .phone-root .pj-board header .pj-room { flex-grow: 1.25; }
+  .phone-root .pj-board header .pj-filter-tag { order: 1; }
+  .phone-root .pj-board header small { order: 2; font-size: 12px; }
+  .phone-root .pj-lanes { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .phone-root .pj-lanes .pj-lane { display: block; }
+  .phone-root .pj-lane h3 { font-size: 13px; font-weight: 540; margin: 0; padding: 8px var(--work-pad); }
+  .phone-root .pj-job { margin-bottom: 0; padding: 10px var(--work-pad) 0; }
+  .phone-root .pj-job + .pj-job { border-top: 1px solid var(--work-line); }
+  .phone-root .pj-dashboard .pj-job-open { gap: 4px; }
+  .phone-root .pj-job-open strong { font-size: 15px; }
+  .phone-root .pj-job-chat { border-top: 0; margin-top: 0; padding: 0; min-height: 36px; }
+  .phone-root .pj-people { margin-top: 0; background: var(--phone-surface); padding: 10px var(--work-pad) 0; }
+  .phone-root .pj-people .pj-people-bar { gap: 7px; }
+  .phone-root .pj-people .pj-people-bar :is(.am-input, .am-button) { border-radius: 8px; }
+  .phone-root .pj-people .pj-people-manage { max-width: 42vw; font-size: 13px; padding-inline: 7px; }
+  .phone-root .pj-people .pj-people-grid { grid-template-columns: minmax(0, 1fr); gap: 0; margin-top: 5px; }
+  .phone-root .pj-people .pj-person { border: 0; border-radius: 0; padding: 8px 0; min-height: 64px; gap: 2px 10px; }
+  .phone-root .pj-person + .pj-person { border-top: 1px solid var(--work-line); }
+  .phone-root .pj-person .d-mark { grid-row: 1 / 3; }
+  .phone-root .pj-person .pj-person-name { gap: 0; }
+  .phone-root .pj-person .pj-person-status { max-width: 32vw; }
+  .phone-root .pj-person .pj-person-space { grid-column: 2 / -1; padding: 0; border: 0; font-size: 12px; }
+  .phone-root .pj-person .pj-person-space svg:first-child { display: none; }
+  .phone-root .pj-content > .pj-filter-tag { margin: 6px var(--work-pad); }
+}
+@container portfolio (max-width: 420px) {
+  .phone-root .pj-header .pj-create span, .phone-root .pj-kpi > span svg { display: none; }
+  .phone-root .pj-header .pj-create { width: 34px; }
+  .phone-root .pj-tools .pj-tabs { gap: 9px; }
+  .phone-root .pj-tabs button { font-size: 14px; }
+  .phone-root .pj-dashboard .pj-title .am-icon-btn { width: 34px; }
+}
+
+/* Advanced project management shares the detail toolbar and list density. */
+.phone-root .ph-project-tasks { padding-inline: 0; }
+.phone-root .ph-project-tasks .ph-tasks-header { position: sticky; top: 0; z-index: 1; }
+.phone-root .ph-project-tasks .ph-filled { background: transparent; color: var(--am-accent); margin: 0; }
+.phone-root .ph-project-tasks :is(.ph-list, .ph-hero, .ph-summary, .ph-steps) {
+  background: var(--phone-surface);
+  border: 0;
+  border-radius: 0;
+}
+.phone-root .ph-project-tasks .ph-summary { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); padding: 10px 7px; }
+.phone-root .ph-project-tasks :is(.ph-tally, .ph-states) { display: contents; }
+.phone-root .ph-project-tasks .ph-summary button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: 6px 1px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 520;
+  color: var(--tone, var(--am-text));
+  overflow-wrap: anywhere;
+}
+.phone-root .ph-project-tasks .ph-summary button[aria-pressed=true] { background: var(--phone-tint); color: var(--am-accent); }
+.phone-root .ph-project-tasks .ph-summary button:not(:focus-visible) { outline: 0; }
+.phone-root .ph-project-tasks .ph-summary button:focus-visible { outline: 2px solid var(--am-accent); }
+.phone-root .ph-project-tasks .ph-summary span { font-size: inherit; color: inherit; }
+.phone-root .ph-project-tasks .ph-summary svg { display: none; }
+.phone-root .ph-project-tasks .ph-summary :is(b, strong) { margin: 0; font-size: 22px; font-weight: 630; color: var(--am-fg); font-variant-numeric: tabular-nums; }
+.phone-root .ph-project-tasks :is(.ph-sectionbar, .ph-sub) { margin: 0; min-height: 44px; padding-inline: var(--work-pad) 6px; }
+.phone-root .ph-project-tasks :is(.ph-sectionbar h2, .ph-sub) { font-size: 15px; }
+.phone-root .ph-project-tasks .ph-search { margin-block: 6px; border-radius: 8px; }
+.phone-root .ph-project-tasks .ph-search .ph-icon { height: 38px; }
+.phone-root .ph-project-tasks .ph-active-filter { margin-left: var(--work-pad); max-width: calc(100% - 32px); }
+.phone-root .ph-project-tasks .ph-project { margin-bottom: 8px; }
+.phone-root .ph-project-tasks .ph-project header { background: var(--phone-surface); border-bottom: 1px solid var(--work-line); padding-right: 6px; }
+.phone-root .ph-project-tasks .ph-project header button:first-child { min-height: 44px; padding-left: var(--work-pad); }
+.phone-root .ph-project-tasks .ph-task { padding: 8px var(--work-pad); min-height: 62px; }
+.phone-root .ph-project-tasks .ph-task small { margin-top: 1px; }
+.phone-root .ph-project-tasks .ph-task::before { left: calc(var(--work-pad) + 48px); right: 0; background: var(--work-line); }
+.phone-root .ph-project-tasks .ph-task .ph-state { max-width: 33%; overflow-wrap: anywhere; }
+.phone-root .ph-project-tasks .ph-steps { padding-inline: var(--work-pad); }
+.phone-root .ph-project-tasks .ph-primary { border-radius: 9px; min-height: 44px; }
+.phone-root .ph-project-tasks .ph-sheet select { border-radius: 8px; font-size: 16px; }
+.phone-root .ph-project-tasks .ph-sheet .ph-sectionbar { padding: 0; margin: 5px 0 12px; }
+
+/* Library, history and advanced setup keep the same tab strip. The latter
+   supplies its own header with a contextual back action above the strip. */
+.phone-root .wl-mobile-title { border-bottom: none; }
+.phone-root .wl-hub[data-advanced] { position: relative; padding-top: 52px; }
+.phone-root .wl-hub .ptm-head { position: absolute; inset: 0 0 auto; max-width: none; height: 52px; border-bottom: 0; }
+.phone-root .wl-hub .wl-tabs {
+  height: 45px;
+  max-height: 45px;
+  background: var(--phone-surface);
+  padding: 0 var(--work-pad);
+  gap: 10px;
+  border-color: var(--work-line);
+}
+.phone-root .wl-tabs .wl-tab {
+  flex: 1 0 auto;
+  justify-content: center;
+  font-size: 15px;
+  min-height: 44px;
+  white-space: nowrap;
+  gap: 4px;
+}
+.phone-root .wl-tab[aria-pressed=true]::after { inset-inline: 26%; height: 3px; }
+.phone-root .wl-hub .wl-tools { padding: 6px var(--work-pad) 9px; background: var(--phone-surface); }
+.phone-root .wl-hub .wl-toolbar { gap: 4px; }
+.phone-root .wl-hub .wl-toolbar .am-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 42px;
+  width: 0;
+  padding: 0;
+  border-color: transparent;
+  background-color: transparent;
+  color: var(--am-fg);
+  font-size: 16px;
+  font-weight: 570;
+  text-overflow: ellipsis;
+}
+.phone-root .wl-hub .wl-toolbar .am-icon-btn { width: 42px; color: var(--am-text); }
+.phone-root .wl-hub .wl-toolbar .am-icon-btn svg { width: 19px; height: 19px; }
+.phone-root .wl-hub .wl-chat { margin-right: 0; }
+.phone-root .wl-tools .wl-search { min-height: 38px; height: 38px; }
+.phone-root .wl-tools .wl-search input::placeholder { font-size: 14px; }
+.phone-root .wl-hub .wl-hint { margin-top: 7px; font-size: 12px; line-height: 1.45; }
+.phone-root .wl-hub .wl-scroll { padding: 0 0 20px; }
+.phone-root .wl-hub .wl-content h3 { margin: 0; padding: 9px var(--work-pad) 6px; font-size: 13px; color: var(--am-muted); font-weight: 530; }
+.phone-root .wl-list { border: 0; border-radius: 0; }
+.phone-root .wl-hub :is(.wl-item, .wl-run) {
+  min-height: 64px;
+  padding: 0 7px 0 var(--work-pad);
+  gap: 5px;
+  border-color: var(--work-line);
+  background: var(--phone-surface);
+}
+.phone-root .wl-hub .wl-open { gap: 11px; padding-block: 9px; }
+.phone-root .wl-hub :is(.wl-open, .wl-run) span { gap: 2px; }
+.phone-root .wl-hub :is(.wl-open, .wl-run) strong { font-size: 15px; font-weight: 570; line-height: 1.42; }
+.phone-root .wl-hub :is(.wl-open, .wl-run) small { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone-root .wl-graph { width: clamp(60px, 18vw, 86px); height: 40px; background: var(--phone-tint); border-radius: 8px; }
+.phone-root .wl-graph path, .phone-root .wl-graph circle { stroke-width: 2.5; }
+.phone-root .wl-default { border-radius: 8px; min-height: 44px; }
+.phone-root .wl-default svg { width: 18px; height: 18px; }
+.phone-root .wl-default[aria-pressed=true] { background: transparent; color: var(--am-accent); }
+.phone-root .wl-history { padding: 0 0 24px; }
+.phone-root .wl-history .wl-toolbar { background: var(--phone-surface); padding: 4px var(--work-pad); }
+.phone-root .wl-history .wl-toolbar select { max-width: none; }
+.phone-root .wl-history .wl-hint { margin: 0; padding: 8px var(--work-pad); }
+.phone-root .wl-history .wl-run { padding: 9px var(--work-pad); gap: 7px; }
+.phone-root .wl-history .wl-run > small { max-width: 30%; }
+.phone-root .wl-history .wl-run svg { flex: none; color: var(--am-muted); }
+.phone-root .wl-hub :is(.wl-item:active, .wl-run:enabled:active) { background: var(--phone-tint); }
+@container work-list (max-width: 630px) {
+  .phone-root .wl-hub .wl-default { width: 44px; padding: 0; }
+}
+@media (max-width: 365px) {
+  .phone-root .wl-tabs .wl-tab { font-size: 14px; }
+  .phone-root .wl-hub .wl-tabs { gap: 6px; }
+  .phone-root .wl-tools .am-button.wl-create { font-size: 14px; max-width: 43%; }
+}
+@media (max-height: 480px) {
+  .phone-root .wl-layout .wl-content { overflow: auto; }
+  .phone-root .wl-layout .wl-scroll { overflow: visible; flex: none; }
+}
+
+/* Advanced runs retain the same primary action and status area from setup to review. */
+.phone-root .phone-team { background: var(--work-section); color: var(--am-fg); }
+.phone-root .phone-team :is(.ptm-scroll, .ptm-footer) { padding-inline: var(--work-pad); }
+.phone-root .phone-team .ptm-scroll { padding-top: 10px; }
+.phone-root .ptm-home, .phone-root .ptm-members { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.phone-root .phone-team :is(.ptm-panel, .ptm-intro, .tm-power, .ptm-report .tm-brief) {
+  border: none;
+  border-radius: 9px;
+  background: var(--phone-surface);
+}
+.phone-root .ptm-home .ptm-intro { padding: 14px var(--work-pad); }
+.phone-root .ptm-home .ptm-intro > :is(p, div) { margin-bottom: 10px; }
+.phone-root .phone-team .tm-power {
+  min-height: 48px;
+  justify-content: flex-start;
+  padding-inline: var(--work-pad);
+  gap: 9px;
+  text-align: left;
+}
+.phone-root .phone-team .tm-power[data-enabled]::after {
+  content: '';
+  margin-left: auto;
+  flex: none;
+  width: 39px;
+  height: 24px;
+  border-radius: 12px;
+  background: radial-gradient(circle at 12px 50%, white 9px, transparent 10px) var(--am-muted);
+}
+.phone-root .phone-team .tm-power[data-enabled=true]::after {
+  background: radial-gradient(circle at 27px 50%, white 9px, transparent 10px) var(--phone-fill);
+}
+.phone-root .phone-team .ptm-heading { font-size: 15px; font-weight: 590; margin-bottom: 7px; }
+.phone-root .ptm-home .ptm-heading { font-size: 13px; font-weight: 520; color: var(--am-muted); }
+.phone-root .phone-team .ptm-note { color: var(--am-muted); line-height: 1.45; }
+.phone-root .phone-team .ptm-row { min-height: 62px; padding: 9px var(--work-pad); gap: 10px; }
+.phone-root .phone-team .ptm-row + .ptm-row { border-top: 1px solid var(--work-line); }
+.phone-root :is(.ptm-log, .ptm-modes) .ptm-row .ptm-note { margin-top: 2px; }
+.phone-root .ptm-report .tm-report { --tm-radius: 9px; }
+.phone-root .phone-team .ptm-input { border-radius: 8px; background: var(--phone-surface); padding: 9px 11px; }
+.phone-root .phone-team .ptm-footer {
+  padding-block: 8px;
+  background: var(--phone-surface);
+  border-color: var(--work-line);
+}
+.phone-root .phone-team .ptm-primary { min-height: 44px; border-radius: 9px; }
+.phone-root .ptm-progress {
+  display: flex;
+  align-items: center;
+  margin: 1px 0 12px;
+  gap: 6px;
+  list-style: none;
+}
+.phone-root .ptm-progress li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--am-muted);
+}
+.phone-root .ptm-progress li + li { flex: 1; }
+.phone-root .ptm-progress li + li::before { content: ''; flex: 1; height: 1px; background: var(--phone-border); }
+.phone-root .ptm-progress li span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 580;
+  background: var(--phone-surface);
+}
+.phone-root .ptm-progress li[aria-current=step] { color: var(--am-accent); font-weight: 580; }
+.phone-root .ptm-progress li[aria-current=step] span { background: var(--phone-fill); color: white; }
+.phone-root .ptm-progress li[data-done=true] span { background: var(--phone-tint); color: var(--am-accent); }
+@media (max-height: 480px) {
+  .phone-root .phone-team .ptm-footer { padding-block: 4px; }
+}

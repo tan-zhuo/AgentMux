@@ -45,6 +45,9 @@ print("已收到" + turn["question"])
     const question = label + '首次提问'
     const draft = label + '继续追问'
     const input = page.locator('.rw-box textarea')
+    const enter = async () => {
+      if (phone) await page.locator('.rw-channel').filter({ hasText: '全员工作群' }).click()
+    }
     const send = page.locator('.rw-compose-bar .rw-primary')
     const panel = page.locator('.rw-expression-panel')
     const own = page.locator('article.rw-post').filter({ has: page.getByText(question, { exact: true }) })
@@ -75,6 +78,7 @@ print("已收到" + turn["question"])
     try {
       await page.addInitScript(value => localStorage.setItem('agentmux.token', value), token)
       await page.goto(origin)
+      await enter()
       await input.fill(label + '你好')
       // IME candidate confirmation must not dispatch the draft, even in WebKit.
       await input.dispatchEvent('keydown', { key: 'Enter', keyCode: 229 })
@@ -186,6 +190,7 @@ print("已收到" + turn["question"])
       }
 
       await page.reload()
+      await enter()
       await stickers.nth(previousStickers).waitFor()
       assert.equal(await stickers.count(), previousStickers + 1)
       if (!phone) {
@@ -199,6 +204,7 @@ print("已收到" + turn["question"])
       await own.locator(chip).click()
       await own.locator(chip).waitFor({ state: 'hidden' })
       await page.reload()
+      await enter()
       await answer.locator(chip).waitFor()
       await own.waitFor()
       assert.equal(await own.locator(chip).count(), 0)
@@ -221,6 +227,20 @@ print("已收到" + turn["question"])
         await page.locator('.rw-own .rw-balloon strong').filter({ hasText: '交付检查' }).waitFor()
       }
       assertInvocations(2)
+      // The receiving CLI must see code unchanged, even if it contains
+      // a department mention or a different employee's name.
+      const code = 'if (ready) {\n  // @全体成员 @未入职\n  deploy()\n}'
+      const request = '检查以下代码\n```ts\n'+code+'\n```'
+      const codeReplies = page.locator('.rw-reply-message .rw-code-block[data-language="ts"] pre code')
+      const previous = await codeReplies.count()
+      await input.fill('@小禾 '+request)
+      await send.click()
+      await page.locator('.am-confirm button').last().click()
+      await codeReplies.nth(previous).waitFor()
+      const sent = JSON.parse(prompts().at(-1).split('\n').find(line=>line.startsWith('{')))
+      assert.equal(sent.question,request)
+      assert.equal(await codeReplies.nth(previous).textContent(),code)
+      assertInvocations(3)
       assert.deepEqual(errors, [])
       console.log('PASS', phone ? 'phone' : 'desktop', 'emoji caret, packs, sticker, reactions, follow-up and reload')
     } catch (e) {

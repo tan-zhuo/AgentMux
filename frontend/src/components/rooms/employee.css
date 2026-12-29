@@ -1,3 +1,25 @@
+.rw-shade[data-contact] {
+  background: #111e370c;
+  backdrop-filter: none;
+}
+.rw-shade[data-contact] > .rw-dialog {
+  position: absolute;
+  width: min(402px, calc(100% - 20px));
+  max-height: min(680px, calc(100dvh - 20px));
+  box-shadow: 0 14px 54px #10214633, 0 3px 12px #1021460c;
+}
+@media (min-width: 620px) {
+  .rw-shade[data-contact] .emp-scroll section { padding-block: 12px; }
+  .rw-shade[data-contact] .emp-row { min-height: 35px; padding-block: 3px; }
+  .rw-shade[data-contact] .emp-scroll h3 { margin-bottom: 6px; }
+  .rw-shade[data-contact] .emp-fields { row-gap: 6px; }
+  .rw-shade[data-contact] .emp-actions { padding-block: 12px; }
+}
+@media (max-width: 619px) {
+  .rw-shade[data-contact] { background: #111e3738; }
+  .rw-shade[data-contact] > .rw-dialog { max-height: calc(100dvh - 20px - env(safe-area-inset-top)); }
+  .rw-shade[data-contact] .emp-actions { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+}
 .emp-card {
   --emp-pad: 22px;
   container: employee / inline-size;
@@ -91,6 +113,12 @@
 .emp-fields dt { min-width: 4em; padding-top: 1px; }
 .emp-manager { gap: 7px; }
 .emp-duty { white-space: pre-wrap; }
+.emp-unavailable, .emp-contact-note { padding-block: 13px 18px; }
+.emp-card .emp-actions button:disabled { opacity: .55; cursor: default; }
+.rw-hub .rw-headshot[data-profile] { border-radius: 50%; }
+.rw-activity-entry, .rw-resource-entry, .pm-person-header, .rw-inbox-entry { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rw-activity-entry > .rw-activity-row, .rw-resource-entry > .rw-resource, .pm-person-header > .pt-load, .rw-inbox-entry > .rw-inbox-row { min-width: 0; flex: 1; }
+.rw-intro-mark > .rw-headshot + .rw-headshot { margin-left: -7px; }
 .emp-fields code { display: block; font-size: 12px; color: var(--am-muted); margin-top: 2px; }
 .emp-row {
   gap: 10px;

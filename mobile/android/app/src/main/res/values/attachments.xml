@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="attachment_saved">Attachment saved</string>
+    <string name="attachment_failed">Could not save attachment</string>
+</resources>

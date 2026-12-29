@@ -91,7 +91,7 @@ type deliveryForge interface {
 type deliveryTurn func(context.Context, cloudBinding, string, string, string, func(string) error) (string, error)
 
 func (b pluginBook) hasDeliveryCredential(text string) bool {
-	if b.hasLaunchCredential(text) {
+	if b.hasLaunchCredential(text) || b.defaultAI.contains(text) {
 		return true
 	}
 	if b.Boss != nil && b.Boss.Key != "" && strings.Contains(text, b.Boss.Key) {
@@ -136,7 +136,7 @@ func (s *CloudService) DeliveryRepo(room string, revision int64, repo DeliveryRe
 		token = b.Repo.Token
 	}
 	meta := repo.Provider + "\n" + repo.Repository + "\n" + repo.Base
-	if _, secret := memory.Redact(meta); secret || extraSecret.MatchString(meta) || b.bossSensitive(meta) || token == "" || len(token) > 4096 || !validToken.MatchString(token) || strings.Contains(meta, token) {
+	if _, secret := memory.Redact(meta); secret || extraSecret.MatchString(meta) || b.bossSensitive(meta) || token == "" || len(token) > 4096 || !validToken.MatchString(token) || strings.Contains(meta, token) || b.railway.contains(token) {
 		return DeliveryOptions{}, errors.New("enter a valid repository token separately from the repository and branch")
 	}
 	if err = b.resetLaunchTargets(); err != nil {

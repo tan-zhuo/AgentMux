@@ -11,6 +11,7 @@ import { confirmAction } from '../../store/useConfirm'
 import { BrandSelect } from '../BrandIcon'
 import { Avatar, Sheet, SheetTitle } from './RoomParts'
 import { useBossText } from './bossText'
+import { useAccountText } from './accountText'
 import type { BossState, BossControl } from './useBoss'
 import './boss.css'
 
@@ -33,6 +34,7 @@ export function BossSettings({boss,project,mention}:{
   boss:BossControl;project?:string;mention:(name:string)=>void
 }) {
   const tx=useBossText()
+  const access=useAccountText()
   const t=useT()
   const lang=useI18n(s=>s.lang)
   const snap=useAppStore(s=>s.snapshot)
@@ -68,6 +70,7 @@ export function BossSettings({boss,project,mention}:{
   const local=id==='claude'||id==='codex'
   const personal=local || state?.sources.find(s=>s.id===id)?.personal
   const api=id.startsWith('api-')
+  const shared=id==='default'
   const provider=api?id.slice(4):state?.sources.find(s=>s.id===id)?.provider
   async function run(action:()=>Promise<void>) {
     if(busy)return
@@ -88,7 +91,7 @@ export function BossSettings({boss,project,mention}:{
         if(!login.signedIn || !login.identity)throw new Error(tx('login'))
         identity=login.identity
       }
-      const grant=disable?{sourceId:''}:{sourceId,identity,model:personal?'':model.trim(),provider,auto}
+      const grant=disable?{sourceId:''}:shared?{sourceId}:{sourceId,identity,model:personal?'':model.trim(),provider,auto}
       const next=await call<BossState>('CloudService','BossSet',room,state.revision,grant,api&&!disable?token.trim():'')
       boss.set(next)
       boss.local(disable)
@@ -128,7 +131,9 @@ export function BossSettings({boss,project,mention}:{
             setModel(state.models.find(p=>'api-'+p.provider===next)?.model || state.sources.find(p=>p.id===next)?.model ||
               state.models.find(p=>p.provider===state.sources.find(s=>s.id===next)?.provider)?.model || '')
           }}>
-            {state.sources.filter(s=>s.id!=='claude' && s.id!=='codex').map(s=><option key={s.id} value={s.id}>{s.name} · {s.provider}</option>)}
+            {state.sources.filter(s=>s.id!=='claude' && s.id!=='codex').map(s=><option key={s.id} value={s.id}>
+              {s.id==='default' ? [access('default'),s.name,s.model].filter(Boolean).join(' · ') : s.name+' · '+s.provider}
+            </option>)}
             {state.desktop && <><option value="codex">ChatGPT · Codex CLI</option><option value="claude">Claude Code CLI</option></>}
             {state.models.map(p=><option key={p.provider} value={'api-'+p.provider}>{p.name} · API Key</option>)}
           </BrandSelect>
@@ -136,9 +141,11 @@ export function BossSettings({boss,project,mention}:{
         {api && <label><span><KeyRound size={14}/> API Key</span>
           <input type="password" className="ba-key" autoComplete="off" value={token} onChange={e=>key(e.target.value)}/>
         </label>}
-        {!personal && <label>{tx('model')}<input className="ba-model" value={model} maxLength={120} onChange={e=>setModel(e.target.value)}/></label>}
-        <p>{tx(personal?'personal':'api')} {!state.desktop && tx('desktop')}</p>
-        <label className="ba-auto"><input type="checkbox" checked={auto} onChange={e=>change(e.target.checked)}/>{tx('auto')}</label>
+        {shared ? <p>{access('inherit')}</p> : <>
+          {!personal && <label>{tx('model')}<input className="ba-model" value={model} maxLength={120} onChange={e=>setModel(e.target.value)}/></label>}
+          <p>{tx(personal?'personal':'api')} {!state.desktop && tx('desktop')}</p>
+          <label className="ba-auto"><input type="checkbox" checked={auto} onChange={e=>change(e.target.checked)}/>{tx('auto')}</label>
+        </>}
         <p>{tx('scope')}</p><p>{tx('consent')}</p>
         {state.employees.length>0 && <section className="ba-members">
           <strong>{tx('staff')} · {state.employees.length}</strong>
@@ -167,8 +174,8 @@ export function BossSettings({boss,project,mention}:{
       {(error||boss.error) && <p role="alert">{error||boss.error} <button className="rw-link" onClick={()=>boss.refresh()}>{t('common.refresh')}</button></p>}
       {state?.enabled||state?.unavailable ? <button className="rw-link ba-disable" disabled={busy} onClick={()=>void setup(true)}>{tx('disable')}</button> :
         <button className="rw-link" disabled={busy} onClick={()=>{boss.local(true);close()}}>{tx('note')}</button>}
-      <button className="rw-btn rw-primary ba-enable" disabled={busy||!state||!!(api&&!token.trim())||!personal&&!model.trim()} onClick={()=>void setup()}>
-        {busy?<LoaderCircle className="rw-sending"/>:<Check/>}{tx('save')}
+      <button className="rw-btn rw-primary ba-enable" disabled={busy||!state||!!(api&&!token.trim())||!shared&&!personal&&!model.trim()} onClick={()=>void setup()}>
+        {busy?<LoaderCircle className="rw-sending"/>:<Check/>}{shared && !state?.inherited ? access('useDefault') : tx('save')}
       </button>
     </footer>
   </Sheet>

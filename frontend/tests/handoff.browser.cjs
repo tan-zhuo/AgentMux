@@ -108,6 +108,7 @@ else: raise Exception(phase)
     try {
       await page.addInitScript(v => localStorage.setItem('agentmux.token', v),token)
       await page.goto(origin)
+      if (phone) await $('.rw-channel').filter({ hasText: '全员工作群' }).click()
       await press($('.rw-workflow'))
       await $('.wf-template select').selectOption(phone ? saved.id : 'confirmation')
       if (!phone) {
@@ -131,7 +132,8 @@ else: raise Exception(phase)
       if (!phone) {
         await press($('.wf-save'))
         await $('.wc-feedback [role=status]').waitFor()
-        saved = (await rpc('OrchService.RoomWorkflows')).templates[0]
+        saved = (await rpc('OrchService.WorkflowCatalog')).templates[0]
+        assert.equal(saved.roomId, 'all')
         assert.equal(saved.steps[1].handoffs[0].reviewerId, hires[2].id)
         assert.equal(saved.steps[1].handoffs[0].rounds, 2)
       }

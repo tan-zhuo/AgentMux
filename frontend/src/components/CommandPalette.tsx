@@ -1,8 +1,9 @@
-﻿import clsx from 'clsx'
+import { GlobalSearch } from './GlobalSearch'
+import clsx from 'clsx'
 import {
   Activity,
   Bot,
-  Search,
+  ArrowLeft,
   Expand,
   FolderTree,
   Laptop,
@@ -32,7 +33,7 @@ import { useTheme } from '../store/useTheme'
 import { usePresence } from '../lib/motion'
 import type { MsgKey } from '../lib/i18n'
 import { startMessage } from '../lib/agentStatus'
-import { openOverview, openTools } from './desktop/navigation'
+import { openProjects, openTools } from './desktop/navigation'
 import { usePhoneLayout } from '../lib/useCompact'
 import { useTools } from './useTools'
 import { Kbd } from './ui'
@@ -61,6 +62,19 @@ interface Command {
 /** Cmd/Ctrl+K palette. With hundreds of projects, typing a name beats hunting
  *  through the tree. */
 export function CommandPalette() {
+  const live = useAppStore(s=>s.paletteOpen)
+  const [commands, setCommands] = useState(false)
+  useEffect(()=>{
+    const open = ()=>setCommands(true)
+    window.addEventListener('agentmux:commands', open)
+    return ()=>window.removeEventListener('agentmux:commands', open)
+  },[])
+  useEffect(()=>{ if(!live) setCommands(false) },[live])
+  if(!live) return null
+  return commands ? <Commands back={()=>setCommands(false)}/> : <GlobalSearch commands={()=>setCommands(true)}/>
+}
+
+function Commands({back}:{back:()=>void}) {
   const overview = useAppStore((s) => s.overview)
   const live = useAppStore((s) => s.paletteOpen)
   const { value: held, exiting } = usePresence(live ? true : null)
@@ -95,13 +109,13 @@ export function CommandPalette() {
     const out: Command[] = [
       {
         id: 'switch-view',
-        label: t(overview ? 'overview.workspace' : 'overview.title'),
+        label: t(overview ? 'overview.workspace' : 'overview.projects'),
         icon: overview ? TerminalSquare : LayoutGrid,
         section: 'actions',
         run: () => {
           if (overview) useAppStore.getState().setOverview(false)
           else if (phone) window.dispatchEvent(new Event('phone:home'))
-          else openOverview()
+          else openProjects()
         },
       },
       {
@@ -403,7 +417,7 @@ export function CommandPalette() {
         {/* Spotlight's field: a glyph on the left, large type, and nothing
             else on the line. The strip itself is the field — no inset box. */}
         <div className="flex items-center gap-3 border-b hairline px-4">
-          <Search size={17} className="shrink-0 text-ink-500" strokeWidth={2.2} />
+          <button className="gs-btn" aria-label={t('team.back')} onClick={back}><ArrowLeft size={18}/></button>
           <input
             ref={inputRef}
             aria-label={t('palette.placeholder')}

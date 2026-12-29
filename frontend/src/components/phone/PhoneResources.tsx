@@ -1,3 +1,4 @@
+import { useLocationRequest, located } from '../useSearchNavigation'
 import clsx from 'clsx'
 import {
   Activity, Bot, Boxes, ChevronLeft, ChevronRight, ClipboardCopy, Ellipsis, Folder, FolderOpen,
@@ -9,33 +10,29 @@ import { CliMark } from '../desktop/CliMark'
 import { statusLabel } from '../../lib/agentStatus'
 import { errText, servers, tree } from '../../lib/api'
 import { copyText } from '../../lib/clipboard'
-import type { TFunc } from '../../lib/i18n'
+import { deleteProject } from '../../lib/deleteProject'
 import { cliName, taskState } from '../../lib/overview'
 import { isDesktopKind, isLocalKind, type Agent, type Server, type Workspace } from '../../lib/types'
 import { probeSummary } from '../../lib/tmuxHealth'
-import { FleetMeters, FleetToolbar } from '../Fleet'
-import { useFleet } from '../useFleet'
+import { FleetMeters } from '../Fleet'
+import { HostInventory, type CloudLinks } from '../HostInventory'
+import { useHostInventory } from '../useHostInventory'
 import { HostRuntime } from '../TmuxHealth'
 import { hostTool } from '../desktop/navigation'
 import { LoadFailure } from '../LoadFailure'
+import { HostSessions } from './PhoneSessions'
+import { phoneAddress } from './phoneAddress'
 import { useAppStore, type Selection } from '../../store/useAppStore'
 import { confirmAction, type ConfirmRequest } from '../../store/useConfirm'
 import { anchorBelow, openContextMenu, separator, type MenuItem } from '../../store/useContextMenu'
 import { useDialogs } from '../../store/useDialogs'
 import { useT } from '../../store/useI18n'
+import './phoneDirectory.css'
 
 const link = 'inline-flex min-h-11 items-center justify-center gap-1 px-1 text-[15px] font-medium text-accent active:opacity-60'
 
 function hostIcon(s: Server) {
   return isLocalKind(s.kind) ? Laptop : isDesktopKind(s.kind) ? Monitor : ServerIcon
-}
-
-function address(s: Server, t: TFunc) {
-  if (s.kind === 'local') return t('tree.thisComputer')
-  if (s.kind === 'localwin') return t('tree.thisComputerWin')
-  const host = s.host.includes(':') && !s.host.startsWith('[') ? '[' + s.host + ']' : s.host
-  const user = s.username && !isDesktopKind(s.kind) ? s.username + '@' : ''
-  return user + host + (s.port && (s.port !== 22 || isDesktopKind(s.kind)) ? ':' + s.port : '')
 }
 
 function HostStatus({ server }: { server: Server }) {
@@ -62,18 +59,19 @@ function More({ items, name }: { items: MenuItem[]; name: string }) {
   )
 }
 
-function Row({ icon: Icon, cli, title, subtitle, note, onClick, menu, children }: {
-  children?:ReactNode
+function Row({ icon: Icon, cli, title, subtitle, note, onClick, menu, children, checkbox }: {
+  checkbox?:ReactNode; children?:ReactNode
   icon: LucideIcon; cli?: string; title: string; subtitle: string; note?: ReactNode; onClick: () => void; menu?: MenuItem[]
 }) {
   return (
-    <li className="ph-row">
+    <li className="ph-row" data-shortcut={Icon === Folder ? 'files' : Icon === Boxes ? 'workspace' : undefined}>
+      {checkbox}
       <button onClick={onClick} className="ph-pick">
         {cli ? <CliMark cli={cli} /> : <span className="ph-glyph"><Icon size={21} /></span>}
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2">
             <strong className="flex-1 truncate">{title}</strong>
-            {note && <span className="flex items-center text-[13px] whitespace-nowrap text-ink-300 tabular-nums">{note}</span>}
+            {note && <span className="pd-row-status">{note}</span>}
           </span>
           <small className="block truncate">{subtitle}</small>
         </span>
@@ -99,7 +97,7 @@ function Action({ icon: Icon, label, onClick, disabled, busy }: {
   icon: LucideIcon; label: string; onClick: () => void; disabled?: boolean; busy?: boolean
 }) {
   return (
-    <button className="flex min-h-[70px] min-w-0 flex-1 flex-col items-center justify-center gap-1.5 rounded-xl px-1 py-2 text-[13px] font-medium text-ink-200 active:bg-(--phone-tint) disabled:opacity-50"
+    <button className="pd-action"
       disabled={disabled} aria-busy={busy} onClick={onClick}>
       {busy ? <LoaderCircle size={21} className="animate-spin text-accent" /> : <Icon size={21} className="text-accent" />}
       {label}
@@ -150,7 +148,7 @@ function HostActions({ server, workspace }: { server: Server; workspace?: Worksp
   }
 
   return (
-    <div className="mt-4 flex items-stretch border-t border-(--phone-border) pt-2">
+    <div className="pd-actions">
       {desktop ? <Action icon={Monitor} label={t('tree.openDesktop')} onClick={() => launch('desktop')} /> : <>
         <Action icon={Terminal} label={t('overview.terminal')} onClick={() => launch('shell')} />
         <Action icon={FolderOpen} label={t('phone.files')} onClick={() => launch('files')} />
@@ -196,10 +194,13 @@ function AgentRow({ agent, workspace, onDetails, inspect }: { inspect: (id: stri
 
 type Tab = 'hosts' | 'projects'
 
-export function PhoneResources({ onTools, inspect, active }: { onTools: () => void; inspect: (id: string) => void; active: boolean }) {
+export function PhoneResources({ onTools, onSessions, inspect, active, ...links }: CloudLinks & {
+  onTools: () => void; onSessions: () => void; inspect: (id: string) => void; active: boolean
+}) {
   const t = useT()
   const open = useDialogs((s) => s.open)
   const snapshot = useAppStore((s) => s.snapshot)
+  const sessionCount = useAppStore(s => s.tabs.length)
   const desktopSupport = useAppStore((s) => s.desktopSupport)
   const loadError = useAppStore(s => s.loadError)
   const loading = useAppStore(s => s.loading)
@@ -207,10 +208,24 @@ export function PhoneResources({ onTools, inspect, active }: { onTools: () => vo
   const [search, setSearch] = useState('')
   const [detail, setDetail] = useState('')
   const [workspaceId, setWorkspaceId] = useState('')
+  const target = useLocationRequest(s=>s.pending)
+  useEffect(()=>{
+    if(!active || !target) return
+    const {kind,id}=target
+    if(kind==='host'||kind==='cloud'||kind==='group'||kind==='page'&&['cloud','wall','list'].includes(id)){
+      setTab('hosts')
+      setWorkspaceId('')
+      setDetail(kind==='host'?id:'')
+      if(kind==='host'){
+        useAppStore.getState().select({kind:'server',id})
+        located()
+      }
+    }
+  },[active,target])
   const hosts = tab === 'hosts'
-  const host = snapshot.servers.find((s) => hosts && s.id === detail)
-  const fleet = useFleet(active && hosts && !loading && !loadError && !host)
-  const project = snapshot.projects.find((p) => !hosts && p.id === detail)
+  const host = hosts && detail ? snapshot.servers.find((s) => s.id === detail) : undefined
+  const model = useHostInventory(active && hosts && !loading && !loadError && !host,true)
+  const project = !hosts && detail ? snapshot.projects.find((p) => p.id === detail) : undefined
   const parent = host ?? project
   const groups = useMemo(() => {
     const byProject = new Map<string, Workspace[]>()
@@ -260,13 +275,13 @@ export function PhoneResources({ onTools, inspect, active }: { onTools: () => vo
       if (event.defaultPrevented || !scroll.current?.getClientRects().length) return
       if (workspace) setWorkspaceId('')
       else if (parent) setDetail('')
-      else if (search) setSearch('')
+      else if (!hosts && search) setSearch('')
       else return
       event.preventDefault()
     }
     window.addEventListener('phone:back', back)
     return () => window.removeEventListener('phone:back', back)
-  }, [workspace, parent, search])
+  }, [workspace, parent, search, hosts])
 
   function viewDetails(selection: Selection) {
     const { select, setRightPanel } = useAppStore.getState()
@@ -285,58 +300,63 @@ export function PhoneResources({ onTools, inspect, active }: { onTools: () => vo
   }
 
   function list() {
-    const matchingHosts = snapshot.servers.filter((s) => !query || hit(s.name, s.host, s.username, address(s, t), ...(s.tags ?? [])))
-    const foundHosts = fleet.rows(matchingHosts)
-    const restricted = hosts && fleet.filter!=='all'
-    const foundProjects = snapshot.projects.filter((p) => !query || hit(p.name, p.description)
+    const foundProjects = hosts || !query ? snapshot.projects : snapshot.projects.filter((p) => hit(p.name, p.description)
       || groups.byProject.get(p.id)?.some(workspaceMatches))
     const searchLabel = t(hosts ? 'phone.findHost' : 'phone.findProject')
     const createLabel = t(hosts ? 'server.addHost' : 'project.new')
-    const count = hosts ? foundHosts.length : foundProjects.length
+    const count = hosts ? snapshot.servers.length : foundProjects.length
     return <>
-      <header className="ph-header gap-1">
+      <header className="ph-header">
         <h1 className="mr-auto">{t('phone.resources')}</h1>
-        <button className="ph-icon" aria-label={t('phone.tools')} onClick={onTools}><Wrench size={20} /></button>
-        {(count > 0 || query || restricted) && <button className="ph-icon ph-filled" aria-label={createLabel} onClick={create}><Plus size={24} /></button>}
+        {(hosts ? model.view!=='cloud' : count > 0 || query) && <button className="ph-icon ph-filled" aria-label={createLabel} onClick={create}><Plus size={24} /></button>}
       </header>
-      <div role="group" aria-label={t('phone.resources')} className="mb-3 grid grid-cols-2 rounded-2xl bg-ink-100/5 p-1">
-        {(['hosts', 'projects'] as const).map((key) => (
-          <button key={key} aria-label={t(key === 'hosts' ? 'overview.hosts' : 'overview.projects')} aria-pressed={key === tab} onClick={() => { setTab(key); fleet.setFilter('all'); show('') }}
-            className={clsx('flex min-h-11 items-center justify-center gap-2 rounded-xl font-medium',
-              key === tab ? 'bg-(--phone-tint) text-accent ring-1 ring-accent/25' : 'text-ink-300')}>
-            {t(key === 'hosts' ? 'overview.hosts' : 'overview.projects')}
-            <span className="text-[13px] tabular-nums">
-              {key === 'hosts' ? matchingHosts.length : foundProjects.length}
-            </span>
+      <div className="pd-navigation">
+        <div role="group" aria-label={t('phone.resources')} className="pd-tabs">
+          {(['hosts', 'projects'] as const).map((key) => (
+            <button key={key} aria-label={t(key === 'hosts' ? 'overview.hosts' : 'overview.projects')} aria-pressed={key === tab}
+              onClick={() => { setTab(key); show('') }}>
+              {t(key === 'hosts' ? 'overview.hosts' : 'overview.projects')}
+              <span>{key === 'hosts' ? snapshot.servers.length : foundProjects.length}</span>
+            </button>
+          ))}
+        </div>
+        {hosts && <div className="ph-host-shortcuts">
+          <button className="ph-sessions-link" title={t('phone.manage')} onClick={onSessions}>
+            <Terminal size={17} /><span>{t('overview.terminal')}</span>
+            {sessionCount > 0 && <b>{sessionCount}</b>}
           </button>
-        ))}
+          <button title={t('tools.title')} onClick={onTools}><Wrench size={17} /><span>{t('phone.tools')}</span></button>
+        </div>}
       </div>
-      <div className="mb-5 flex min-h-11 items-center gap-2.5 rounded-[13px] bg-ink-100/5 pl-3.5 text-ink-300 focus-within:ring-1 focus-within:ring-accent">
-        <Search size={18} className="shrink-0" />
-        <input aria-label={searchLabel} placeholder={searchLabel} autoCapitalize="off" autoComplete="off" spellCheck={false}
-          value={search} onChange={(e) => setSearch(e.target.value)} enterKeyHint="search"
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur() }}
-          className="h-11 min-w-0 flex-1 bg-transparent pr-2 text-base text-ink-100 outline-none placeholder:text-[15px] placeholder:text-ink-300" />
-        {search && <button className="ph-icon" aria-label={t('tree.clear')} onClick={() => setSearch('')}><X size={18} /></button>}
-      </div>
-      {hosts && <FleetToolbar fleet={fleet} hosts={matchingHosts}/>}
-      {loadError ? <LoadFailure error={loadError} /> : loading ? <div className="ph-blank">{t('common.loading')}</div> : !count ? query || restricted ? <Blank icon={Search} text={t('palette.noMatches')}>
-        <button className={link} onClick={() => { setSearch(''); fleet.setFilter('all') }}>{t('overview.clear')}</button>
-      </Blank> : <Blank icon={hosts ? ServerIcon : Folder} text={t(hosts ? 'tree.getStarted' : 'tree.noProjects')}>
-        <button className={link} onClick={create}><Plus size={18} />{createLabel}</button>
-      </Blank> : (
-        <ul className="ph-list">
-          {hosts ? foundHosts.map((s) => {
-            const reading = fleet.items.get(s.id)
-            return <Row key={s.id} icon={hostIcon(s)} title={s.name} subtitle={address(s, t)}
-              note={<HostStatus server={s} />} onClick={() => show(s.id)}>
+      {hosts ? (loadError ? <LoadFailure error={loadError}/> : loading ? <div className="ph-blank">{t('common.loading')}</div> :
+        <HostInventory model={model} {...links} inspect={show}
+          render={(s,checkbox,group)=>{
+            const reading = model.fleet.items.get(s.id)
+            return <Row key={s.id} checkbox={checkbox} icon={hostIcon(s)} title={s.name}
+              subtitle={(group?group+' · ':'')+phoneAddress(s,t)} note={<HostStatus server={s}/>} onClick={()=>show(s.id)}>
               {reading && <FleetMeters server={s} reading={reading} onOpen={() => {
                 const store = useAppStore.getState()
                 store.select({kind:'server',id:s.id})
                 store.setRightPanel('metrics')
               }}/>}
             </Row>
-          }) : foundProjects.map((p) => {
+          }}
+          empty={<Blank icon={ServerIcon} text={t('tree.getStarted')}/>}
+        />) : <>
+      <div className="pd-search">
+        <Search size={17} />
+        <input aria-label={searchLabel} placeholder={searchLabel} autoCapitalize="off" autoComplete="off" spellCheck={false}
+          value={search} onChange={(e) => setSearch(e.target.value)} enterKeyHint="search"
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur() }} />
+        {search && <button className="ph-icon" aria-label={t('tree.clear')} onClick={() => setSearch('')}><X size={18} /></button>}
+      </div>
+      {loadError ? <LoadFailure error={loadError} /> : loading ? <div className="ph-blank">{t('common.loading')}</div> : !count ? query ? <Blank icon={Search} text={t('palette.noMatches')}>
+        <button className={link} onClick={() => setSearch('')}>{t('overview.clear')}</button>
+      </Blank> : <Blank icon={Folder} text={t('tree.noProjects')}>
+        <button className={link} onClick={create}><Plus size={18} />{createLabel}</button>
+      </Blank> : (
+        <ul className="ph-list">
+          {foundProjects.map((p) => {
             const spaces = groups.byProject.get(p.id) ?? []
             const total = spaces.reduce((sum, w) => sum + (groups.byWorkspace.get(w.id)?.length ?? 0), 0)
             return <Row key={p.id} icon={Folder} title={p.name}
@@ -345,6 +365,7 @@ export function PhoneResources({ onTools, inspect, active }: { onTools: () => vo
           })}
         </ul>
       )}
+      </>}
     </>
   }
 
@@ -382,10 +403,7 @@ export function PhoneResources({ onTools, inspect, active }: { onTools: () => vo
       }, () => servers.remove(host.id)) },
     ]
     if (project) return [
-      { label: t('tree.deleteProject'), danger: true, icon: Trash2, onSelect: () => remove({
-        title: t('confirm.deleteProject.title', { name: project.name }), message: t('confirm.deleteProject.message'),
-        reassurance: t('confirm.deleteProject.reassurance'), confirmLabel: t('tree.deleteProject'),
-      }, () => tree.deleteProject(project.id)) },
+      { label: t('tree.deleteProject'), danger: true, icon: Trash2, onSelect: () => { void deleteProject(project) } },
     ]
     return []
   }
@@ -395,8 +413,8 @@ export function PhoneResources({ onTools, inspect, active }: { onTools: () => vo
     // without hiding sibling workspaces or a newly created one.
     const rows = childMatch ? [...workspaces].sort((a, b) => Number(workspaceMatches(b)) - Number(workspaceMatches(a))) : workspaces
     return <>
-      <div className="mt-4 mb-2 flex min-h-11 items-center justify-between gap-2">
-        <h2 className="text-base font-semibold">{t('panel.workspacesCount', { n: workspaces.length })}</h2>
+      <div className="pd-group-head">
+        <h2>{t('panel.workspacesCount', { n: workspaces.length })}</h2>
         {project && (canAddWorkspace
           ? <button className={link} onClick={() => open({ kind: 'workspace', projectId: project.id })}><Plus size={18} />{t('workspace.new')}</button>
           : <button className={link} onClick={() => open({ kind: 'server' })}><Plus size={18} />{t('server.addHost')}</button>)}
@@ -421,8 +439,8 @@ export function PhoneResources({ onTools, inspect, active }: { onTools: () => vo
   function agentList(ws: Workspace) {
     const rows = childMatch ? [...agents].sort((a, b) => Number(agentMatches(b)) - Number(agentMatches(a))) : agents
     return <>
-      <div className="mt-4 mb-2 flex min-h-11 items-center justify-between gap-2">
-        <h2 className="text-base font-semibold">Agent <span className="text-ink-300">{agents.length}</span></h2>
+      <div className="pd-group-head">
+        <h2>Agent {agents.length}</h2>
         {server && <button className={link} onClick={() => open({ kind: 'agent', workspaceId: ws.id })}><Plus size={18} />{t('agent.new')}</button>}
       </div>
       {agents.length ? <ul className="ph-list">
@@ -438,12 +456,12 @@ export function PhoneResources({ onTools, inspect, active }: { onTools: () => vo
   const Icon = workspace ? Boxes : host ? hostIcon(host) : Folder
   return (
     <main ref={scroll} key={screen} onScroll={(e) => offsets.current.set(screen, e.currentTarget.scrollTop)}
-      className="ph-page ph-scroll">
+      className="ph-page ph-scroll ph-directory">
       {selected && parent ? <>
-        <header className="ph-header gap-1">
-          <button className={clsx(link, '-ml-2 mr-auto min-w-0')} aria-label={t('team.back')}
+        <header className="ph-header pd-backbar">
+          <button className={clsx(link, 'pd-crumb')} aria-label={t('team.back')}
             onClick={() => workspace ? setWorkspaceId('') : setDetail('')}>
-            <ChevronLeft size={22} className="shrink-0" />
+            <ChevronLeft size={24} className="shrink-0" />
             <span className="truncate">{workspace ? parent.name : t(hosts ? 'overview.hosts' : 'overview.projects')}</span>
           </button>
           <button className="ph-icon" aria-label={t(workspace ? 'tree.editWorkspace' : host ? 'tree.editServer' : 'tree.editProject')}
@@ -452,13 +470,13 @@ export function PhoneResources({ onTools, inspect, active }: { onTools: () => vo
           </button>
           <More name={title ?? selected.name} items={menu()} />
         </header>
-        <div className={clsx('ph-list p-4', server && 'pb-2')}>
+        <div className="ph-list pd-identity" data-shortcut={workspace ? 'workspace' : project ? 'files' : undefined}>
           <div className="flex items-center gap-3">
-            <span className="grid size-12 shrink-0 place-items-center rounded-[14px] bg-(--phone-tint) text-accent"><Icon size={25} /></span>
+            <span className="ph-glyph"><Icon size={23} /></span>
             <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-              <h1 className="text-xl font-bold select-text">{title}</h1>
+              <h1 className="select-text">{title}</h1>
               {server && <p className="mt-1 flex flex-wrap items-center gap-x-2 text-[13px] text-ink-300">
-                <HostStatus server={server} /><span className="select-text">{workspace && title !== server.name ? server.name : address(server, t)}</span>
+                <HostStatus server={server} /><span className="select-text">{workspace && title !== server.name ? server.name : phoneAddress(server, t)}</span>
               </p>}
               {!workspace && project?.description && <p className="mt-1 whitespace-pre-line text-ink-300 select-text">{project.description}</p>}
             </div>
@@ -468,7 +486,7 @@ export function PhoneResources({ onTools, inspect, active }: { onTools: () => vo
           </p>}
           {server && <HostActions server={server} workspace={workspace} />}
         </div>
-        {host && !workspace && !isDesktopKind(host.kind) && <div className="mt-3">
+        {host && !workspace && !isDesktopKind(host.kind) && <div className="pd-tools">
           {active && connected && <HostRuntime key={host.id} serverId={host.id} />}
           <div className="am-task-links">
             <button onClick={() => hostTool(host.id, 'tmux')}>{t('tools.tmux')}</button>
@@ -476,6 +494,7 @@ export function PhoneResources({ onTools, inspect, active }: { onTools: () => vo
             <button onClick={() => hostTool(host.id, 'metrics')}>{t('tools.metrics')}</button>
           </div>
         </div>}
+        {server && <HostSessions serverId={server.id} workspaceId={workspace?.id} />}
         {workspace ? agentList(workspace) : (!host || !isDesktopKind(host.kind)) && workspaceList()}
       </> : list()}
     </main>

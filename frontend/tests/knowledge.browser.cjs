@@ -165,7 +165,8 @@ print(os.path.basename(os.getcwd()) + "已收到")
     await $('.rw-tabs button').first().click()
     for (const [i, { nickname }] of profiles.entries()) {
       const allowed = documents.filter(doc => doc.enabled && (!doc.departmentId || doc.departmentId === departments[i].id))
-      await $('.rw-person-name').filter({ hasText: nickname }).click()
+      await $('.rw-top .rw-expand').click()
+      await $('.mx-room-details .rw-roster .rw-person-name').filter({ hasText: nickname }).click()
       await $('.rw-dialog').filter({ hasText: '公司知识' }).waitFor()
       assert.equal(await $('.emp-identity h2').innerText(), nickname)
       for (const doc of allowed) {

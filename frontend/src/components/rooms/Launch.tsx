@@ -9,6 +9,7 @@ import { RepoSettings } from './Delivery'
 import { LaunchEnvironment } from './LaunchEnvironment'
 import { Avatar, Sheet } from './RoomParts'
 import { useLaunchText } from './launchText'
+import { useAccountText } from './accountText'
 import { Setup } from './Setup'
 import { setupStatus } from './setupText'
 import './launch.css'
@@ -26,8 +27,14 @@ export interface LaunchPanel {
   run: (operation: () => Promise<LaunchState | void>, options?: {secret?: string | string[]; success?: string; deploy?: boolean}) => Promise<void>
 }
 
-function sectionMeta(section: Section, s: LaunchState, tx: ReturnType<typeof useLaunchText>) {
-  if (section==='setup') return s.setup?setupStatus(s.setup.status):s.autoSetup?tx('automaticLinked')+' · '+s.autoSetup.owner:tx('fromChat')
+function sectionMeta(section: Section, s: LaunchState, tx: ReturnType<typeof useLaunchText>, access: ReturnType<typeof useAccountText>) {
+  if (section==='setup') {
+    if (s.setup) return setupStatus(s.setup.status)
+    if (!s.autoSetup) return tx('fromChat')
+    if (s.autoSetup.unavailable) return access('missing')
+    if (s.autoSetup.roomId || s.autoSetup.projectId) return access('limited')
+    return tx('automaticLinked')+' · '+s.autoSetup.owner
+  }
   if (section==='brief') return s.phase || s.goal || tx('optional')
   if (section==='repo') return s.repo?.repository || 'GitHub / GitLab'
   if (section==='people') return tx(s.share?'shareOn':'shareOff')
@@ -36,7 +43,7 @@ function sectionMeta(section: Section, s: LaunchState, tx: ReturnType<typeof use
 }
 
 export function Launch({room,name,close,reviewed,initialSection,connectAssistant}: {connectAssistant?:()=>void;initialSection?:'setup'|'test'|'production';reviewed?:Delivery;room:string;name:string;close:()=>void}) {
-  const tx=useLaunchText(), t=useT()
+  const tx=useLaunchText(), t=useT(), access=useAccountText()
   const [state,update]=useState<LaunchState>()
   const [section,select]=useState<Section>(initialSection??(reviewed?'test':'brief'))
   const [busy,wait]=useState(true)
@@ -132,7 +139,7 @@ export function Launch({room,name,close,reviewed,initialSection,connectAssistant
         {sections.map(([id,Icon])=><button key={id} className="ls-tab" data-section={id} aria-pressed={section===id} disabled={busy}
           onClick={()=>void go(id)} aria-label={tx(id)}>
           <Icon size={18}/><span><b>{tx(id)}</b><em>{tx(id+'Short' as `${Section}Short`)}</em>
-            {state && <small>{section===id && changed ? tx('unsaved') : sectionMeta(id,state,tx)}</small>}</span>
+            {state && <small>{section===id && changed ? tx('unsaved') : sectionMeta(id,state,tx,access)}</small>}</span>
         </button>)}
       </nav>
       <div className="ls-main">

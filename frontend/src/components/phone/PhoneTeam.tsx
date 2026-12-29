@@ -36,6 +36,13 @@ const copy = {
 }
 const useCopy = () => useI18n((s) => copy[s.lang])
 
+const setupSteps = {
+  zh: ['协作目标', '团队成员', '执行设置'],
+  'zh-Hant': ['協作目標', '團隊成員', '執行設定'],
+  en: ['Goal', 'Members', 'Settings'],
+  ja: ['目標', 'メンバー', '実行設定'],
+}
+
 interface Props {
   active: boolean
   power: ReactNode
@@ -88,7 +95,7 @@ function Page({ state, title, back, action, footer, children, page, position }: 
     <div className="phone-team flex h-full min-h-0 min-w-0 flex-col">
       <header className={clsx('ptm-head', back && 'ptm-detail-head')}>
         {back && <button className="ptm-icon -ml-3" onClick={back} disabled={busy} aria-label={t('team.back')}><ArrowLeft size={22} /></button>}
-        <h1 className={clsx('min-w-0 flex-1 font-bold', back ? 'text-[17px]' : 'text-[26px]')}>{title}</h1>
+        <h1 className="min-w-0 flex-1 truncate" title={title}>{title}</h1>
         {action}
       </header>
       <div ref={scroll} onScroll={event => { if (position) position.current = event.currentTarget.scrollTop }} className="ptm-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
@@ -140,7 +147,7 @@ function Agent({ cli }: { cli?: string }) {
 function Modes({ selected, choose }: { selected?: TeamMode; choose: (mode: TeamMode) => void }) {
   const t = useT()
   return (
-    <section>
+    <section className="ptm-modes">
       <h2 className="ptm-heading">{t('team.mode')}</h2>
       <div className="ptm-panel">
         {modes.map(([mode, label, hint, Icon]) =>
@@ -167,7 +174,7 @@ function Home({ state, start, resume }: { state: Props; start: (mode: TeamMode) 
   const create = <button className="ptm-primary" disabled={busy} onClick={() => start('review')}><Plus size={19} />{t('team.new')}</button>
   return (
     <Page state={state} page="home" title={t('team.short')} action={history.length > 0 && create}>
-      <div className="space-y-6">
+      <div className="ptm-home">
         {state.power}
         {state.hasSetup && <button className="ptm-row ptm-panel w-full" onClick={resume} disabled={busy}>
           <span className="min-w-0 flex-1">
@@ -188,7 +195,7 @@ function Home({ state, start, resume }: { state: Props; start: (mode: TeamMode) 
             <Modes choose={start} />
           </>}
         {groups.map((list, i) => list.length > 0 &&
-          <section key={i}>
+          <section key={i} className="ptm-log">
             <h2 className="ptm-heading">
               {i === 1 && <History size={17} />}{t(i ? 'team.history' : 'team.running')}
             </h2>
@@ -233,7 +240,7 @@ function Members({ state, selected }: { state: Props; selected: (Task | undefine
           <button className="ptm-link" onClick={create}><Plus size={18} />{createLabel}</button>
         </div>
       ) : <>
-        <div className="space-y-3">
+        <div className="ptm-members">
           {members.map((member, i) => {
             const a = selected[i]
             const change = (patch: Partial<TeamMember>) => setMembers(members.map((m, j) => i === j ? { ...m, ...patch } : m))
@@ -280,6 +287,7 @@ function Members({ state, selected }: { state: Props; selected: (Task | undefine
 function Setup({ state, step, go }: { state: Props; step: number; go: (n: number) => void }) {
   const t = useT()
   const words = useCopy()
+  const steps = useI18n(s => setupSteps[s.lang])
   const { request, update, choices, busy, enabled, act } = state
   const { goal, members, mode, git, planner } = request
   const selected = members.map((m) => choices.find((a) => a.agent.id === m.agentId))
@@ -297,9 +305,11 @@ function Setup({ state, step, go }: { state: Props; step: number; go: (n: number
   return (
     <Page state={state} page={step} title={t('team.new')} back={() => go(step - 1)} footer={button}
       action={<span className="ptm-note tabular-nums">{step} / 3</span>}>
-      <div className="mb-5 flex gap-1.5" aria-hidden>
-        {[1, 2, 3].map((n) => <i key={n} className={clsx('h-1 flex-1 rounded-full', step >= n ? 'bg-accent' : 'bg-ink-100/10')} />)}
-      </div>
+      <ol className="ptm-progress">
+        {steps.map((label, i) => <li key={label} aria-current={step === i + 1 ? 'step' : undefined} data-done={step > i + 1}>
+          <span>{step > i + 1 ? <Check size={13}/> : i + 1}</span>{label}
+        </li>)}
+      </ol>
       {step === 1 && <>
         <div className="mb-3">{state.power}</div>
         {state.missingEntry && <p className="tm-run-warn mb-3">{t('flow.ineligible')} {t('flow.requirements')}</p>}

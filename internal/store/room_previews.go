@@ -12,9 +12,10 @@ type RoomReply struct {
 }
 
 type RoomPreview struct {
-	RoomID  string `json:"roomId"`
-	Status  string `json:"status,omitempty"`
-	Sticker string `json:"sticker,omitempty"`
+	Attachments []RoomAttachment `json:"attachments,omitempty"`
+	RoomID      string           `json:"roomId"`
+	Status      string           `json:"status,omitempty"`
+	Sticker     string           `json:"sticker,omitempty"`
 	RoomReply
 }
 
@@ -62,10 +63,15 @@ func (s *Store) RoomPreviews(ids []string) ([]RoomPreview, error) {
 			}
 		} else if item.Text, err = s.cipher.Open(note); err != nil {
 			return nil, err
-		} else if text, sender, e := decodeAssistant(item.Text); e != nil {
+		} else if text, sender, files, e := decodeRoomPost(item.RoomID, item.Text); e != nil {
 			return nil, e
 		} else if sender != nil {
 			item.Name, item.AgentID, item.Text = sender.Name, sender.ID, text
+		} else if len(files) > 0 {
+			item.Attachments, item.Text = files, text
+			if text == "" {
+				item.Text = files[0].Name
+			}
 		} else if len(sticker) > 0 {
 			if item.Sticker, err = s.cipher.Open(sticker); err != nil {
 				return nil, err

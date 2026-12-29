@@ -1,11 +1,12 @@
 import { BookOpen, ChevronDown, FileCode2, FileImage, FileSpreadsheet, FileText, LoaderCircle, Presentation, RefreshCw, RotateCw, Trash2, UserSearch } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { libraryFiles, useLibraryInvalidation, type LibraryFile, type LibraryHit, type LibraryScope } from '../../lib/libraryFiles'
 import { confirmAction } from '../../store/useConfirm'
 import { useFmt, useI18n, useT } from '../../store/useI18n'
 import { LibraryLookup, Passage } from './LibraryLookup'
 import { LibraryUpload } from './LibraryUpload'
 import { libraryError, libraryText } from './libraryFilesText'
+import { missingResult, type RoomSearchTarget } from './roomSearch'
 import './libraryFiles.css'
 
 function FileIcon({ name }: { name: string }) {
@@ -18,11 +19,14 @@ function FileIcon({ name }: { name: string }) {
   return <span className="rl-format" data-type={type}><Icon size={19}/></span>
 }
 
-function FilePreview({ file }: { file: LibraryFile }) {
+function FilePreview({ file, part }: { file: LibraryFile; part?: number }) {
   const t = useT()
   const lang = useI18n(s => s.lang)
   const tx = libraryText(lang)
-  const [offset, next] = useState(0)
+  const [start, begin] = useState((part ?? 1) - 1)
+  const [offset, next] = useState(start)
+  const container = useRef<HTMLDivElement>(null)
+  const positioned = useRef(false)
   const [retry, refresh] = useState(0)
   const [pages, show] = useState<LibraryHit[]>([])
   const [error, warn] = useState('')
@@ -34,26 +38,41 @@ function FilePreview({ file }: { file: LibraryFile }) {
     warn('')
     void libraryFiles.preview({ scope, scopeId, id, version }, offset).then(hits => {
       if (!active) return
-      if (!hits?.length || hits.some(hit => hit.id !== id || hit.version !== version ||
+      if (!hits?.length || hits.some((hit, i) => hit.number !== offset + i + 1 || hit.id !== id || hit.version !== version ||
         hit.scope !== scope || hit.scopeId !== scopeId)) throw new Error('knowledge: changed')
-      show(prev => [...prev.slice(0, offset), ...hits])
+      show(prev => [...prev.slice(0, offset - start), ...hits])
     }).catch(e => { if (active) warn(libraryError(e, lang)) })
       .finally(() => { if (active) wait(false) })
     return () => { active = false }
-  }, [scope, scopeId, id, version, offset, retry, lang])
-  return <div className="rl-pages">
+  }, [scope, scopeId, id, version, offset, retry, lang, start])
+  useLayoutEffect(() => {
+    if (!part || positioned.current || (!error && !pages.length)) return
+    const el = container.current?.querySelector<HTMLElement>('.rl-page, [role="alert"]')
+    if (!el) return
+    positioned.current = true
+    el.tabIndex = -1
+    el.focus({ preventScroll: true })
+    el.scrollIntoView({ block: 'center', behavior: 'instant' })
+  }, [part, pages, error])
+  return <div className="rl-pages" ref={container}>
+    {start > 0 && <button className="rw-link" disabled={busy} onClick={() => {
+      begin(0)
+      next(0)
+      show([])
+    }}>{tx('preview')} · {t('room.fragment', { n: 1 })}</button>}
     {pages.map(hit => <Passage key={hit.number} hit={hit}/>)}
     {error && <p className="rl-error" role="alert">{error}</p>}
     {busy ? <p role="status" className="rl-hint">{t('common.loading')}</p> :
       error ? <button className="rw-link" onClick={() => refresh(v => v + 1)}>{t('common.retry')}</button> :
-        pages.length < file.chunks && <button className="rw-link rl-more" onClick={() => next(pages.length)}>
-          <ChevronDown size={16}/>{tx('more')} · {pages.length}/{file.chunks}
+        start + pages.length < file.chunks && <button className="rw-link rl-more" onClick={() => next(start + pages.length)}>
+          <ChevronDown size={16}/>{tx('more')} · {start + pages.length}/{file.chunks}
         </button>}
   </div>
 }
 
 type Action = 'enable' | 'disable' | 'reindex' | 'remove'
 type Props = {
+  initial?: RoomSearchTarget
   scope: LibraryScope
   label: string
   openLLM: () => void
@@ -67,7 +86,7 @@ type Props = {
 // between libraries must never grant new material to the previous audience.
 const fileKey = (file: LibraryFile) => file.id + '/' + file.version
 
-export function LibraryFiles({ scope, label, openLLM, asEmployee, term, search, children }: Props) {
+export function LibraryFiles({ initial, scope, label, openLLM, asEmployee, term, search, children }: Props) {
   const t = useT()
   const lang = useI18n(s => s.lang)
   const fmt = useFmt()
@@ -78,7 +97,9 @@ export function LibraryFiles({ scope, label, openLLM, asEmployee, term, search, 
   const [unavailable, fail] = useState('')
   const [processing, process] = useState('')
   const [checked, check] = useState<string[]>([])
-  const [preview, expand] = useState('')
+  const [preview, expand] = useState<string | undefined>(initial ? undefined : '')
+  const located = initial && files.find(f => f.id === initial.id && (initial.version == null || f.version === initial.version)
+    && (initial.part ?? 1) <= f.chunks)
   const [errors, warn] = useState<string[]>([])
   const [embedding, configure] = useState(false)
   const { scope: kind, scopeId } = scope
@@ -168,10 +189,12 @@ export function LibraryFiles({ scope, label, openLLM, asEmployee, term, search, 
             onClick={() => void run('disable', enabled)}>{tx('disableSelected', { n: enabled.length })}</button>}
         </> : <small>{t('room.docOn')} · {files.filter(f => f.enabled).length}</small>}
       </div>}
+      {initial && preview == null && !loading && !unavailable && !located &&
+        <p className="rl-error" role="alert">{missingResult(lang)}</p>}
       <div className="rl-file-list">
       {files.map(file => {
         const key = fileKey(file)
-        const open = key === preview
+        const open = preview == null ? located === file : key === preview
         const toggle = file.enabled ? 'disable' : 'enable'
         return <article key={key} className="rl-file" data-id={file.id} data-enabled={file.enabled}>
           <div className="rl-file-row">
@@ -201,7 +224,7 @@ export function LibraryFiles({ scope, label, openLLM, asEmployee, term, search, 
                 disabled={busy} onClick={() => void run('remove', [file])}><Trash2/></button>
             </div>
           </div>
-          {open && <FilePreview file={file}/>}
+          {open && <FilePreview file={file} part={preview == null ? initial?.part ?? 1 : undefined}/>}
         </article>
       })}
       </div>

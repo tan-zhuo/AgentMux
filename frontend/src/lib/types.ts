@@ -616,6 +616,8 @@ export interface Memory {
 }
 
 export interface MemoryFilter {
+  id?: string
+  visible?: boolean
   kinds?: string[]
   scope?: string
   projectId?: string

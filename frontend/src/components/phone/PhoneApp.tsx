@@ -1,6 +1,7 @@
+import { useMessageLabels } from '../rooms/messageLabels'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Ellipsis, MessageCircleMore, PanelsTopLeft, Server, SquareTerminal } from 'lucide-react'
-import { collectTasks } from '../../lib/overview'
+import { Ellipsis, FolderKanban, MessageCircleMore, Network, Server } from 'lucide-react'
+import { collectTasks, type Filters } from '../../lib/overview'
 import { isDesktopKind } from '../../lib/types'
 import { useAppStore, type RightPanel } from '../../store/useAppStore'
 import { useConfirm } from '../../store/useConfirm'
@@ -9,27 +10,41 @@ import { useDialogs } from '../../store/useDialogs'
 import { useT } from '../../store/useI18n'
 import { useTermKeys } from '../../store/useTermKeys'
 import { TaskDetail } from '../desktop/TaskDetail'
-import { closeTools, useDesktopNav } from '../desktop/navigation'
+import { closeTools, useDesktopNav, type TeamView } from '../desktop/navigation'
+import { Collaboration } from '../rooms/Collaboration'
 import { TeamCenter } from '../TeamCenter'
 import { LoadFailure } from '../LoadFailure'
+import { AccountAccess } from '../rooms/AccountAccess'
 import { RoomHub } from '../rooms/RoomHub'
+import { useSearchNavigation } from '../useSearchNavigation'
 import { useChannels } from '../rooms/useChannels'
+import { ProjectDashboard } from '../ProjectDashboard'
 import { PhoneResources } from './PhoneResources'
 import { PhoneHome } from './PhoneHome'
 import { PhoneSessions, PhoneTerminal } from './PhoneSessions'
 import { SettingsPage } from '../SettingsPage'
 import { ToolPage } from '../ToolPage'
-import { PhoneTools } from './PhoneTools'
+import { PhoneMore, PhoneTools } from './PhoneTools'
 import './phone.css'
+import './phoneLayout.css'
 
 const destinations = [
   ['rooms', MessageCircleMore, 'room.title'],
-  ['home', PanelsTopLeft, 'phone.tasks'],
-  ['sessions', SquareTerminal, 'overview.terminal'],
+  ['home', FolderKanban, 'overview.projects'],
+  ['team', Network, 'team.short'],
   ['resources', Server, 'phone.resources'],
   ['more', Ellipsis, 'common.more'],
 ] as const
-type Page = (typeof destinations)[number][0] | 'team'
+type Page = (typeof destinations)[number][0] | 'sessions' | 'tools' | 'accounts'
+
+const pinKey = 'agentmux.overview.pins'
+function readPins(): string[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(pinKey) ?? '[]')
+    if (Array.isArray(value)) return value.filter(v => typeof v === 'string')
+  } catch { /* Private browsing. */ }
+  return []
+}
 
 function setTool(toolPage: RightPanel | null) {
   if (!toolPage) useDesktopNav.setState({ toolsFromTerminal: false })
@@ -39,6 +54,18 @@ function setTool(toolPage: RightPanel | null) {
 export function PhoneApp() {
   const t = useT()
   const [page, setPage] = useState<Page>('rooms')
+  const [chat, showChat] = useState(false)
+  const [chatOrigin, setChatOrigin] = useState<'home' | 'team' | 'resources'>()
+  const [accessOrigin, setAccessOrigin] = useState<'more' | 'resources'>('more')
+  const [projectId, chooseProject] = useState('')
+  const [projectTasks, showTasks] = useState<Filters>()
+  const [fromDashboard, setFromDashboard] = useState(false)
+  const [pins, setPins] = useState(readPins)
+  function togglePin(id: string) {
+    const next = pins.includes(id) ? pins.filter(p => p !== id) : [...pins, id]
+    setPins(next)
+    try { localStorage.setItem(pinKey, JSON.stringify(next)) } catch { /* Session only. */ }
+  }
   const tool = useAppStore(s => s.toolPage)
   const [settings, setSettings] = useState(false)
   const [section, setSection] = useState('general')
@@ -51,6 +78,7 @@ export function PhoneApp() {
     return () => window.removeEventListener('agentmux:model-settings', model)
   }, [])
   const [teamVisited, setTeamVisited] = useState(false)
+  const [teamView, setTeamView] = useState<TeamView>('library')
   const loadError = useAppStore(s => s.loadError)
   const snapshot = useAppStore(s => s.snapshot)
   const connections = useAppStore(s => s.connections)
@@ -82,17 +110,34 @@ export function PhoneApp() {
     else open({ kind: first })
   }
 
-  const navigate = useCallback((next: Page) => {
+  const navigate = useCallback((destination: Page | 'inbox', origin?: 'home' | 'team' | 'resources') => {
+    const next = destination === 'inbox' ? 'rooms' : destination
+    if (next === 'rooms') {
+      setChatOrigin(origin)
+      showChat(destination !== 'inbox')
+    }
+    if (next === 'accounts') setAccessOrigin(origin === 'resources' ? origin : 'more')
     setTool(null)
     setSettings(false)
     setAgentId('')
+    setFromDashboard(false)
+    if (next === 'home') showTasks(undefined)
+    // The host list has no target. Don't reuse a previous workspace or terminal.
+    if (next === 'tools') useAppStore.getState().select({ kind: 'none' })
     if (next === 'team') {
       setTeamVisited(true)
+      setTeamView('library')
       setEntry(undefined)
     }
     setPage(next)
     useAppStore.getState().setOverview(true)
   }, [])
+
+  const leaveChat = useCallback(() => {
+    showChat(false)
+    if (chatOrigin) setPage(chatOrigin)
+    setChatOrigin(undefined)
+  }, [chatOrigin])
 
   // Commands and shared editors already request a specific panel or open a
   // tab. Route those requests to full pages, keeping the caller underneath.
@@ -121,7 +166,7 @@ export function PhoneApp() {
         useAppStore.setState({ overview: true })
         setSettings(false)
         setAgentId('')
-        setPage('sessions')
+        setPage('resources')
         setTool(null)
       }
     })
@@ -150,12 +195,18 @@ export function PhoneApp() {
       else if (settings) setSettings(false)
       else if (tool) closeTools()
       else if (task) setAgentId('')
+      else if (page === 'sessions' || page === 'tools') setPage('resources')
       else if (window.dispatchEvent(new Event('phone:back', { cancelable: true }))) {
-        if (page === 'rooms') return
-        if (page === 'team' && entry) {
+        if (fromDashboard && page === 'team') navigate('home')
+        else if (page === 'rooms') {
+          if (!chat) return
+          leaveChat()
+        } else if (page === 'home' && projectTasks) showTasks(undefined)
+        else if (page === 'accounts') setPage(accessOrigin)
+        else if (page === 'team' && entry) {
           setPage(entry.from)
           setAgentId(entry.agent)
-        } else setPage('rooms')
+        } else { setPage('rooms'); showChat(false) }
       }
       e.preventDefault()
     }
@@ -166,45 +217,62 @@ export function PhoneApp() {
       window.removeEventListener('phone:home', home)
       window.removeEventListener('agentmux:back', back)
     }
-  }, [tool, page, settings, navigate, task, entry])
+  }, [tool, page, settings, navigate, task, entry, projectTasks, fromDashboard, chat, leaveChat, accessOrigin])
 
   const focused = !overview && !!activeId
   const covered = focused || !!tool || settings || !!task
-  const channels = useChannels(page === 'rooms' && !covered)
+  const channels = useChannels(!covered && (page === 'rooms' || page === 'accounts' || page === 'team' || page === 'home'))
+  const tx = useMessageLabels()
+  const root = !covered && page !== 'accounts' && page !== 'tools' && page !== 'sessions' && !(page === 'rooms' && (chat || channels.edit))
+  useSearchNavigation(channels,{ navigate,project:chooseProject,advanced:()=>setTeamView('advanced'),settings:openSettings })
   return (
     <div className="phone-app">
       <div className="ph-pages" inert={covered} hidden={covered}>
         <div className="ph-page" hidden={page !== 'rooms'}>
-          {loadError ? <LoadFailure error={loadError} /> : <RoomHub channels={channels} tasks={tasks} active={page === 'rooms' && !covered} inspect={inspect}
-            create={create} createLabel={createLabel} advanced={() => navigate('team')} />}
+          {loadError ? <LoadFailure error={loadError} /> : <RoomHub mobile={{ chat, open: () => { setChatOrigin(undefined); showChat(true) }, back: leaveChat }}
+            channels={channels} tasks={tasks} active={page === 'rooms' && !covered} inspect={inspect}
+            create={create} createLabel={createLabel} advanced={run => { navigate('team'); if (run) setTeamView('advanced') }} />}
         </div>
         <div className="ph-page" hidden={page !== 'home'}>
-          <PhoneHome inspect={inspect} onSettings={openSettings} tasks={tasks} create={create} createLabel={createLabel} />
+          {projectTasks ?
+            <PhoneHome inspect={inspect} onSettings={openSettings} tasks={tasks} initial={projectTasks} back={() => showTasks(undefined)}
+              pins={pins} togglePin={togglePin} /> :
+            page === 'home' && <ProjectDashboard active={!covered} projectId={projectId} choose={chooseProject} onInspect={inspect} tasks={tasks} channels={channels} onTasks={showTasks} pins={pins} togglePin={togglePin}
+              onChat={id => { channels.pick(id); navigate('rooms', 'home') }}
+              onRun={run => { channels.link(run); navigate('team'); setTeamView('advanced'); setFromDashboard(true) }} />}
         </div>
         {teamVisited && <div className="ph-page" hidden={page !== 'team'}>
-          <TeamCenter phone linked={channels.linked} projectId={entry?.project} agentId={entry?.agent} active={page === 'team' && !covered} tasks={tasks} create={create} createLabel={createLabel} />
+          <Collaboration view={teamView} choose={setTeamView} channels={channels} tasks={tasks} active={page === 'team' && !covered} openChat={() => navigate('rooms', 'team')}>
+            <TeamCenter phone linked={channels.linked} projectId={entry?.project} agentId={entry?.agent} active={page === 'team' && !covered && teamView === 'advanced'} tasks={tasks} create={create} createLabel={createLabel} />
+          </Collaboration>
         </div>}
-        {page === 'sessions' && <PhoneSessions />}
+        {page === 'sessions' && <PhoneSessions back={() => navigate('resources')} />}
         <div className="ph-page" hidden={page !== 'resources'}>
-          <PhoneResources active={!covered && page === 'resources'} inspect={inspect} onTools={() => navigate('more')} />
+          <PhoneResources active={!covered && page === 'resources'} inspect={inspect}
+            onAccounts={()=>navigate('accounts','resources')} onGroup={id=>{channels.pick(id);navigate('rooms','resources')}} onTools={() => navigate('tools')} onSessions={() => navigate('sessions')} />
         </div>
-        {page === 'more' && <PhoneTools onSettings={openSettings} open={setTool} />}
+        {page === 'tools' && <PhoneTools open={setTool} back={() => navigate('resources')} />}
+        {page === 'more' && <PhoneMore open={setTool} onSettings={openSettings} onAccess={() => navigate('accounts')} />}
+        {page === 'accounts' && !covered && <div className="ph-page">
+          <AccountAccess channels={channels} onBack={() => navigate(accessOrigin)} />
+        </div>}
       </div>
-      {!focused && settings && <SettingsPage phone initial={section} back={() => setSettings(false)} />}
+      {!focused && settings && <SettingsPage phone section={section} choose={setSection} back={() => setSettings(false)} />}
       {!focused && tool && <div hidden={settings} className="ph-page"><ToolPage phone panel={tool} back={closeTools} /></div>}
       {!focused && !settings && !tool && task && <div className="ph-control">
         <TaskDetail phone task={task} back={() => setAgentId('')} onTeam={() => {
           navigate('team')
+          setTeamView('advanced')
           setEntry({ project: task.project.id, agent: task.agent.id, from: page })
         }} />
       </div>}
-      {!focused && <nav className="ph-nav" aria-label={t('overview.menu')}>
+      {root && <nav className="ph-nav" aria-label={t('overview.menu')}>
         {destinations.map(([key, Icon, label]) => (
-          <button key={key} aria-current={page === key || (page === 'team' && key === 'rooms') ? 'page' : undefined} onClick={() => navigate(key)}>
+          <button key={key} aria-current={page === key ? 'page' : undefined} onClick={() => { if (key === 'home') chooseProject(''); navigate(key === 'rooms' ? 'inbox' : key) }}>
             <span><Icon size={22} strokeWidth={page === key ? 2.2 : 1.8} />
               {key === 'home' && waiting > 0 && <i aria-label={t('overview.waiting')} />}
             </span>
-            {t(label)}
+            {key === 'rooms' ? tx('rooms') : t(label)}
           </button>
         ))}
       </nav>}

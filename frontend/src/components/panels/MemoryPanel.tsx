@@ -1,3 +1,6 @@
+import type { Hit } from '../../lib/globalIndex'
+import { useSearchText } from '../searchText'
+import { useLibraryDisclosure, useLibraryLocation } from './useLibraryLocation'
 import { BrandIcon } from '../BrandIcon'
 import { LoadingButton, ToolEmpty, ToolSearch } from './PanelParts'
 import clsx from 'clsx'
@@ -50,6 +53,13 @@ export function MemoryPanel() {
   const [issue, setIssue] = useState<Issue | null>(null)
   const [reindex, setReindex] = useState<ReindexStatus | null>(null)
   const [revision, refresh] = useReducer((n: number) => n + 1, 0)
+  const changed = useSearchText()('changed')
+  const {root, target, clear} = useLibraryLocation('memory', () => {
+    setSemantic(false)
+    setSubmitted('')
+    setQuery('')
+    setRows([])
+  })
   const search = semantic && !!query.trim()
   const waiting = search && query.trim() !== submitted
 
@@ -75,7 +85,14 @@ export function MemoryPanel() {
     // Invalidate the previous request immediately, before the debounce.
     const timer = setTimeout(async () => {
       try {
-        if (search) {
+        if (target) {
+          // Never send a global-search title to an embedding model or guess
+          // which record was meant from the most recent page of results.
+          const list = target.id ? await memoryApi.list({id:target.id, visible:true, limit:1}) : []
+          if (!active) return
+          const entry = list?.[0]
+          setRows(entry && entry.id === target.id ? [entry] : [])
+        } else if (search) {
           const hits = (await memoryApi.search({ text: submitted, topK: 20 })) ?? []
           if (!active) return
           setRows(hits.map(h => h.memory))
@@ -91,7 +108,7 @@ export function MemoryPanel() {
       }
     }, search || !query ? 0 : 200)
     return () => { active = false; clearTimeout(timer) }
-  }, [query, search, submitted, waiting, revision])
+  }, [query, search, submitted, waiting, revision, target])
 
   function submit() {
     if (!query.trim()) return
@@ -100,6 +117,7 @@ export function MemoryPanel() {
   }
 
   function changeMode(next: 'text' | 'meaning') {
+    clear()
     setSemantic(next === 'meaning')
     setSubmitted(next === 'meaning' ? query.trim() : '')
   }
@@ -167,7 +185,7 @@ export function MemoryPanel() {
   const searchError = search && !waiting ? error : ''
   const recovery = issue || !!stats?.pending || !!searchError
   return (
-    <div className="am-stack">
+    <div ref={root} className="am-stack">
       <div className="am-toolbar">
         <div className="am-actions">
           <Button disabled={saving} variant={adding ? 'subtle' : 'primary'} onClick={() => setAdding(v => !v)}>
@@ -201,8 +219,8 @@ export function MemoryPanel() {
           }} />
       )}
       <ToolSearch
-        value={query}
-        change={next => { setQuery(next); setSubmitted('') }}
+        value={target?.title || target?.id || query}
+        change={next => { clear(); setQuery(next); setSubmitted('') }}
         submit={semantic ? submit : undefined}
         placeholder={semantic ? t('memory.search.meaning') : t('memory.search.text')}
       />
@@ -236,11 +254,12 @@ export function MemoryPanel() {
         {waiting && <ToolEmpty icon={Sparkles} title={t('memoryFlow.wait')} />}
         {!rows.length && !loading && !waiting && !error && !(search && stats?.pending && !stats.embedded) && (
           <ToolEmpty icon={Brain}
-            title={query ? t('memory.noMatch') : t('memory.empty')}
-            hint={query ? t('memory.noMatch.hint') : t('memory.empty.hint')} />
+            title={target ? changed : query ? t('memory.noMatch') : t('memory.empty')}
+            hint={target ? undefined : query ? t('memory.noMatch.hint') : t('memory.empty.hint')} />
         )}
         {rows.map(m => (
-          <Row key={m.id} memory={m} model={stats?.model} score={scores[m.id]} onDeleted={refresh} />
+          <Row key={m.id} memory={m} model={stats?.model} score={scores[m.id]} target={target}
+            onDeleted={() => { clear(); refresh() }} />
         ))}
       </div>
     </div>
@@ -321,23 +340,25 @@ function Row({
   memory,
   model,
   score,
+  target,
   onDeleted,
 }: {
   memory: Memory
   model?: string
   score?: number
+  target?: Hit
   onDeleted: () => void
 }) {
   const toast = useAppStore((s) => s.toast)
   const t = useT()
   const fmt = useFmt()
-  const [open, setOpen] = useState(false)
+  const {open, setOpen, button} = useLibraryDisclosure(target)
 
   return (
-    <div className="am-surface">
+    <div className="am-surface" data-memory={memory.id}>
       <div className="flex items-center gap-1.5">
         <Brain size={16} className="shrink-0 am-faint" />
-        <button aria-expanded={open} onClick={() => setOpen((v) => !v)} className="am-disclose">
+        <button ref={button} aria-expanded={open} onClick={() => setOpen((v) => !v)} className="am-disclose">
           <ChevronRight size={16} className={open ? 'rotate-90' : undefined} />
           <span>{memory.title || (memory.body.length > 80 ? memory.body.slice(0, 80) + '…' : memory.body)}</span>
         </button>

@@ -243,7 +243,7 @@ CREATE TABLE IF NOT EXISTS room_directory (
   payload BLOB NOT NULL
 );
 
-` + roomPluginsSchema + `
+` + roomPluginsSchema + hostGroupsSchema + `
 
 CREATE TABLE IF NOT EXISTS room_messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -260,6 +260,7 @@ CREATE INDEX IF NOT EXISTS idx_room_run ON room_messages(run_id,room_id) WHERE r
 
 CREATE TABLE IF NOT EXISTS team_runs (
   is_chat INTEGER NOT NULL DEFAULT 0,
+  project_scope TEXT NOT NULL DEFAULT '',
   room_reply BLOB,
   room_reply_at INTEGER,
   room_id TEXT NOT NULL DEFAULT '',
@@ -292,7 +293,7 @@ CREATE TABLE IF NOT EXISTS quick_launches (
   error TEXT NOT NULL DEFAULT ''
 );
 
-` + roomStickerSchema + knowledgeSchema
+` + roomStickerSchema + roomFileSchema + knowledgeSchema
 
 // Store is the encrypted local database. Every method is safe for concurrent
 // use; SQLite is opened in WAL mode with a single writer guarded by wmu.
@@ -376,6 +377,8 @@ func migrate(db *sql.DB) {
 		`ALTER TABLE team_runs ADD COLUMN is_chat INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE team_runs ADD COLUMN room_reply BLOB`,
 		`ALTER TABLE team_runs ADD COLUMN room_reply_at INTEGER`,
+		addTeamProjectScope,
+		`CREATE INDEX IF NOT EXISTS idx_team_project_scope ON team_runs(room_id,project_scope,status,id) WHERE is_chat=0 AND project_scope<>''`,
 		`CREATE INDEX IF NOT EXISTS idx_team_listed ON team_runs(updated_at) WHERE is_chat=0 OR status<>'accepted'`,
 		`CREATE INDEX IF NOT EXISTS idx_team_room_pending ON team_runs(room_id,updated_at) WHERE status IN ('running','failed','review','draft')`,
 		`CREATE INDEX IF NOT EXISTS idx_team_intake ON team_runs(updated_at) WHERE status IN ('queued','scheduled','scheduling','todo')`,

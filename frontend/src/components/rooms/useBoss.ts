@@ -9,6 +9,8 @@ import type { ChatSession } from './chatSession'
 export type ChatEmployee = { id:string; role:ITRole; name:string; duty:string; avatar?:string }
 interface Source {id:string; name:string; provider:string; model:string; personal:boolean}
 export interface BossState {
+  inherited?:boolean
+  defaultId?:string
   setup?:import('../../lib/launch').SetupState
   autoSetup?:import('../../lib/launch').AutoSetup
   revision:number; enabled:boolean; unavailable:boolean; desktop:boolean
@@ -101,7 +103,7 @@ export function useBoss(room:string, active:boolean, revision:number, session:Ch
   const pending = outgoing?.status === 'sending' || outgoing?.status === 'stopping' ? outgoing : undefined
   const failed = outgoing?.status === 'failed' ? outgoing : undefined
   const enabled = !!state?.enabled && !note
-  const destination = enabled ? JSON.stringify([state.sourceId,state.model]) : 'note'
+  const destination = enabled ? JSON.stringify([state.sourceId,state.model,...(state.defaultId ? [state.defaultId] : [])]) : 'note'
   const single=state?.setup?.status==='armed' ? state.setup : undefined
   const reusable=(!state?.setup || state.setup.status==='ready') ? state?.autoSetup : undefined
   const armed=enabled ? single??reusable : undefined

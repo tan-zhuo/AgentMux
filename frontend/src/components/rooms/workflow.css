@@ -48,3 +48,13 @@
 .wc-manage .wf-remove { color: var(--am-danger); margin: 0; }
 .wc-drawer .wf-actions { padding: 12px 17px; border-top: 1px solid var(--am-line); }
 @media (pointer: coarse) { .wf-form :is(input:not([type=checkbox]), textarea, select) { font-size: 16px; } }
+
+.wf-entry { display: grid; gap: 12px; padding: 18px; }
+.wf-entry .wf-template select { width: 100%; min-width: 0; }
+.wf-catalog { display: grid; gap: 10px; margin-bottom: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--am-line); }
+.wf-catalog > label { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); align-items: center; font-size: 13px; font-weight: 570; }
+.wf-catalog select { cursor: pointer; }
+.wf-catalog .wc-manage { margin: 0; flex-wrap: wrap; }
+.wf-catalog .wc-manage .wf-remove { margin-inline-start: auto; }
+.wf-catalog .wf-sharing { margin: 0; padding: 0; line-height: 1.55; background: none; color: var(--am-muted); }
+.wf-catalog .wf-sharing svg { flex: none; }

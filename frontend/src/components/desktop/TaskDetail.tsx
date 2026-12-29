@@ -9,6 +9,8 @@ import { useAppStore } from '../../store/useAppStore'
 import { useFmt, useT } from '../../store/useI18n'
 import { CliMark } from './CliMark'
 import { TaskContext, TaskControls } from './TaskControls'
+import { Splitter } from '../Splitter'
+import type { usePanelWidth } from '../../lib/usePanelWidth'
 import { openTask } from './navigation'
 
 // A draft follows the target between the inspector and the terminal, never
@@ -177,7 +179,8 @@ function Output({ task }: { task: Task }) {
   )
 }
 
-export function TaskDetail({ task, back, onInspect, onTeam, phone }: {
+export function TaskDetail({ task, back, onInspect, onTeam, phone, panel }: {
+  panel?: ReturnType<typeof usePanelWidth>
   task: Task
   back: () => void
   onInspect?: () => void
@@ -187,13 +190,15 @@ export function TaskDetail({ task, back, onInspect, onTeam, phone }: {
   const t = useT()
   const { agent, host, cli, state } = task
   return (
-    <section className="d-detail" onFocus={onInspect} aria-label={t('desk.detail')}>
+    <section className="d-detail" onFocus={onInspect} aria-label={t('desk.detail')}
+      style={panel ? { flexBasis: panel.value } : undefined}>
+      {panel && <Splitter {...panel} overlay invert label={t('desk.detail')} />}
       <div className="d-detail-top d-between">
         <button className="d-icon d-back" onClick={back} aria-label={t('team.back')}><ArrowLeft /></button>
         <strong>{t('control.agent')}</strong>
         <button className="d-text" onClick={() => openTask(task)}>{t('overview.open')} <ArrowUpRight size={16} /></button>
       </div>
-      <div className="d-detail-body" key={agent.id}>
+      <div className="d-detail-body" key={'detail-' + agent.id}>
         <div className="d-detail-type">
           <CliMark cli={cli} /><span className="truncate">{cli || t('overview.other')}</span>
           <span className="d-badge" data-state={state}><i className="d-dot" />{statusLabel(task, t)}</span>
@@ -204,7 +209,7 @@ export function TaskDetail({ task, back, onInspect, onTeam, phone }: {
         <Output key={targetKey(agent, host.id)} task={task} />
       </div>
       {!task.disconnected && agent.status === 'running' &&
-        <Composer key={agent.id} agent={agent} hostId={host.id} hostName={host.name} waiting={state === 'waiting'} />}
+        <Composer key={'reply-' + agent.id} agent={agent} hostId={host.id} hostName={host.name} waiting={state === 'waiting'} />}
     </section>
   )
 }

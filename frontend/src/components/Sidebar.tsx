@@ -8,6 +8,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { agents as agentApi, errText, servers as serverApi, tree as treeApi } from '../lib/api'
 import { startMessage, statusLabel } from '../lib/agentStatus'
 import { copyText } from '../lib/clipboard'
+import { deleteProject } from '../lib/deleteProject'
 import { cliName, taskState } from '../lib/overview'
 import { isDesktopKind, isLocalKind, type Agent, type Project, type Server, type Workspace } from '../lib/types'
 import { useTouchDevice } from '../lib/useCompact'
@@ -289,22 +290,6 @@ export function Sidebar({ floating = false }: { floating?: boolean }) {
     }
   }
 
-  async function deleteProject(p: Project) {
-    const ok = await confirmAction({
-      title: t('confirm.deleteProject.title', { name: p.name }),
-      message: t('confirm.deleteProject.message'),
-      reassurance: t('confirm.deleteProject.reassurance'),
-      confirmLabel: t('tree.deleteProject'),
-    })
-    if (!ok) return
-    try {
-      await treeApi.deleteProject(p.id)
-      await refreshSnapshot()
-    } catch (e) {
-      toast('error', errText(e))
-    }
-  }
-
   async function batch(run: () => Promise<void>) {
     if (batchBusy) return
     setBatchBusy(true)
@@ -364,7 +349,7 @@ export function Sidebar({ floating = false }: { floating?: boolean }) {
         shortcutFor(row),
         details, separator,
         { label: t('tree.editProject'), icon: Pencil, onSelect: () => openDialog({ kind: 'project', project }) },
-        { label: t('tree.deleteProject'), icon: Trash2, danger: true, onSelect: () => deleteProject(project) },
+        { label: t('tree.deleteProject'), icon: Trash2, danger: true, onSelect: () => { void deleteProject(project) } },
       ]
     }
     if (row.kind === 'workspace') {

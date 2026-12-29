@@ -27,6 +27,24 @@ func (c Client) railway(ctx context.Context, query string, vars map[string]strin
 	return nil
 }
 
+type railwayEnvironment struct {
+	ID, Name, ProjectID string
+	CanAccess           bool
+	IsEphemeral         *bool
+	DeletedAt           *string
+}
+
+type railwayInstance struct {
+	ServiceID, EnvironmentID string
+	DeletedAt                *string
+	Service                  struct {
+		ID, ProjectID, Name string
+		DeletedAt           *string
+	}
+	Source  struct{ Repo, Image string }
+	Domains struct{ CustomDomains, ServiceDomains []struct{ Domain string } }
+}
+
 func (c Client) checkRailway(ctx context.Context) (binding, error) {
 	t := c.Target
 	const query = `query AgentMuxBinding($environmentId:String!, $serviceId:String!) {
@@ -39,31 +57,23 @@ func (c Client) checkRailway(ctx context.Context) (binding, error) {
  }
  }`
 	var d struct {
-		Environment struct {
-			ID, Name, ProjectID    string
-			CanAccess, IsEphemeral bool
-			DeletedAt              *string
-		}
-		ServiceInstance struct {
-			ServiceID, EnvironmentID string
-			DeletedAt                *string
-			Service                  struct {
-				ID, ProjectID, Name string
-				DeletedAt           *string
-			}
-			Source  struct{ Repo, Image string }
-			Domains struct{ CustomDomains, ServiceDomains []struct{ Domain string } }
-		}
+		Environment     railwayEnvironment
+		ServiceInstance railwayInstance
 	}
 	err := c.railway(ctx, query, map[string]string{"environmentId": t.Environment, "serviceId": t.Service}, &d)
 	if err != nil {
 		return binding{}, err
 	}
-	env, s := d.Environment, d.ServiceInstance
+	return railwayBinding(t, d.Environment, d.ServiceInstance)
+}
+
+// Discovery and the final read before deployment enforce the same source,
+// service and stage constraints. A candidate never replaces that final read.
+func railwayBinding(t Target, env railwayEnvironment, s railwayInstance) (binding, error) {
 	if env.ID != t.Environment || env.ProjectID != t.Project || !env.CanAccess || env.DeletedAt != nil || s.EnvironmentID != env.ID || s.ServiceID != t.Service || s.DeletedAt != nil || s.Service.ID != t.Service || s.Service.ProjectID != t.Project || s.Service.DeletedAt != nil || !validName(s.Service.Name) || !strings.EqualFold(s.Source.Repo, t.Repository) || s.Source.Image != "" {
 		return binding{}, errSource
 	}
-	if t.checkStage(env.Name) != nil || t.Stage == "production" && env.IsEphemeral {
+	if t.checkStage(env.Name) != nil || t.Stage == "production" && (env.IsEphemeral == nil || *env.IsEphemeral) {
 		return binding{}, errStage
 	}
 	b := binding{Info: Info{Name: s.Service.Name + " · " + env.Name}}

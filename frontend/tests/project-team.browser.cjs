@@ -95,9 +95,9 @@ print('已核对接口范围。')
     const projectSelect = $('.pt-project select')
     const techSkill = $('.pt-skill[data-role=tech]')
     async function openTeam() {
-      if (phone) await $('.mx-back').click()
       await $('.rw-channel').filter({ hasText: group.name }).click()
       await $('.rw-name h1').filter({ hasText: group.name }).waitFor()
+      if (phone) await $('.ba-tools').click()
       await $('.rw-project-team').click()
       await techSkill.waitFor()
     }

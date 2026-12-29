@@ -1,13 +1,15 @@
 import { BrandIcon } from '../BrandIcon'
 import { TmuxHealth } from '../TmuxHealth'
-import { LoadingButton, ToolEmpty } from './PanelParts'
+import { ToolEmpty } from './PanelParts'
+import './toolkit.css'
 import clsx from 'clsx'
 import {
-  CheckCircle2,
+  AlertTriangle,
+  BookOpen,
   ChevronDown,
-  Circle,
   Download,
-  ExternalLink,
+  Monitor,
+  RefreshCw,
   ShieldAlert,
   Sparkles,
   Terminal,
@@ -19,49 +21,50 @@ import { useAppStore } from '../../store/useAppStore'
 import { useDialogs } from '../../store/useDialogs'
 import { useT } from '../../store/useI18n'
 import type { TFunc } from '../../lib/i18n'
-import { Badge, Button, textareaClass } from '../ui'
+import { Button, IconButton, textareaClass } from '../ui'
+import { Tooltip } from '../Tooltip'
 
 /**
  * One-click install for the common agent CLIs.
  *
- * Installs are never fired into a bare exec channel: they land in a tmux
- * session, so losing the connection cannot abandon a half-written package tree,
- * and prompts — a sudo password, a licence — are answerable by attaching.
+ * Each install opens a terminal tab for interactive prompts. Without a
+ * session manager the tab must stay open for the duration of the install.
  */
 export function ToolkitPanel({ serverId }: { serverId: string }) {
+  const host = useAppStore(s => s.snapshot.servers.find(h => h.id === serverId)?.name)
   const openTab = useAppStore((s) => s.openTab)
   const toast = useAppStore((s) => s.toast)
   const openDialog = useDialogs((s) => s.open)
   const t = useT()
 
   const [report, setReport] = useState<ToolReport | null>(null)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const request = useRef(0)
   const [busyTool, setBusyTool] = useState<string | null>(null)
   const [customOpen, setCustomOpen] = useState(false)
   const [custom, setCustom] = useState('')
 
   const load = useCallback(async () => {
+    // A manual refresh can overlap an automatic post-install check.
+    const current = ++request.current
     setLoading(true)
+    setError('')
     try {
       const r = await toolkit.detect(serverId)
-      // An unreachable host can return an error with null tool lists.
-      setReport(
-        r.error && !r.agents && !r.runtimes
-          ? null
-          : {
-              ...r,
-              agents: r.agents ?? [],
-              runtimes: r.runtimes ?? [],
-            },
-      )
-      if (r.error) toast('error', r.error)
+      if (current !== request.current) return
+      setError(r.error)
+      setReport(r.agents?.length || r.runtimes?.length
+        ? { ...r, agents: r.agents ?? [], runtimes: r.runtimes ?? [] }
+        : null)
     } catch (e) {
-      toast('error', errText(e))
+      if (current !== request.current) return
+      setError(errText(e))
       setReport(null)
     } finally {
-      setLoading(false)
+      if (current === request.current) setLoading(false)
     }
-  }, [serverId, toast])
+  }, [serverId])
 
   useEffect(() => {
     void load()
@@ -171,7 +174,8 @@ export function ToolkitPanel({ serverId }: { serverId: string }) {
 
   async function runCustom() {
     const script = custom.trim()
-    if (!script) return
+    if (!script || busyTool) return
+    setBusyTool('custom')
     try {
       const started = await toolkit.installCustom(serverId, 'custom install', script)
       openTab({
@@ -187,6 +191,8 @@ export function ToolkitPanel({ serverId }: { serverId: string }) {
       setCustomOpen(false)
     } catch (e) {
       toast('error', errText(e))
+    } finally {
+      setBusyTool(null)
     }
   }
 
@@ -205,24 +211,50 @@ export function ToolkitPanel({ serverId }: { serverId: string }) {
     else openDialog({ kind: 'project', onSaved: p => create(p.id) })
   }
 
-  const tmuxMissing = report?.runtimes.find((r) => r.tool.id === 'tmux' && !r.installed)
+  const tmuxMissing = report?.runtimes.some((r) => r.tool.id === 'tmux' && !r.installed)
+  const environment = [report?.os, report?.shell].filter(Boolean).join(' · ')
 
   return (
-    <div className="am-stack">
-      <div className="am-toolbar">
-        {report?.os && (
-          <p className="am-note am-faint font-mono">
-            {report.os} · {report.shell}
-          </p>
-        )}
+    <div className="cli-setup am-stack">
+      {host && <strong className="cli-host">{host}</strong>}
+      <div className="cli-toolbar">
+        {environment && <div className="cli-env"><Monitor size={16} /><code>{environment}</code></div>}
         <div className="am-actions">
-          <Button onClick={() => setCustomOpen((v) => !v)}>
+          <button type="button" className="am-button" aria-expanded={customOpen}
+            onClick={() => setCustomOpen(!customOpen)}>
             <Terminal size={16} /> {t('toolkit.customScript')}
+          </button>
+          <Button onClick={load} disabled={loading}>
+            <RefreshCw size={15} className={loading ? 'animate-spin' : undefined} />
+            {t('toolkit.redetect')}
           </Button>
-          <LoadingButton loading={loading} load={load} title={t('toolkit.redetect')} />
         </div>
       </div>
 
+      {customOpen && (
+        <div className="am-surface">
+          <textarea
+            rows={3}
+            aria-label={t('toolkit.customScript')}
+            value={custom}
+            onChange={(e) => setCustom(e.target.value)}
+            placeholder={t('toolkit.customPlaceholder')}
+            className={clsx(textareaClass, 'font-mono')}
+          />
+          <div className="mt-2 flex justify-end gap-2">
+            <Button variant="subtle" onClick={() => setCustomOpen(false)}>{t('common.cancel')}</Button>
+            <Button variant="primary" disabled={!custom.trim() || !!busyTool} onClick={runCustom}>
+              {busyTool === 'custom' ? t('toolkit.starting') : t('toolkit.run')}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {error && <div className="cli-error" role="alert">
+        <AlertTriangle size={17} />
+        <div><strong>{t('toolkit.detectFailed')}</strong><p>{error}</p></div>
+        <Button size="sm" onClick={load} disabled={loading}>{t('common.retry')}</Button>
+      </div>}
       {report?.tmux && <TmuxHealth info={report.tmux} serverId={serverId} toolkit />}
       {tmuxMissing && !report?.tmux && (
         <p className="am-surface am-warning flex items-start gap-2 am-copy leading-relaxed text-warn">
@@ -231,174 +263,158 @@ export function ToolkitPanel({ serverId }: { serverId: string }) {
         </p>
       )}
 
-      {customOpen && (
-        <div className="am-surface">
-          <textarea
-            rows={3}
-            value={custom}
-            onChange={(e) => setCustom(e.target.value)}
-            placeholder={t('toolkit.customPlaceholder')}
-            className={clsx(textareaClass, 'font-mono')}
-          />
-          <div className="mt-1.5 flex justify-end">
-            <Button variant="primary" disabled={!custom.trim()} onClick={() => void runCustom()}>
-              {t('toolkit.run')}
-            </Button>
-          </div>
-        </div>
+      {!report && loading && <p role="status" className="cli-loading">{t('toolkit.detecting')}</p>}
+      {!report && !loading && !error && (
+        <ToolEmpty icon={Sparkles} title={t('toolkit.notDetected')} hint={t('toolkit.notDetected.hint')} />
       )}
-
-      <div className="am-stack">
-        {!report && !loading && (
-          <ToolEmpty
-            icon={Sparkles}
-            title={t('toolkit.notDetected')}
-            hint={t('toolkit.notDetected.hint')}
-          />
-        )}
-        {report && (
-          <>
-            <Section title={t('toolkit.agents')} />
-            <div className="am-library">
-              {report.agents.map((s) => (
-                <ToolRow
-                  key={s.tool.id}
-                  status={s}
-                  busy={busyTool === s.tool.id}
-                  onInstall={install}
-                  onVerify={verify}
-                  onUseAsAgent={() => createAgentOnHost(s.tool.runCommand)}
-                  t={t}
-                />
-              ))}
+      {report && (['agents', 'runtimes'] as const).map(group => {
+        const rows = report[group]
+        if (!rows.length) return null
+        const agents = group === 'agents'
+        const title = t(`toolkit.${group}`)
+        return (
+          <section key={group} className="cli-group" aria-label={title} aria-busy={loading}>
+            <div className="cli-grid cli-head">
+              <h3>{title}<span>{rows.length}</span></h3>
+              <span>{t('toolkit.status')}</span>
+              <span>{t('toolkit.method')}</span>
+              <span>{t('palette.section.actions')}</span>
             </div>
-            <Section title={t('toolkit.runtimes')} />
-            <div className="am-library">
-              {report.runtimes.map((s) => (
-                <ToolRow
-                  key={s.tool.id}
+            <div className="cli-list">
+              {rows.map(s => (
+                <ToolRow key={s.tool.id}
                   status={s}
                   unusable={s.tool.id === 'tmux' && !!report.tmux && !report.tmux.available}
                   busy={busyTool === s.tool.id}
                   onInstall={install}
                   onVerify={verify}
+                  onUseAsAgent={agents ? () => createAgentOnHost(s.tool.runCommand) : undefined}
                   t={t}
                 />
               ))}
             </div>
-          </>
-        )}
-      </div>
+          </section>
+        )
+      })}
     </div>
   )
 }
 
-function Section({ title }: { title: string }) {
-  return <p className="am-heading">{title}</p>
+function methodName(method: InstallMethod, t: TFunc) {
+  const { id } = method
+  if (id === 'native' || id === 'npm' || id === 'script' || id === 'nvm') return t(`toolkit.${id}`)
+  return method.label
+}
+
+function toolSubtitle(status: ToolStatus, t: TFunc) {
+  const { id, vendor, binary } = status.tool
+  if (vendor) return vendor
+  if (id === 'tmux' || id === 'node' || id === 'docker' || id === 'ollama' || id === 'pipx') {
+    return t(`toolkit.${id}`)
+  }
+  return binary
+}
+
+// Keep the version visible in narrow inspectors even when --version prints
+// the product name and a build hash. The disclosure retains the entire output.
+function versionSummary(version: string) {
+  return version?.match(/\bv?\d+\.\d+[\w.+-]*/)?.[0] ?? version
 }
 
 function ToolRow({
-  unusable,
-  status,
-  busy,
-  onInstall,
-  onVerify,
-  onUseAsAgent,
-  t,
+  unusable, status, busy, onInstall, onVerify, onUseAsAgent, t,
 }: {
-  unusable?: boolean
+  unusable: boolean
   status: ToolStatus
   busy: boolean
-  onInstall: (s: ToolStatus, m: InstallMethod) => void | Promise<void>
-  onVerify: (s: ToolStatus) => void | Promise<void>
+  onInstall: (s: ToolStatus, m: InstallMethod) => Promise<void>
+  onVerify: (s: ToolStatus) => Promise<void>
   onUseAsAgent?: () => void
-  // Passed down rather than subscribed to again: the rows re-render with the
-  // panel anyway, and one subscription per tool would be a hook for nothing.
   t: TFunc
 }) {
-  const [showMethods, setShowMethods] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const [checking, setChecking] = useState(false)
+  const { tool, installed, version, path, blocked } = status
   const methods = status.available ?? []
   const primary = methods[0]
+  const canInstall = !installed && !!primary
+  const canUse = installed && !!onUseAsAgent
+  // Keep unknown diagnostics intact when the server has a newer catalogue.
+  const missing = blocked?.match(/^needs one of: (.+)$/)?.[1]
+  const state = installed ? (unusable ? 'unusable' : 'detected')
+    : primary ? 'available' : missing ? 'needs' : 'manual'
+  const detail = installed ? versionSummary(version) || path || '—'
+    : primary ? methodName(primary, t)
+    : missing ? missing.split(', ').join(` ${t('toolkit.either')} `)
+    : !blocked || blocked.startsWith('no install method') ? t('toolkit.manualHint') : blocked
+  const verify = async () => {
+    setChecking(true)
+    try { await onVerify(status) } finally { setChecking(false) }
+  }
 
   return (
-    <div className="am-surface">
-      <div className="flex items-start gap-2">
-        <BrandIcon brand={status.tool.id} size={22} fallback={Terminal} />
-        <div className="min-w-0 flex-1">
-          <div className="am-actions">
-            <span className="am-heading">{status.tool.name}</span>
-            {status.tool.vendor && <span className="am-note am-faint">{status.tool.vendor}</span>}
-            {!unusable && status.installed && status.version && <Badge tone="ok">{status.version}</Badge>}
+    <article className="cli-row" aria-label={tool.name}>
+      <div className="cli-grid">
+        <div className="cli-name">
+          <span><BrandIcon brand={tool.id} size={23} fallback={Terminal} /></span>
+          <div>
+            <h4>{tool.name}</h4>
+            <p>{toolSubtitle(status, t)}</p>
           </div>
-          <p className="mt-0.5 am-copy leading-relaxed am-faint">{status.tool.description}</p>
-          {status.installed && status.path && (
-            <p className="mt-2 font-mono am-note am-faint">{status.path}</p>
-          )}
-          {!status.installed && status.blocked && (
-            <p className="mt-0.5 am-note text-warn">{status.blocked}</p>
-          )}
         </div>
-        {unusable && status.installed ? <ShieldAlert size={16} className="mt-0.5 shrink-0 text-warn" /> : status.installed ? (
-          <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-ok" />
-        ) : (
-          <Circle size={16} className="mt-0.5 shrink-0 am-faint" />
-        )}
-      </div>
-
-      <div className="am-actions mt-3">
-        {!status.installed && primary && (
-          <Button variant="primary" disabled={busy} onClick={() => void onInstall(status, primary)}>
-            <Download size={16} />{' '}
-            {busy ? t('toolkit.starting') : t('toolkit.install', { method: primary.label })}
-            {primary.needsRoot && <span className="text-warn">sudo</span>}
-          </Button>
-        )}
-        {methods.length > 1 && (
-          <Button variant="subtle" onClick={() => setShowMethods((v) => !v)}>
-            <ChevronDown size={16} className={showMethods ? 'rotate-180' : undefined} />
-            {t('toolkit.moreMethods', { n: methods.length - 1 })}
-          </Button>
-        )}
-        {status.installed && (
-          <>
-            <Button variant="subtle" onClick={() => void onVerify(status)}>
-              {t('toolkit.recheck')}
+        <span className="cli-status" data-state={state}>{t(`toolkit.${state}`)}</span>
+        <div className="cli-method">
+          <span title={installed && version ? version : detail}>{detail}</span>
+          {canInstall && primary.needsRoot && <strong>sudo</strong>}
+        </div>
+        <div className="cli-actions">
+          {canInstall ? (
+            <Button size="sm" className="cli-main cli-install" disabled={busy}
+              onClick={() => onInstall(status, primary)}>
+              <Download size={15} />{busy ? t('toolkit.starting') : t('panel.install')}
             </Button>
-            {onUseAsAgent && <Button onClick={onUseAsAgent}>{t('toolkit.useAsAgent')}</Button>}
-          </>
-        )}
-        {!status.installed && !primary && (
-          <Button variant="subtle" onClick={() => void onVerify(status)}>
-            {t('toolkit.recheck')}
-          </Button>
-        )}
-        {status.tool.docs && (
-          <a
-            href={status.tool.docs}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 am-copy am-faint hover:text-accent"
-          >
-            <ExternalLink size={16} /> {t('toolkit.docs')}
-          </a>
-        )}
-      </div>
-
-      {showMethods && (
-        <div className="am-stack mt-3">
-          {methods.slice(1).map((m) => (
-            <div key={m.id} className="am-record space-y-2">
-              <Button disabled={busy} onClick={() => void onInstall(status, m)}>
-                <Download size={16} /> {m.label}
-                {m.needsRoot && <span className="text-warn">sudo</span>}
-              </Button>
-              <code className="block whitespace-pre-wrap font-mono am-note am-faint">
-                {m.script}
-              </code>
-            </div>
-          ))}
+          ) : canUse ? (
+            <Button size="sm" className="cli-main cli-install" onClick={onUseAsAgent}>{t('toolkit.useAsAgent')}</Button>
+          ) : (
+            <Button size="sm" className="cli-main" disabled={checking} onClick={verify}>
+              <RefreshCw size={14} className={checking ? 'animate-spin' : undefined} />{t('toolkit.recheck')}
+            </Button>
+          )}
+          {tool.docs && <Tooltip label={`${tool.name} · ${t('toolkit.docs')}`}>
+            <a className="cli-doc am-icon-btn" href={tool.docs} draggable={false} target="_blank" rel="noreferrer">
+              <BookOpen size={16} /><span>{t('toolkit.docs')}</span>
+            </a>
+          </Tooltip>}
+          <IconButton tip={t('toolkit.details', { name: tool.name })} aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}>
+            <ChevronDown size={17} />
+          </IconButton>
         </div>
-      )}
-    </div>
+      </div>
+      {expanded && <div className="cli-details">
+        <div className="cli-summary">
+          <div>
+            <p>{tool.description}</p>
+            {installed && version && <code>{version}</code>}
+            {installed && path && <code>{path}</code>}
+            {!installed && !primary && <p className="text-warn">{detail}</p>}
+          </div>
+          {(canUse || canInstall) && <Button size="sm" disabled={checking} onClick={verify}>
+            <RefreshCw size={14} className={checking ? 'animate-spin' : undefined} />{t('toolkit.recheck')}
+          </Button>}
+        </div>
+        {methods.map((m, index) => (
+          <div key={m.id} className="cli-command">
+            <div>
+              <span>{methodName(m, t)}{m.needsRoot && <strong>sudo</strong>}</span>
+              {index > 0 && <Button size="sm" disabled={busy} onClick={() => onInstall(status, m)}>
+                <Download size={15} />{t('toolkit.install', { method: methodName(m, t) })}
+              </Button>}
+            </div>
+            <code>{m.script}</code>
+          </div>
+        ))}
+      </div>}
+    </article>
   )
 }

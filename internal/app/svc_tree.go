@@ -72,6 +72,14 @@ func (t *TreeService) DeleteProject(id string) error {
 	return t.core.afterWorkspaceChange(t.core.Store.DeleteProject(id))
 }
 
+func (t *TreeService) ProjectDeletePreview(id string) (store.ProjectDeletePreview, error) {
+	return t.core.Store.ProjectDeletePreview(id)
+}
+
+func (t *TreeService) DeleteProjectChecked(id, revision string) error {
+	return t.core.afterWorkspaceChange(t.core.Store.DeleteProjectChecked(id, revision))
+}
+
 // Moving an existing workspace or removing a subtree can revoke access
 // without changing the room directory. Drop open excerpts on other clients
 // and refresh the workspace-to-project mapping.

@@ -5,7 +5,7 @@ import { useStaffingText } from './staffingText'
 import { UsersRound, ArrowLeft, Check, ChevronRight, Copy, GitBranch, ListChecks, LoaderCircle, MessagesSquare,
   Play, Plus, Power, RotateCcw, Save, Settings2, ShieldCheck, Trash2, Waypoints, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { errText, orch, rooms, teams } from '../../lib/api'
+import { errText, orch, rooms, teams, type WorkflowCatalog } from '../../lib/api'
 import { FileAccess, LookupChoice } from './FileAccess'
 import { IntakeChoice } from './IntakeChoice'
 import { useIntake } from './useIntake'
@@ -24,7 +24,7 @@ import { autoLayout, expandGraph, hydrateGraph, linkId, linkSteps, sameCanvas, s
 import { confirmAction } from '../../store/useConfirm'
 import { useI18n, useT } from '../../store/useI18n'
 import { directoryText } from './directoryText'
-import { Avatar, Sheet } from './RoomParts'
+import { Avatar, Sheet, SheetTitle } from './RoomParts'
 import { WorkflowBoard, type Addition, type TaskRange } from './WorkflowBoard'
 import { ModulePalette } from './ModulePalette'
 import { NodeInspector } from './NodeInspector'
@@ -35,6 +35,7 @@ import './workflow.css'
 import './workflowCanvas.css'
 
 type Props = {
+  initialTemplateId?: string
   alignment?: Alignment
   enterprise?: boolean
   roleBindings?: Partial<Record<ITRole, string>>
@@ -47,7 +48,7 @@ type Props = {
   close: () => void
   saved: (run: TeamRun, message: string) => void
 }
-type Library = Awaited<ReturnType<typeof rooms.workflows>>
+
 
 type Review = { owners: Person[]; flow: WorkflowTemplate; revision: number }
 function StepInfo({ step, number }: { step: WorkflowStep; number: number }) {
@@ -152,18 +153,99 @@ function slots(steps: WorkflowStep[]) {
   return steps.reduce((n, s) => n + Math.max(1, s.memberIds?.length || 0), 0)
 }
 
-export function Workflow({ alignment, enterprise, roleBindings, people, room, roomName, departments, revision, goal: initialGoal, close, saved }: Props) {
+function visibleTemplates(catalog: WorkflowCatalog, room: string) {
+  return catalog.templates.filter(t => !t.roomId || t.roomId === room)
+}
+
+function TemplateOptions({ templates, defaultId, defaults = false }: {
+  templates: WorkflowTemplate[]; defaultId?: string; defaults?: boolean
+}) {
+  const lang = useI18n(s => s.lang)
+  const tx = workflowText(lang)
+  const local = templates.filter(f => f.roomId)
+  const shared = templates.filter(f => !f.roomId)
+  const option = ({ id, name }: Pick<WorkflowTemplate, 'id' | 'name'>) =>
+    <option key={id} value={id}>{name}{id === defaultId && ' · ' + tx('defaultTag')}</option>
+  return <>
+    <optgroup label={tx('builtin')}>
+      {presets.map(id => id === 'blank' ? !defaults && option({id, name: tx('blank')}) : option(presetTemplate(id, lang)))}
+    </optgroup>
+    {!!local.length && <optgroup label={tx('local')}>{local.map(option)}</optgroup>}
+    {!!shared.length && <optgroup label={tx('shared')}>{shared.map(option)}</optgroup>}
+  </>
+}
+
+// Do not mount an editable fallback while the requested template is loading.
+// This also keeps a room switch from retaining the previous group's canvas.
+export function Workflow(props: Props) {
+  return <WorkflowEntry key={JSON.stringify([props.room, props.initialTemplateId, props.enterprise])} {...props}/>
+}
+
+function WorkflowEntry(props: Props) {
+  const { room, alignment, enterprise, initialTemplateId, people, roleBindings, close } = props
+  const t = useT()
+  const lang = useI18n(s => s.lang)
+  const tx = workflowText(lang)
+  const [library, loaded] = useState<WorkflowCatalog>()
+  const [error, fail] = useState('')
+  const [reload, retry] = useState(0)
+  const [selected, select] = useState('')
+  useEffect(() => {
+    let active = true
+    void rooms.workflowCatalog().then(data => {
+      if (!data?.defaults || !Array.isArray(data.templates) || !Number.isSafeInteger(data.directoryRevision)) {
+        throw new Error(workflowText(useI18n.getState().lang)('catalogError'))
+      }
+      if (active) loaded(data)
+    }).catch(e => { if (active) fail(errText(e)) })
+    return () => { active = false }
+  }, [reload])
+
+  const templates = library ? visibleTemplates(library, room) : []
+  const defaultId = library?.defaults[room]
+  const explicit = selected || (enterprise ? 'enterprise' : initialTemplateId)
+  const id = explicit || defaultId || 'delivery'
+  const builtin = presets.find(p => p === id)
+  const initial = alignment ? alignment.participants && changeReview(lang, alignment.participants, alignment.doc)
+    : builtin === 'blank' ? explicit && { ...presetTemplate('blank', lang), steps: [] }
+    : builtin ? presetTemplate(builtin, lang, people, roleBindings)
+    : templates.find(item => item.id === id)
+
+  if (library && initial) return <WorkflowCanvas {...props} catalog={library} initial={initial}
+    fromDefault={!!defaultId && !explicit && !alignment}/>
+
+  return <Sheet title={tx('title')} close={close}>
+    <SheetTitle title={tx('title')} close={close}/>
+    <div className="wf-entry">
+      {!library && !error && <p role="status">{t('common.loading')}</p>}
+      {error && <p role="alert">{error} <button className="rw-link" onClick={() => { fail(''); retry(n => n + 1) }}>{t('common.retry')}</button></p>}
+      {library && !initial && <>
+        <p role="alert">{tx('missingTemplate')}</p>
+        {!alignment && <label className="wf-template">
+          <select className="am-input" value="" aria-label={tx('template')} onChange={e => select(e.target.value)}>
+            <option value="" disabled>{tx('template')}</option>
+            <TemplateOptions templates={templates} defaultId={defaultId}/>
+          </select>
+        </label>}
+      </>}
+    </div>
+  </Sheet>
+}
+
+function WorkflowCanvas({ alignment, people, room, roomName, roleBindings, departments, revision, goal: initialGoal, close, saved, catalog, initial, fromDefault }: Props & {
+  catalog: WorkflowCatalog; initial: WorkflowTemplate; fromDefault: boolean
+}) {
   const t = useT()
   const lang = useI18n(s => s.lang)
   const tx = workflowText(lang)
   const dt = directoryText(lang)
-  const [library, setLibrary] = useState<Library>()
+  const [library, setLibrary] = useState(catalog)
+  const [share, setShare] = useState(false)
+  const [usingDefault, followDefault] = useState(fromDefault)
   const [enabled, setEnabled] = useState<boolean>()
   const [reload, retry] = useState(0)
   const [loadError, fail] = useState('')
-  const [base, reset] = useState(() => hydrateGraph(alignment?.participants
-    ? changeReview(lang, alignment.participants, alignment.doc)
-    : presetTemplate(enterprise ? 'enterprise' : 'delivery', lang, people, roleBindings), portrait()))
+  const [base, reset] = useState(() => hydrateGraph(normalizeTemplate(initial), portrait()))
   const [flow, edit] = useState(base)
   const [goal, update] = useState(initialGoal)
   const [lookup, setLookup] = useState(false)
@@ -185,8 +267,10 @@ export function Workflow({ alignment, enterprise, roleBindings, people, room, ro
   const [busy, wait] = useState(false)
   const [error, warn] = useState('')
   const [notice, notify] = useState('')
-  const templates = library?.templates ?? []
-  const custom = !alignment && templates.some(t => t.id === flow.id)
+  const templates = visibleTemplates(library, room)
+  const defaultId = library.defaults[room] || ''
+  const custom = !alignment && templates.find(t => t.id === flow.id)
+  const shared = custom ? !custom.roomId : share
   const dirty = JSON.stringify(flow) !== JSON.stringify(base)
   const stale = !!review && (review.revision !== revision || review.owners.some(p => {
     const live = people.find(item => item.id === p.id)
@@ -196,17 +280,13 @@ export function Workflow({ alignment, enterprise, roleBindings, people, room, ro
   }))
   useEffect(() => {
     let active = true
-    void Promise.all([rooms.workflows(), orch.config()]).then(([data, config]) => {
+    void orch.config().then(config => {
       if (!active) return
-      // A retry may refresh the switch, but must never rebase unsaved edits
-      // onto somebody else's revisions without a visible conflict.
-      setLibrary(current => current ?? data)
       setEnabled(config.enabled)
       fail('')
     }).catch(e => { if (active) fail(errText(e)) })
     return () => { active = false }
   }, [reload])
-
 
   useEffect(() => {
     if (!notice) return
@@ -244,6 +324,7 @@ export function Workflow({ alignment, enterprise, roleBindings, people, room, ro
   function replace(template: WorkflowTemplate) {
     const loaded = hydrateGraph(template, portrait())
     edit(loaded); reset(loaded); remember([]); rewind([]); show('')
+    setShare(false); followDefault(false)
     refit(k => k + 1)
     warn(''); notify('')
   }
@@ -352,52 +433,89 @@ export function Workflow({ alignment, enterprise, roleBindings, people, room, ro
     return false
   }
 
-  async function persist(action: 'save' | 'copy' | 'remove') {
-    if (busy || !library) return
-    const remove = action === 'remove'
-    const fresh = action === 'copy' || !custom
-    if (remove) {
-      if (!await confirmAction({ title: tx('remove'), message: base.name, confirmLabel: t('common.delete'), tone: 'danger' })) return
-    } else {
-      if (!validate()) return
-      if (fresh && templates.length >= 32) return warn(tx('full'))
-      if (templates.some(item => (fresh || item.id !== flow.id) && item.name.toLowerCase() === flow.name.trim().toLowerCase())) {
-        warn(tx('duplicate'))
-        reveal('.wf-name')
-        return
-      }
-    }
-    const item = normalizeTemplate({ ...flow, id: fresh ? newRoomId() : flow.id })
-    const entries = remove ? templates.filter(t => t.id !== item.id) :
-      fresh ? [item, ...templates] : templates.map(t => t.id === item.id ? item : t)
+  async function store(entries: WorkflowTemplate[], selected: string, accept: (data: WorkflowCatalog) => void) {
+    if (busy || alignment) return
+    if (library.directoryRevision !== revision) return warn(tx('changed'))
     wait(true)
     warn('')
     notify('')
     try {
-      const data = await rooms.saveWorkflows(library.revision, entries)
+      // This RPC replaces only shared templates and those owned by this group.
+      // Never send another group's templates, even when using the admin catalog.
+      const data = await rooms.saveWorkflowCatalog(library.revision, library.directoryRevision, room, entries, selected)
+      if ((data.defaults[room] || '') !== selected) return warn(tx('partialSave'))
       setLibrary(data)
-      if (remove) replace(presetTemplate('delivery', lang, people))
-      else {
-        const stored = data.templates.find(t => t.id === item.id)
-        if (!stored || !sameCanvas(item, stored)) {
-          // An older server might return a template without the selected
-          // recovery rules. Keep the user's edit and its ID for resubmission.
-          if (stored) {
-            reset(normalizeTemplate(stored))
-            edit(item)
-          }
-          warn(tx('partialSave'))
-          return
-        }
-        const updated = normalizeTemplate(stored)
-        edit(updated); reset(updated)
-        if (fresh) { remember([]); rewind([]) }
-        notify(tx('saved'))
-      }
+      accept(data)
     } catch (e) {
       const reason = errText(e)
-      warn(reason.includes('workflow templates changed') ? tx('changed') : reason)
+      warn(reason.includes('workflow template names') ? tx('duplicate')
+        : reason.includes('up to 32 workflow') ? tx('full')
+        : reason.includes('up to 256 workflow') ? tx('catalogFull')
+        : /workflow template|room directory changed|invalid default workflow|room no longer exists/.test(reason) ? tx('changed') : reason)
     } finally { wait(false) }
+  }
+
+  function changeDefault(id: string) {
+    if (id === 'blank' || id === defaultId) return
+    void store(templates, id, () => {
+      followDefault(false)
+      notify(tx(id ? 'defaultUpdated' : 'defaultCleared'))
+    })
+  }
+
+  async function persist(action: 'save' | 'copy' | 'remove') {
+    if (busy || alignment) return
+    const fresh = action === 'copy' || !custom
+    if (action === 'remove') {
+      if (!custom) return
+      const affected = Object.values(library.defaults).filter(id => id === custom.id).length
+      const points = [shared && tx('removeShared'), affected > 0 && tx('removeDefault', affected)].filter((s): s is string => !!s)
+      if (!await confirmAction({ title: tx(shared ? 'remove' : 'removeLocal'), message: base.name, points,
+        confirmLabel: t('common.delete'), tone: 'danger' })) return
+      return store(templates.filter(t => t.id !== custom.id), defaultId === custom.id ? '' : defaultId, data => {
+        if (data.templates.some(t => t.id === custom.id)) return warn(tx('partialSave'))
+        replace({ ...presetTemplate('blank', lang), steps: [] })
+      })
+    }
+    if (!validate()) return
+    const scope = fresh ? share ? undefined : room : custom.roomId
+    if (fresh && templates.filter(item => (item.roomId || '') === (scope || '')).length >= 32) return warn(tx('full'))
+    if (fresh && library.templates.length >= 256) return warn(tx('catalogFull'))
+    const taken = (name: string) => templates.some(item =>
+      (fresh || item.id !== flow.id) && item.name.toLowerCase() === name.toLowerCase())
+    let name = flow.name.trim()
+    if (action === 'copy' && custom && name === custom.name) {
+      for (let i = 1; taken(name); i++) {
+        const suffix = ' · ' + tx('suffix') + (i > 1 ? ' ' + i : '')
+        name = Array.from(custom.name).slice(0, 64 - suffix.length).join('') + suffix
+      }
+    }
+    if (taken(name)) {
+      warn(tx('duplicate'))
+      reveal('.wf-name')
+      return
+    }
+    if (!fresh && shared && !await confirmAction({ title: tx('editShared'), message: tx('editSharedNote'),
+      points: [base.name], confirmLabel: tx('save'), tone: 'warning' })) return
+
+    const item = normalizeTemplate({ ...flow, name, roomId: scope, id: fresh ? newRoomId() : flow.id })
+    const entries = fresh ? [item, ...templates] : templates.map(t => t.id === item.id ? item : t)
+    return store(entries, defaultId, data => {
+      const stored = visibleTemplates(data, room).find(t => t.id === item.id)
+      if (!stored || (stored.roomId || '') !== (item.roomId || '') || !sameCanvas(item, stored)) {
+        if (stored && (stored.roomId || '') === (item.roomId || '')) {
+          reset(normalizeTemplate(stored))
+          edit(item)
+        }
+        warn(tx('partialSave'))
+        return
+      }
+      const updated = normalizeTemplate(stored)
+      edit(updated); reset(updated)
+      setShare(false)
+      if (fresh) { remember([]); rewind([]); followDefault(false) }
+      notify(tx(stored.roomId ? 'localSaved' : 'saved'))
+    })
   }
 
   function check() {
@@ -431,6 +549,14 @@ export function Workflow({ alignment, enterprise, roleBindings, people, room, ro
         const config = await changeOrchestration(true)
         setEnabled(config.enabled)
         return
+      }
+      // A removed or replaced template must not silently turn into a different
+      // workflow between opening the canvas and approving the handoff.
+      if (custom || usingDefault) {
+        const current = await rooms.workflowCatalog()
+        const live = visibleTemplates(current, room).find(t => t.id === flow.id)
+        if (current.directoryRevision !== review.revision || (usingDefault && current.defaults[room] !== flow.id) ||
+          (custom && (!live || live.roomId !== custom.roomId || !sameCanvas(custom, live)))) throw new Error(tx('changed'))
       }
       if (staff.data?.revision!==review.revision || review.owners.some(p=>!staffingStamp(staff.data,p.id,false))) throw new Error(staffingText('stale'))
       draft = await teams.plan({
@@ -514,12 +640,7 @@ export function Workflow({ alignment, enterprise, roleBindings, people, room, ro
         <label className="wf-template">
           <select disabled={!!review || !!alignment} value={flow.id} aria-label={tx('template')} onChange={e => void choose(e.target.value)}>
             {alignment && <option value={base.id}>{base.name}</option>}
-            <optgroup label={tx('builtin')}>
-              {presets.map(key => <option key={key} value={key}>{key === 'blank' ? tx('blank') : presetTemplate(key, lang).name}</option>)}
-            </optgroup>
-            {!!templates.length && <optgroup label={tx('shared')}>
-              {templates.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
-            </optgroup>}
+            <TemplateOptions templates={templates} defaultId={defaultId}/>
           </select>
         </label>
         {!review && !alignment && <button className="rw-icon wf-blank" title={ct('create')} aria-label={ct('create')} onClick={() => void choose('blank')}><Plus/></button>}
@@ -531,7 +652,7 @@ export function Workflow({ alignment, enterprise, roleBindings, people, room, ro
           </button>}
           <button className="rw-icon wc-settings" aria-pressed={panel === 'settings'} aria-label={ct('setup')} title={ct('setup')}
             onClick={() => show(panel === 'settings' ? '' : 'settings')}><Settings2/></button>
-          {!alignment && <button className="rw-btn wf-save" disabled={!library || (custom && !dirty)} title={tx('sharing')} aria-label={tx('save')}
+          {!alignment && <button className="rw-btn wf-save" disabled={!!custom && !dirty} title={tx(shared ? 'sharing' : 'localNote')} aria-label={tx('save')}
             onClick={() => void persist('save')}><Save/><span>{tx('save')}</span></button>}
           <button className="rw-btn rw-primary wf-next" disabled={enabled == null} onClick={check}><Play/>{tx('check')}</button>
         </>}
@@ -596,7 +717,29 @@ export function Workflow({ alignment, enterprise, roleBindings, people, room, ro
               <button className="rw-icon wc-panel-close" onClick={closePanel} aria-label={t('common.close')}><X/></button>
             </header>
             <fieldset className="rw-scroll wf-form wc-options" disabled={busy}>
-              <label>{tx('name')}<input className="wf-name" maxLength={64} value={flow.name} onChange={e => patch({name:e.target.value})}/></label>
+              <label>
+                <span className="wf-line">{tx('name')}{custom && <span className="wf-badge">{tx(shared ? 'availableToAll' : 'localOnly')}</span>}</span>
+                <input className="wf-name" maxLength={64} value={flow.name} onChange={e => patch({name:e.target.value})}/>
+              </label>
+              {!alignment && <section className="wf-catalog">
+                <label>{tx('groupDefault')}
+                  <select className="wf-default" value={defaultId} onChange={e => changeDefault(e.target.value)}>
+                    <option value="">{tx('defaultNone')}</option>
+                    <TemplateOptions templates={templates} defaults/>
+                  </select>
+                </label>
+                <label>{tx(custom ? 'copyDestination' : 'destination')}
+                  <select className="wf-scope" value={share ? 'shared' : 'room'} onChange={e => setShare(e.target.value === 'shared')}>
+                    <option value="room">{tx('localOnly')}</option>
+                    <option value="shared">{tx('availableToAll')}</option>
+                  </select>
+                </label>
+                {custom && <div className="wc-manage">
+                  <button className="rw-btn wf-copy" onClick={() => void persist('copy')}><Copy/>{tx('copy')}</button>
+                  <button className="rw-btn wf-remove" onClick={() => void persist('remove')}><Trash2/>{t('common.delete')}</button>
+                </div>}
+                <p className="wf-sharing"><ListChecks size={16}/>{tx(share || shared ? 'sharing' : 'localNote')}</p>
+              </section>}
               <label>{tx('rules')}<textarea className="wf-rules" rows={4} maxLength={2000} placeholder={tx('guidance')} value={flow.rules}
                 onChange={e => patch({rules:e.target.value})}/></label>
               <Limits flow={flow} patch={patch}/>
@@ -604,11 +747,6 @@ export function Workflow({ alignment, enterprise, roleBindings, people, room, ro
                 onChange={e => setGit(e.target.checked)}/><GitBranch size={16}/>{t('team.git')}</label>
               <p className="rw-note">{t(git ? 'flow.git' : 'flow.direct')}</p>
               {git && <p className="rw-note">{t('team.transfer')} {t('flow.limits')}</p>}
-              {!alignment && <p className="wf-sharing"><ListChecks size={16}/>{tx('sharing')}</p>}
-              {custom && <div className="wc-manage">
-                <button className="rw-btn wf-copy" onClick={() => void persist('copy')}><Copy/>{tx('copy')}</button>
-                <button className="rw-btn wf-remove" onClick={() => void persist('remove')}><Trash2/>{t('common.delete')}</button>
-              </div>}
             </fieldset>
           </> : edge ?
             <EdgeEditor key={panel} flow={flow} link={edge} people={people} departments={departments}

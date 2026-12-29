@@ -60,6 +60,17 @@ func scanMemory(sc interface{ Scan(...any) error }) (Memory, error) {
 	return m, nil
 }
 
+// Use the same scope rule for a search result and its subsequent lookup.
+// The owner can still manage historical rows in the ordinary library.
+const visibleMemory = `CASE memories.scope
+	WHEN 'global' THEN 1
+	WHEN 'project' THEN EXISTS (SELECT 1 FROM projects WHERE id=memories.project_id)
+	WHEN 'agent' THEN EXISTS (
+		SELECT 1 FROM agents a JOIN employee_ids e ON e.agent_id=a.id AND e.archived=0
+		JOIN workspaces w ON w.id=a.workspace_id
+		WHERE a.id=memories.agent_id AND (memories.project_id IS NULL OR memories.project_id=w.project_id))
+	ELSE 0 END`
+
 // where builds the shared filter clause. Keeping listing and vector loading on
 // one implementation is what stops the two from drifting into disagreeing about
 // what "this project's memories" means.
@@ -68,6 +79,13 @@ func (f MemoryFilter) where() (string, []any) {
 		clauses []string
 		args    []any
 	)
+	if f.ID != "" {
+		clauses = append(clauses, `id = ?`)
+		args = append(args, f.ID)
+	}
+	if f.Visible {
+		clauses = append(clauses, visibleMemory)
+	}
 	if f.Scope != "" {
 		clauses = append(clauses, `scope = ?`)
 		args = append(args, f.Scope)

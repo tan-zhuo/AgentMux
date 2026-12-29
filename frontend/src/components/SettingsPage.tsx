@@ -21,10 +21,11 @@ import { SectionPage } from './SectionPage'
 import { UpdateCheckButton, UpdateMirrorField } from './UpdateBanner'
 import { Button, Field, Segmented, inputClass } from './ui'
 
-export function SettingsPage({ phone, back, initial = 'general' }: { phone?: boolean; back: () => void; initial?: string }) {
+export function SettingsPage({ phone, back, section, choose }: {
+  phone?: boolean; back: () => void; section: string; choose: (section: string) => void
+}) {
   const t = useT()
   useEffect(() => () => { window.dispatchEvent(new Event('agentmux:settings-closed')) }, [])
-  const [section, setSection] = useState(initial)
   const tx = backupText(useI18n(s => s.lang))
   const canSwitch = isDesktop || !!getShellOrigin() || !!getBackURL()
   const sections = [
@@ -39,14 +40,13 @@ export function SettingsPage({ phone, back, initial = 'general' }: { phone?: boo
     { id: 'system', label: t('settings.system'), icon: Info, content: <SystemInfo /> },
   ].filter(({ id }) => id !== 'network' || canSwitch)
   // Mount on first visit. Switching categories preserves edits and scroll position.
-  const [visited, setVisited] = useState([initial])
-  function choose(id: string) {
-    setSection(id)
-    setVisited(prev => prev.includes(id) ? prev : [...prev, id])
-  }
+  const [visited, setVisited] = useState([section])
+  useEffect(() => {
+    setVisited(prev => prev.includes(section) ? prev : [...prev, section])
+  }, [section])
   return <SectionPage phone={phone} title={t('settings.title')} back={back}
     groups={[{ entries: sections }]} selected={section} choose={choose}>
-    {sections.map(({ id, content }) => visited.includes(id) &&
+    {sections.map(({ id, content }) => (section === id || visited.includes(id)) &&
       <div key={id} hidden={section !== id} className="am-settings">
         <div>{content}</div>
       </div>)}

@@ -42,6 +42,7 @@ type RoomProfile struct {
 
 type RoomGroup struct {
 	ID           string              `json:"id"`
+	ScopeStamp   string              `json:"scopeStamp,omitempty"` // server-owned room/project generation
 	Name         string              `json:"name"`
 	Topic        string              `json:"topic"`
 	LeaderID     string              `json:"leaderId"`
@@ -368,6 +369,13 @@ func validateRoomGroups(items, previous []RoomGroup, exists map[string]bool, sco
 		g.MemberIDs = ids
 		if err := scope.validateRoles(&g, prior, seen); err != nil {
 			return nil, err
+		}
+		// The client chooses IDs and may reuse one after deleting a group.
+		// A prior group grant must not follow a new group or a project change.
+		// Existing groups without a stamp keep their legacy empty generation.
+		g.ScopeStamp = prior.ScopeStamp
+		if !known || g.ProjectID != prior.ProjectID {
+			g.ScopeStamp = uuid.NewString()
 		}
 		if err := validateRoleSkills(&g, prior); err != nil {
 			return nil, err

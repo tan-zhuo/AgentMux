@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"time"
@@ -9,7 +10,8 @@ import (
 // TeamInfo is small enough to list without opening every report and patch.
 type TeamInfo struct {
 	Chat      bool       `json:"chat,omitempty"`
-	RoomReply *RoomReply `json:"-"` // write-only, excluded from history and event payloads
+	ProjectID string     `json:"projectId,omitempty"` // populated only by ProjectTeams
+	RoomReply *RoomReply `json:"-"`                   // write-only, excluded from history and event payloads
 	RoomID    string     `json:"roomId,omitempty"`
 	ID        string     `json:"id"`
 	Revision  int        `json:"revision"`
@@ -28,6 +30,7 @@ func (s *Store) SaveTeam(info TeamInfo, payload string) (TeamInfo, error) {
 // transaction. A planning CLI may have taken several minutes, so recheck
 // that the selected room and its roster still have the approved revision.
 func (s *Store) SaveTeamForRoom(info TeamInfo, payload string, directoryRevision int) (TeamInfo, error) {
+	info.ProjectID = "" // never infer the binding from a caller's projection
 	goal, err := s.cipher.Seal(info.Goal)
 	if err != nil {
 		return info, err
@@ -57,14 +60,30 @@ func (s *Store) SaveTeamForRoom(info TeamInfo, payload string, directoryRevision
 			return info, err
 		}
 		defer tx.Rollback()
-		_, err = tx.Exec("INSERT INTO team_runs (id,revision,status,updated_at,goal,payload,room_id,room_reply,room_reply_at,is_chat) VALUES (?,1,?,?,?,?,?,?,?,?)", info.ID, info.Status, info.UpdatedAt, goal, body, info.RoomID, reply, at, info.Chat)
-		if err != nil {
-			return info, err
-		}
 		if info.RoomID != "" {
 			if _, err := insertRoomMessage(tx, directoryRevision, info.RoomID, info.ID, goal, nil, info.UpdatedAt); err != nil {
 				return info, err
 			}
+		}
+		// The message insert checked the directory revision in this transaction.
+		// Only the first write pins the project, never a retry or status update.
+		var scope string
+		if info.RoomID != "" && info.RoomID != "all" && !info.Chat {
+			bindings, err := s.teamProjectBindings(tx)
+			if err != nil {
+				return info, err
+			}
+			for _, b := range bindings {
+				if b.ID == info.RoomID {
+					scope = b.Scope
+					break
+				}
+			}
+		}
+		_, err = tx.Exec(`INSERT INTO team_runs (id,revision,status,updated_at,goal,payload,room_id,room_reply,room_reply_at,is_chat,project_scope)
+			VALUES (?,1,?,?,?,?,?,?,?,?,?)`, info.ID, info.Status, info.UpdatedAt, goal, body, info.RoomID, reply, at, info.Chat, scope)
+		if err != nil {
+			return info, err
 		}
 		if err := tx.Commit(); err != nil {
 			return info, err
@@ -104,9 +123,12 @@ func (s *Store) GetTeam(id string) (TeamInfo, string, error) {
 func (s *Store) ListTeams() ([]TeamInfo, error) {
 	// Answered questions live in the room. Filter before LIMIT so they
 	// cannot evict work or hide chats that still need a stop or retry.
-	rows, err := s.db.Query(`SELECT id,revision,status,updated_at,goal,room_id,is_chat
+	return s.teamList(s.db.Query(`SELECT id,revision,status,updated_at,goal,room_id,is_chat,''
 		FROM team_runs WHERE is_chat=0 OR status<>'accepted'
-		ORDER BY updated_at DESC, rowid DESC LIMIT 100`)
+		ORDER BY updated_at DESC, rowid DESC LIMIT 100`))
+}
+
+func (s *Store) teamList(rows *sql.Rows, err error) ([]TeamInfo, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +137,7 @@ func (s *Store) ListTeams() ([]TeamInfo, error) {
 	for rows.Next() {
 		var i TeamInfo
 		var goal []byte
-		if err := rows.Scan(&i.ID, &i.Revision, &i.Status, &i.UpdatedAt, &goal, &i.RoomID, &i.Chat); err != nil {
+		if err := rows.Scan(&i.ID, &i.Revision, &i.Status, &i.UpdatedAt, &goal, &i.RoomID, &i.Chat, &i.ProjectID); err != nil {
 			return nil, err
 		}
 		if i.Goal, err = s.cipher.Open(goal); err != nil {

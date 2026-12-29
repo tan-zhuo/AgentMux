@@ -34,6 +34,8 @@ type bossConfig struct {
 	Briefs                                            map[string]string `json:",omitempty"`
 }
 type BossState struct {
+	Inherited   bool           `json:"inherited"`
+	DefaultID   string         `json:"defaultId,omitempty"`
 	AutoSetup   *AutoSetup     `json:"autoSetup,omitempty"`
 	Setup       *SetupState    `json:"setup,omitempty"`
 	Revision    int64          `json:"revision"`
@@ -62,12 +64,8 @@ type BossResult struct {
 var errBossChanged = errors.New("群助理授权、项目或成员已变化，请刷新后重试")
 
 func (s *CloudService) bossState(b pluginBook) (BossState, error) {
-	st := BossState{AutoSetup: b.account.public(), Setup: s.setupState(b), Revision: b.version(), Desktop: s.desktop, Sources: append([]BossSource{}, s.bossSources(b)...), Employees: []BossEmployee{}}
-	for _, p := range pluginPresets() {
-		if p.Protocol == "ai" {
-			st.Models = append(st.Models, BossSource{Provider: p.Kind, Name: p.Name, Model: p.Model})
-		}
-	}
+	st := BossState{AutoSetup: b.autoForRoom(), Setup: s.setupState(b), Revision: b.version(), Desktop: s.desktop, Sources: append([]BossSource{}, s.bossSources(b)...), Employees: []BossEmployee{}}
+	st.Models = assistantModels()
 	c := b.Boss
 	if c == nil {
 		return st, nil
@@ -99,6 +97,12 @@ func (s *CloudService) bossState(b pluginBook) (BossState, error) {
 	}
 	for _, src := range st.Sources {
 		if src.ID == c.SourceID && src.Provider == c.Provider && (src.Personal && c.Model == "" || !src.Personal && validModel.MatchString(c.Model) && (src.Model == "" || src.Model == c.Model)) {
+			if c.SourceID == defaultSource {
+				if b.defaultAI.ID != c.GrantID || c.Auto != b.defaultAI.Auto {
+					continue
+				}
+				st.Inherited, st.DefaultID = true, c.GrantID
+			}
 			st.Auto, st.SourceID, st.Model = c.Auto, c.SourceID, c.Model
 			st.Enabled, st.Unavailable = true, false
 		}
@@ -156,6 +160,22 @@ func (s *CloudService) BossSet(room string, revision int64, in BossGrant, key st
 	if old != nil && old.Project == c.Project {
 		c.Employees = old.Employees
 	}
+	if in.SourceID == defaultSource {
+		a := b.defaultAI
+		if key != "" || in.Identity != "" || !a.covers(b.room) || personal(a.Provider) && !s.desktop {
+			return BossState{}, errDefaultAssistant
+		}
+		if old != nil && old.SourceID == defaultSource && old.GrantID == a.ID && old.Project == c.Project {
+			return s.bossState(b)
+		}
+		if b.factoryLocked() && b.Factory.State.Status == "armed" {
+			b.Factory = nil
+		}
+		shared := a.reference(b.room)
+		shared.Employees = c.Employees
+		c = shared
+		return save(true)
+	}
 	if in.Identity != "" && !personal(in.SourceID) {
 		return BossState{}, errBossChanged
 	}
@@ -171,17 +191,10 @@ func (s *CloudService) BossSet(room string, revision int64, in BossGrant, key st
 		if !s.desktop || key != "" || c.Model != "" || in.Identity == "" {
 			return BossState{}, errBossChanged
 		}
-		if !s.core.cloudAuth.TryLock() {
-			return BossState{}, errors.New("正在登录或使用个人账号，请稍后重试")
+		if err := s.checkPersonalAssistant(in.SourceID, in.Identity); err != nil {
+			return BossState{}, err
 		}
-		defer s.core.cloudAuth.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-		defer cancel()
-		info, err := s.inspect(ctx, in.SourceID)
-		if err != nil || !info.Installed || !info.SignedIn || info.Identity != in.Identity {
-			return BossState{}, errBossSource
-		}
-		c.Provider, c.Identity = in.SourceID, info.Identity
+		c.Provider, c.Identity = in.SourceID, in.Identity
 	} else if key != "" {
 		if b.hasLaunchCredential(key) || in.SourceID != "direct" || len(key) < 8 || len(key) > 4096 || !validToken.MatchString(key) || strings.Contains(c.Model, key) ||
 			!slices.ContainsFunc(pluginPresets(), func(p PluginPreset) bool { return p.Protocol == "ai" && p.Kind == in.Provider }) {
@@ -447,6 +460,7 @@ var errBossStopped = errors.New("已停止回复，本轮未保存")
 // A successful cancel and the decision to commit are mutually exclusive,
 // including for providers that ignore cancellation and return a late reply.
 type bossInFlight struct {
+	defaultID  string
 	revision   int64
 	personal   bool
 	cancel     context.CancelCauseFunc
@@ -520,7 +534,7 @@ func (s *CloudService) bossSpeak(room string, revision int64, target, text, setu
 	defer timeout()
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	call := &bossInFlight{revision: revision, personal: personal(b.Boss.Provider), cancel: cancel}
+	call := &bossInFlight{defaultID: st.DefaultID, revision: revision, personal: personal(b.Boss.Provider), cancel: cancel}
 	if _, busy := s.core.bossBusy.LoadOrStore(room, call); busy {
 		return BossResult{}, errors.New("群助理正在回复，请稍候")
 	}
@@ -544,7 +558,7 @@ func (s *CloudService) bossSpeak(room string, revision int64, target, text, setu
 		}
 	}
 	latest, err := NewOrchService(s.core).readBook(room, true)
-	if err != nil || latest.version() != revision || st.SourceID == parentSource && latest.parent == nil || automatic && latest.account.Scope.ID != setupID {
+	if err != nil || latest.version() != revision || st.SourceID == parentSource && latest.parent == nil || automatic && (latest.autoForRoom() == nil || latest.account.Scope.ID != setupID) {
 		return BossResult{}, errBossChanged
 	}
 	if ctx.Err() != nil {
@@ -625,7 +639,7 @@ func (s *CloudService) bossSpeak(room string, revision int64, target, text, setu
 		}
 	}
 	if automatic {
-		if b.account.Scope.ID != st.AutoSetup.ID {
+		if b.autoForRoom() == nil || b.account.Scope.ID != st.AutoSetup.ID {
 			return BossResult{}, errAutoAccount
 		}
 		if plan != nil {
@@ -673,7 +687,14 @@ func (s *CloudService) bossSpeak(room string, revision int64, target, text, setu
 	if ctx.Err() != nil {
 		return BossResult{}, context.Cause(ctx)
 	}
-	messages, err := s.core.Store.SaveAssistantTurn(room, b.directory, b.revision, string(snapshot), text, answer.Reply, sender)
+	var messages []store.RoomMessage
+	if st.Inherited {
+		in := store.ProjectTurn{Room: room, Directory: b.directory, Revision: b.revision, Snapshot: string(snapshot), Question: text, Answer: answer.Reply, Author: sender}
+		b.guardAssistant(&in)
+		messages, err = s.core.Store.SaveDefaultTurn(in)
+	} else {
+		messages, err = s.core.Store.SaveAssistantTurn(room, b.directory, b.revision, string(snapshot), text, answer.Reply, sender)
+	}
 	if err != nil {
 		return BossResult{}, err
 	}

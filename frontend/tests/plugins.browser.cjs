@@ -53,10 +53,17 @@ withCore(async ({ browser, rpc, origin, token, home }) => {
       const { name, args } = route.request().postDataJSON()
       if (name.endsWith('.PluginProbe')) {
         probes.push(args)
+        if (args[2].kind === 'v0') {
+          return route.fulfill({json:[{name:'generate_prototype',readOnly:false,description:'Private prototype',schema:{}}]})
+        }
         if (args[2].kind === 'openai') {
           return route.fulfill({ json: ['summarize', 'translate', 'review'].map(name => ({name, description: name, schema: { type: 'object' }, readOnly: true})) })
         }
         return route.fulfill({ json: tools })
+      }
+      if (name.endsWith('.PluginGenerate')) {
+        runs.push(args)
+        return route.fulfill({json:'private prototype queued'})
       }
       if (name.endsWith('.PluginRun')) {
         runs.push(args)
@@ -71,11 +78,11 @@ withCore(async ({ browser, rpc, origin, token, home }) => {
     const confirm = $('.am-confirm')
     const buttons = confirm.locator('button')
     async function openRoom() {
-      if (phone) await $('.mx-back').click()
       await $('.rw-channel').filter({ hasText: room.name }).click()
       await $('.rw-name h1').filter({ hasText: room.name }).waitFor()
     }
     async function openPlugins() {
+      if (phone) await $('.ba-tools').click()
       await $('.rw-project-team').click()
       await $('.pt-plugins-tab').click()
       await $('.pl-preset[data-kind=github]').waitFor()
@@ -122,6 +129,7 @@ withCore(async ({ browser, rpc, origin, token, home }) => {
       assert.deepEqual(Object.fromEntries(logos), {
         github:'github', context7:'context7', deepwiki:'devin', learn:'microsoft', mcp:'mcp',
         openai:'openai', anthropic:'anthropic', gemini:'gemini', deepseek:'deepseek',
+        figma:'figma', penpot:'penpot', framer:'framer', v0:'v0', huggingface:'huggingface', replicate:'replicate',
       })
       if (phone) assert(await $('.pt-plugins-tab').evaluate(el => el.clientHeight < 50 && el.scrollWidth <= el.clientWidth + 1))
       await shot('brands')
@@ -238,6 +246,40 @@ withCore(async ({ browser, rpc, origin, token, home }) => {
       await $('.pl-insert').scrollIntoViewIfNeeded()
       await shot('translate')
       assert.equal(await draft.inputValue(), note + '\n' + output)
+      await $('.pl-back').click()
+      await $('.pl-edit').click()
+      await $('.pl-delete').click()
+      await change(buttons.last(), 'PluginDelete')
+      await $('.pl-preset[data-kind=v0]').click()
+      await $('.pl-key').fill(key)
+      await $('.pl-probe').click()
+      const paid = $('.pl-tool[data-tool=generate_prototype]')
+      await paid.waitFor()
+      assert.equal(await paid.isChecked(),false)
+      await paid.check()
+      await change($('.pl-save'),'PluginSave')
+      await $('.pl-open').click()
+      assert(await $('.pl-run').isDisabled())
+      await $('.pl-fields [data-field=prompt]').fill('本地预览')
+      await $('.pl-format').click()
+      assert.deepEqual(JSON.parse(await $('.pl-args').inputValue()),{prompt:'本地预览'})
+      await $('.pl-args').fill(JSON.stringify({prompt:'本地预览',chatPrivacy:'public'}))
+      assert(await $('.pl-run').isDisabled())
+      await $('.pl-args').fill(JSON.stringify({prompt:'本地预览'}))
+      await $('.pl-format').click()
+      assert.equal(await $('.pl-fields [data-field=prompt]').inputValue(),'本地预览')
+      await $('.pl-run').click()
+      await confirm.waitFor()
+      assert.match(await confirm.innerText(), /本次生成及费用/)
+      await buttons.first().click()
+      await confirm.waitFor({state:'hidden'})
+      assert.equal(runs.length,2)
+      await $('.pl-run').click()
+      await buttons.last().click()
+      await $('.pl-output').waitFor()
+      assert.equal(runs.length,3)
+      assert.equal(runs[2][4],'generate_prototype')
+      assert.equal(runs[2][6],runs[2][4])
       await $('.pl-back').click()
       await $('.pl-edit').click()
       await $('.pl-delete').click()

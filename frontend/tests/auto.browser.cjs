@@ -46,6 +46,7 @@ async function run() {
     try {
       await page.addInitScript(v=>{if(location.protocol==='http:')localStorage.setItem('agentmux.token',v)},token)
       await page.goto(origin)
+      if(phone)await $('.rw-channel').filter({hasText:'全员工作群'}).click()
       await $('.ba-connect').click()
       await $('.ba-settings input[type=password]').fill('demo-test-key')
       await $('.ba-enable').click()
@@ -128,6 +129,7 @@ async function run() {
       await page.goto('about:blank')
       await restart()
       await page.goto(origin)
+      if(phone)await $('.rw-channel').filter({hasText:'全员工作群'}).click()
       await ready.first().waitFor()
       await $('.pc-notice').first().waitFor()
       await input.fill('我要做一个离线工具箱，提供本地命令行工具。')

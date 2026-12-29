@@ -9,6 +9,7 @@ import { useFmt, useT } from '../../store/useI18n'
 import { confirmAction } from '../../store/useConfirm'
 import { useAgendaText } from './agendaText'
 import { Avatar } from './RoomParts'
+import { ProfileButton } from './MemberProfile'
 import './agenda.css'
 
 function localInput(time: number) {
@@ -74,7 +75,9 @@ function AgendaItem({ run, people, selected, receive }: {
   }
   return <article className="rw-agenda-item" ref={ref} data-highlight={selected} data-run={run.id}>
     <header>
-      <Avatar size={30} person={names.get(primary.agentId) ?? { id: primary.agentId, name: primary.agentName }}/>
+      <ProfileButton person={{id:primary.agentId, name:names.get(primary.agentId)?.name || primary.agentName}}>
+        <Avatar size={30} person={names.get(primary.agentId) ?? { id: primary.agentId, name: primary.agentName }}/>
+      </ProfileButton>
       <strong>{[...owners.values()].join('、')}</strong>
       <span data-status={run.status}>{t(`team.${run.status}`)}</span>
       <time title={displayTime(i.atMs)}>{fmt.shortDate(i.atMs / 1000)} · {fmt.shortTime(i.atMs / 1000)}</time>

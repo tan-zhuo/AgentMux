@@ -74,6 +74,17 @@
 .ls-source strong { color:var(--am-fg); user-select:text; margin-right:9px; }
 .ls-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
 .ls-fields + small { margin-top:-10px; }
+.ls-railway {
+  grid-column:1/-1; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end;
+  gap:8px 12px; padding:12px; border-radius:10px; border:1px solid var(--am-line); background:var(--am-bg);
+}
+.ls-railway > :is(small,.ls-railway-result), .ls-railway:not(:has(.ls-railway-find)) > label { grid-column:1/-1; }
+.ls-railway-find { background:var(--am-surface); color:var(--am-accent); min-height:max(39px,var(--am-hit)); }
+.ls-railway select { text-overflow:ellipsis; }
+.ls-fields:has(.ls-environment) > label:last-child { grid-column:1/-1; }
+@container delivery (max-width:465px) {
+  .ls-railway, .ls-fields:has(.ls-environment) { grid-template-columns:minmax(0,1fr); }
+}
 .ls-credential { position:relative; }
 .ls-credential .rw-link { position:absolute; top:0; right:0; min-height:22px; }
 .ls-credential small { display:flex; gap:5px; margin-top:6px; align-items:baseline; }

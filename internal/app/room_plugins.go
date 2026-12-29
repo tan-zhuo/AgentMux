@@ -35,6 +35,14 @@ func pluginPresets() []PluginPreset {
 		{"context7", "Context7", "mcp", "https://mcp.context7.com/mcp", "", false, []string{"tech", "backend", "frontend"}, "https://github.com/upstash/context7"},
 		{"deepwiki", "DeepWiki", "mcp", "https://mcp.deepwiki.com/mcp", "", false, []string{"tech", "product", "qa"}, "https://docs.devin.ai/work-with-devin/deepwiki-mcp"},
 		{"learn", "Microsoft Learn", "mcp", "https://learn.microsoft.com/api/mcp", "", false, []string{"tech", "ops", "security"}, "https://learn.microsoft.com/training/support/mcp"},
+		{"figma", "Figma", "rest", plugin.FigmaAPI, "", true, []string{"product", "frontend"}, "https://developers.figma.com/docs/rest-api/file-endpoints/"},
+		{"v0", "v0", "rest", plugin.V0API, "", true, []string{"product", "frontend"}, "https://v0.dev/docs/api"},
+		{"huggingface", "Hugging Face", "rest", plugin.HubAPI, "", true, []string{"tech", "backend"}, "https://huggingface.co/docs/hub/api"},
+		{"replicate", "Replicate", "rest", plugin.ReplicateAPI, "", true, []string{"product", "backend"}, "https://replicate.com/docs/reference/http"},
+		// These require a user's compatible public HTTPS gateway. Neither a
+		// local plugin nor an OAuth redirect is a usable bearer endpoint.
+		{"penpot", "Penpot", "mcp", "", "", true, []string{"product", "frontend"}, "https://help.penpot.app/mcp/"},
+		{"framer", "Framer", "mcp", "", "", true, []string{"product", "frontend"}, "https://www.framer.com/developers/server-api-introduction"},
 		{"mcp", "MCP", "mcp", "", "", false, []string{}, "https://modelcontextprotocol.io/specification/2025-11-25/basic/transports"},
 		{"openai", "OpenAI", "ai", "https://api.openai.com/v1", "gpt-4.1-mini", true, []string{"product", "pm"}, "https://platform.openai.com/docs/api-reference/chat"},
 		{"anthropic", "Anthropic Claude", "ai", "https://api.anthropic.com/v1", "claude-sonnet-4-6", true, []string{"tech", "qa"}, "https://platform.claude.com/docs/en/api/messages/create"},
@@ -77,6 +85,8 @@ type pluginEntry struct {
 	Project string
 }
 type pluginBook struct {
+	railway             railwayAccess       // read-through only, never serialized into a room
+	defaultAI           defaultAssistant    // resolved here, never serialized into a room
 	parent              *pluginBook         // unexported, resolved on demand
 	account             autoAccount         // service credential is never serialized in a room snapshot
 	Factory             *setupGrant         `json:"setup,omitempty"`
@@ -91,8 +101,21 @@ type pluginBook struct {
 }
 
 func (b pluginBook) version() int64 {
-	// An opaque JS-safe version binds both the roster and this connection list.
-	value := sha256.Sum256([]byte(fmt.Sprintf("%s/%d/%d", b.room.ID, b.directory, b.revision)))
+	var shared int
+	if b.defaultAI.covers(b.room) {
+		shared = b.defaultAI.revision
+	}
+	return bookVersion(b.room.ID, b.directory, b.revision, shared)
+}
+
+// Bind the caller's view of the roster, local settings and available default
+// in a single JS-safe version. Unrelated rooms keep their previous version.
+func bookVersion(room string, directory, revision, shared int) int64 {
+	raw := fmt.Sprintf("%s/%d/%d", room, directory, revision)
+	if shared > 0 {
+		raw += fmt.Sprintf("/default/%d", shared)
+	}
+	value := sha256.Sum256([]byte(raw))
 	return int64(binary.BigEndian.Uint64(value[:])>>12) + 1
 }
 func (b pluginBook) public() PluginState {
@@ -118,7 +141,7 @@ func (o *OrchService) readBook(room string, includeEveryone bool) (pluginBook, e
 	// revoking the original assistant breaks the link without copying a key.
 	if c := b.Boss; c != nil && c.SourceID == parentSource && c.Parent != "" && c.Parent != room && c.Project == b.room.ProjectID && roomUUID(c.ParentGrant) {
 		p, e := o.readBookOnly(c.Parent, true)
-		if e == nil && p.directory == b.directory && p.Boss != nil && p.Boss.GrantID == c.ParentGrant && p.Boss.SourceID != parentSource && p.Boss.Project == p.room.ProjectID && p.Boss.Provider == c.Provider && p.Boss.Model == c.Model {
+		if e == nil && p.directory == b.directory && p.Boss != nil && p.Boss.GrantID == c.ParentGrant && p.Boss.SourceID != parentSource && p.Boss.SourceID != defaultSource && p.Boss.Project == p.room.ProjectID && p.Boss.Provider == c.Provider && p.Boss.Model == c.Model {
 			b.parent = &p
 		}
 	}
@@ -146,7 +169,22 @@ func (o *OrchService) readBookOnly(room string, includeEveryone bool) (pluginBoo
 		return b, errors.New("invalid plugin settings")
 	}
 	b.room, b.directory, b.revision = g, d.Revision, rev
-	b.account, err = o.readAutoAccount()
+	b.railway, err = o.readRailwayAccess(d)
+	if err != nil {
+		return b, err
+	}
+	if b.railway.idFor(g) != "" && b.railway.BoundProject == "" && g.ProjectID != "" && !o.core.Store.ProjectExists(g.ProjectID) {
+		// A global grant stays valid elsewhere when this group's project is gone.
+		b.railway.unavailable = true
+	}
+	b.account, err = o.autoAccountFor(d)
+	if err != nil {
+		return b, err
+	}
+	b.defaultAI, err = o.readDefaultAssistant(d)
+	if err == nil {
+		b.inheritAssistant()
+	}
 	return b, err
 }
 func (o *OrchService) RoomPlugins(room string) (PluginState, error) {
@@ -154,7 +192,18 @@ func (o *OrchService) RoomPlugins(room string) (PluginState, error) {
 	if err != nil {
 		return PluginState{}, err
 	}
-	return b.public(), nil
+	return o.pluginState(b), nil
+}
+func (o *OrchService) pluginState(b pluginBook) PluginState {
+	state := b.public()
+	// Deleting a project leaves its room history accessible. Keep the
+	// connections visible for revocation but never authorize a new use.
+	if b.room.ProjectID != "" && !o.core.Store.ProjectExists(b.room.ProjectID) {
+		for i := range state.Connections {
+			state.Connections[i].Enabled = false
+		}
+	}
+	return state
 }
 func (o *OrchService) editPlugins(room string, version int64) (pluginBook, func(), error) {
 	return o.editBook(room, version, false)
@@ -177,17 +226,32 @@ func (o *OrchService) editBook(room string, version int64, includeEveryone bool)
 func (b *pluginBook) record(o *OrchService, event PluginEvent) (PluginState, error) {
 	event.At = time.Now().Unix()
 	b.History = append([]PluginEvent{event}, b.History[:min(99, len(b.History))]...)
-	if err := b.persist(o.core); err != nil {
+	guard := store.RoomPluginGuard{}
+	if event.Action != "delete" {
+		guard.ProjectID = b.room.ProjectID
+	}
+	if err := b.persistGuarded(o.core, guard); err != nil {
 		return PluginState{}, err
 	}
-	return b.public(), nil
+	return o.pluginState(*b), nil
 }
 func (b *pluginBook) persist(core *Core) error {
+	return b.persistGuarded(core, store.RoomPluginGuard{})
+}
+func (b *pluginBook) persistGuarded(core *Core, guard store.RoomPluginGuard) error {
+	// A child may be finishing its parent's approved setup even though
+	// the parent's default assistant is not available for chat in the child.
+	if b.Boss != nil && b.Boss.SourceID == defaultSource && (b.defaultAI.covers(b.room) || guard.AccountRevision > 0) {
+		guard.AssistantRevision = b.defaultAI.revision
+		if guard.ProjectID == "" {
+			guard.ProjectID = b.defaultAI.scopeProject()
+		}
+	}
 	body, err := json.Marshal(b)
 	if err != nil {
 		return err
 	}
-	if err = core.Store.SaveRoomPlugins(b.room.ID, b.revision, b.directory, string(body)); err != nil {
+	if err = core.Store.SaveGuardedRoomPlugins(b.room.ID, b.revision, b.directory, string(body), guard); err != nil {
 		return err
 	}
 	b.revision++
@@ -232,8 +296,12 @@ func (b pluginBook) prepare(c PluginConnection, key string, probing bool) (plugi
 			key = old.Key
 		}
 	}
-	if len(key) > 4096 || !validToken.MatchString(key) || key == "" && preset.NeedsKey {
+	if len(key) > 4096 || !validToken.MatchString(key) || key == "" && preset.NeedsKey || b.railway.contains(key) {
 		return empty, errors.New("enter a valid API key or token")
+	}
+	publicFields := strings.Join([]string{c.Name, c.Endpoint, c.Model}, "\n")
+	if key != "" && strings.Contains(publicFields, key) || b.bossSensitive(publicFields) {
+		return empty, errors.New("keep credentials out of public connection fields")
 	}
 	c.Name = strings.TrimSpace(c.Name)
 	if c.Name == "" || !roomText(c.Name, 64, false) {
@@ -262,6 +330,9 @@ func (b pluginBook) prepare(c PluginConnection, key string, probing bool) (plugi
 			}
 			if preset.Protocol == "ai" && !slices.ContainsFunc(plugin.AITools(), func(t plugin.Tool) bool { return name == t.Name }) {
 				return empty, errors.New("unsupported model action")
+			}
+			if preset.Protocol == "rest" && !slices.ContainsFunc(plugin.CreativeTools(c.Endpoint), func(t plugin.Tool) bool { return name == t.Name }) {
+				return empty, errors.New("unsupported integration action")
 			}
 		}
 	}
@@ -314,6 +385,15 @@ func (e pluginEntry) ai() plugin.AI {
 	return plugin.AI{Base: e.Config.Endpoint, Token: e.Key, Model: e.Config.Model}
 }
 
+func (e pluginEntry) creative() (plugin.Creative, bool) {
+	for _, p := range pluginPresets() {
+		if p.Kind == e.Config.Kind && p.Protocol == "rest" && e.Config.Endpoint == p.Endpoint {
+			return plugin.Creative{Base: p.Endpoint, Token: e.Key}, true
+		}
+	}
+	return plugin.Creative{}, false
+}
+
 // Discovery has no side effect on the allowlist. Only the user's explicit
 // selection at save time can add a tool, never a future server advertisement.
 func (o *OrchService) PluginProbe(room string, rev int64, c PluginConnection, key string) ([]plugin.Tool, error) {
@@ -322,6 +402,9 @@ func (o *OrchService) PluginProbe(room string, rev int64, c PluginConnection, ke
 		return nil, err
 	}
 	defer release()
+	if b.room.ProjectID != "" && !o.core.Store.ProjectExists(b.room.ProjectID) {
+		return nil, store.ErrRoomPluginsChanged
+	}
 	e, err := b.prepare(c, key, true)
 	if err != nil {
 		return nil, err
@@ -330,6 +413,9 @@ func (o *OrchService) PluginProbe(room string, rev int64, c PluginConnection, ke
 	defer cancel()
 	if e.Config.Model != "" {
 		return e.ai().Probe(ctx)
+	}
+	if client, ok := e.creative(); ok {
+		return client.Probe(ctx)
 	}
 	tools, err := plugin.List(ctx, e.Config.Endpoint, e.Key)
 	if err != nil {
@@ -347,7 +433,26 @@ func (o *OrchService) PluginRun(room string, rev int64, id, agent, tool, args st
 		if e.Config.Model != "" {
 			return e.ai().Run(ctx, tool, data)
 		}
+		if client, ok := e.creative(); ok {
+			return client.Run(ctx, tool, data, false)
+		}
 		return plugin.Call(ctx, e.Config.Endpoint, e.Key, tool, data)
+	})
+}
+
+// PluginGenerate is deliberately separate from PluginRun. Legacy clients
+// cannot start a billable job by invoking a newly advertised action. Approval
+// applies once to this exact tool, employee, group revision and input.
+func (o *OrchService) PluginGenerate(room string, rev int64, id, agent, tool, args, approvedTool string) (string, error) {
+	if tool != approvedTool || tool != "generate_prediction" && tool != "generate_prototype" {
+		return "", errors.New("confirm the generation action")
+	}
+	return o.pluginRun(room, rev, id, agent, tool, args, func(ctx context.Context, e pluginEntry, tool string, data json.RawMessage) (string, error) {
+		client, ok := e.creative()
+		if !ok {
+			return "", errors.New("unsupported generation provider")
+		}
+		return client.Run(ctx, tool, data, true)
 	})
 }
 
@@ -384,7 +489,7 @@ func (o *OrchService) pluginRun(room string, rev int64, id, agent, tool, args st
 	if len(args) > 32768 || json.Unmarshal([]byte(args), &obj) != nil || obj == nil {
 		return "", errors.New("enter a JSON object up to 32 KiB")
 	}
-	if _, sensitive := memory.Redact(args); sensitive {
+	if _, sensitive := memory.Redact(args); sensitive || b.bossSensitive(args) {
 		return "", errors.New("remove credentials from plugin input")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)

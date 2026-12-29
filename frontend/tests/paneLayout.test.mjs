@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { paneGrid, railWidth, terminalWidth } from '../src/lib/paneLayout.ts'
+import { paneGrid, terminalWidth, navigationLimits, menuLimit, MENU_MIN, PROJECTS_MIN, INBOX_MIN } from '../src/lib/paneLayout.ts'
 
 test('reserves space for one readable shell or a multi-column split', () => {
   assert.ok(terminalWidth(1) >= 600)
@@ -37,10 +37,21 @@ test('all counts fit their requested minimum on both axes whenever feasible', ()
   }
 })
 
-test('desktop navigation collapses before it squeezes a nine-pane grid', () => {
-  assert.equal(railWidth(1440, false, terminalWidth(1)), 230)
-  assert.equal(railWidth(1024, false, terminalWidth(9)), 64)
-  assert.equal(railWidth(1024, false, terminalWidth(1)), 177)
-  assert.equal(railWidth(1520, true, terminalWidth(1)), 64)
-  assert.equal(railWidth(512, false, terminalWidth(1)), 0)
+test('dock limits reserve the project list, conversation and terminal grid independently', () => {
+  assert.ok(navigationLimits(1188, terminalWidth(1), 76).projects >= 236)
+  assert.ok(navigationLimits(1024, terminalWidth(9), 64).projects < PROJECTS_MIN)
+  assert.equal(navigationLimits(899, terminalWidth(1), 76).inbox, 0)
+  for (const n of [1, 4, 9]) {
+    const min = terminalWidth(n)
+    for (let width = 640; width < 2400; width++) {
+      const menu = menuLimit(width, min)
+      assert.ok(menu >= MENU_MIN && menu <= 184)
+      const { projects, inbox } = navigationLimits(width, min, menu)
+      if (projects >= PROJECTS_MIN) {
+        assert.ok(width - menu - projects >= Math.max(740, min))
+        assert.ok(projects <= 440)
+      }
+      if (inbox >= INBOX_MIN) assert.ok(width - menu - inbox >= 550)
+    }
+  }
 })

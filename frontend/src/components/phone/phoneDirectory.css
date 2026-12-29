@@ -1,0 +1,332 @@
+/* Resources, host details, sessions and tools share one phone-only list layout.
+   The desktop inventory and the full-screen monitoring portal keep their own UI. */
+.phone-root :is(.ph-directory, .ph-terminal) {
+  --pd-paper: var(--phone-surface);
+  --pd-bg: color-mix(in srgb, var(--am-fg) 4%, var(--phone-surface));
+  --pd-line: color-mix(in srgb, var(--phone-border) 78%, transparent);
+  --pd-field: var(--am-field);
+  --pd-pad: clamp(14px, 4vw, 16px);
+  --pd-purple: color-mix(in srgb, var(--am-accent) 70%, var(--am-danger));
+}
+.phone-root .ph-directory {
+  padding: 0 0 24px;
+  background: var(--pd-bg);
+  color: var(--am-fg);
+  scroll-padding-top: 52px;
+}
+.phone-root .ph-directory .ph-header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  min-height: 52px;
+  padding: 0 var(--pd-pad);
+  gap: 10px;
+  justify-content: flex-start;
+  background: var(--pd-paper);
+}
+.phone-root .ph-directory .ph-header h1 { font-size: 21px; font-weight: 650; letter-spacing: -.015em; }
+.phone-root .ph-directory .ph-header > .ph-icon:last-child { margin-inline-end: -8px; }
+.phone-root .ph-directory .ph-header .ph-filled { background: transparent; color: var(--am-accent); }
+.phone-root .ph-directory .ph-header .ph-icon:active { background: var(--am-tint); }
+.phone-root .ph-directory .pd-backbar {
+  min-height: 48px;
+  gap: 0;
+  border-bottom: 1px solid var(--pd-line);
+}
+.phone-root .ph-directory .pd-backbar > :first-child { margin-inline-start: -10px; }
+.phone-root .ph-directory .pd-backbar h1 {
+  min-width: 0;
+  flex: 1;
+  text-align: center;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: normal;
+}
+.phone-root .ph-directory.ph-tools .pd-backbar h1 { padding-right: 34px; }
+.phone-root .ph-directory .pd-crumb { margin-right: auto; min-width: 0; color: var(--am-fg); padding-left: 0; }
+.phone-root .ph-directory .pd-crumb svg { margin-inline: 10px 4px; }
+.phone-root .ph-directory.ph-more .ph-list { margin-top: 10px; }
+
+.phone-root .ph-more .ph-profile {
+  display:flex; flex:none; align-items:center; gap:14px; width:100%; padding:16px var(--pd-pad) 22px;
+  text-align:left; background:var(--pd-paper); color:var(--am-fg);
+}
+.phone-root .ph-more .ph-profile:active { background:var(--am-field); }
+.ph-profile .ph-photo { flex:none; overflow:hidden; border-radius:50%; }
+.ph-profile .ph-profile-info { flex:1; min-width:0; }
+.ph-profile :is(strong,small) { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ph-profile strong { font-size:19px; font-weight:620; }
+.ph-profile small { font-size:14px; color:var(--am-muted); margin-top:3px; }
+.ph-profile > svg { color:var(--am-muted); }
+/* A resource switcher and direct actions. Translations that need more
+   space can take a second line without hiding the session count. */
+.phone-root .ph-directory .pd-navigation {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  background: var(--pd-paper);
+  border-bottom: 1px solid var(--pd-line);
+  padding-inline: var(--pd-pad);
+}
+.phone-root .ph-directory .pd-tabs { display: flex; gap: 18px; margin-inline-end: auto; }
+.phone-root .ph-directory .pd-tabs button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  font-weight: 500;
+  color: var(--am-muted);
+}
+.phone-root .ph-directory .pd-tabs span { font-size: 12px; font-variant-numeric: tabular-nums; }
+.phone-root .ph-directory .pd-tabs [aria-pressed=true] { color: var(--am-accent); font-weight: 630; }
+.phone-root .ph-directory .pd-tabs [aria-pressed=true]::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 3px;
+  border-radius: 3px;
+  background: currentColor;
+}
+.phone-root .ph-directory .ph-host-shortcuts {
+  display: flex;
+  gap: 14px;
+  margin: 0;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+}
+.phone-root .ph-directory .ph-host-shortcuts button { padding-inline: 0; gap: 4px; border: 0; font-size: 13px; }
+.phone-root .ph-directory .ph-sessions-link b { padding: 1px 5px; line-height: 16px; border-radius: 10px; }
+
+/* Lists and their section labels. */
+.phone-root .ph-directory :is(.ph-sub, .pd-group-head) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 var(--pd-pad);
+  min-height: 36px;
+  margin: 0;
+  color: var(--am-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.phone-root .ph-directory .pd-group-head { justify-content: space-between; }
+.phone-root .ph-directory .pd-group-head button { font-size: 14px; padding-inline: 0; }
+.phone-root .ph-directory .ph-list,
+.phone-root .ph-directory .fi-card,
+.phone-root .ph-directory .hc-link {
+  background: var(--pd-paper);
+  border: 0;
+  box-shadow: none;
+  border-radius: 0;
+}
+.phone-root .ph-directory .ph-row { min-height: 58px; padding-inline: var(--pd-pad); }
+.phone-root .ph-directory .ph-row + .ph-row::before {
+  left: calc(var(--pd-pad) + 48px);
+  right: 0;
+  background: var(--pd-line);
+  pointer-events: none;
+}
+.phone-root .ph-directory .ph-pick {
+  padding-block: 10px;
+  gap: 12px;
+  font-weight: 500;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.phone-root .ph-directory .ph-row > .ph-icon { margin-inline-end: -10px; color: var(--am-muted); }
+.phone-root .ph-directory .ph-row strong { font-weight: 550; font-size: 15.5px; }
+.phone-root .ph-directory .ph-row small { margin-top: 2px; color: var(--am-muted); line-height: 18px; }
+.phone-root .ph-directory .pd-row-status {
+  display: flex;
+  align-items: center;
+  color: var(--am-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.phone-root .ph-directory .ph-dot { flex: none; }
+.phone-root .ph-directory .ph-glyph {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  color: var(--am-accent);
+  background: color-mix(in srgb, currentColor 10%, var(--pd-paper));
+}
+.phone-root .ph-directory :is([data-tool=access], [data-shortcut=metrics], [data-shortcut=shell], [data-shortcut=tmux]) .ph-glyph { color: var(--am-ok); }
+.phone-root .ph-directory :is([data-shortcut=workspace], [data-shortcut=orchestrator], [data-shortcut=memory], [data-shortcut=toolkit]) .ph-glyph { color: var(--pd-purple); }
+.phone-root .ph-directory :is([data-shortcut=files], [data-shortcut=broadcast]) .ph-glyph { color: var(--am-warn); }
+.phone-root .ph-directory [data-tool=settings] .ph-glyph { color: var(--am-muted); }
+.phone-root .ph-directory .ph-blank { padding: 24px var(--pd-pad); color: var(--am-muted); gap: 8px; }
+.phone-root .ph-directory .ph-blank .ph-glyph { width: 44px; height: 44px; margin: 0; }
+.phone-root .ph-directory .pd-no-shell { flex-direction: row; text-align: start; background: var(--pd-paper); padding-block: 16px; gap: 12px; }
+.phone-root .ph-directory .pd-no-shell h2 { font-size: 15px; color: var(--am-fg); }
+.phone-root .ph-directory .pd-no-shell p { font-size: 13px; margin-top: 3px; max-width: none; }
+
+/* Search and inventory controls. */
+.phone-root .ph-directory .fi-area {
+  --am-line: inherit;
+  --am-muted: inherit;
+  --am-fg: inherit;
+  --am-field: inherit;
+  flex: none;
+}
+.phone-root .ph-directory .fi-tabs {
+  margin: 8px var(--pd-pad);
+  min-height: 44px;
+  padding: 3px;
+  gap: 2px;
+  border: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--am-fg) 4%, var(--pd-bg));
+}
+.phone-root .ph-directory .fi-tabs button {
+  flex: 1;
+  min-height: 38px;
+  justify-content: center;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.phone-root .ph-directory .fi-tabs button[aria-pressed=true] {
+  background: var(--pd-paper);
+  box-shadow: 0 1px 3px #12244014;
+  color: var(--am-fg);
+}
+.phone-root .ph-directory .fi-tabs button::after { display: none; }
+.phone-root .ph-directory .fi-tabs .fi-expand { flex: none; width: 40px; }
+.phone-root .ph-directory .fi-options { background: var(--pd-paper); }
+.phone-root .ph-directory .fi-signals { gap: 0; }
+.phone-root .ph-directory .fi-signals button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  align-content: center;
+  gap: 1px 6px;
+  min-height: 44px;
+  padding: 6px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: inset 0 -1px var(--pd-line);
+  background: transparent;
+}
+.phone-root .ph-directory .fi-signals span { overflow-wrap: anywhere; }
+.phone-root .ph-directory .fi-signals strong { margin: 0; font-size: 16px; font-weight: 600; }
+.phone-root .ph-directory .fi-signals [aria-pressed=true] { background: var(--am-tint); color: var(--am-accent); }
+.phone-root .ph-directory .fi-signals [aria-pressed=true] span { color: inherit; font-weight: 600; }
+.phone-root .ph-directory .fi-scope { margin: 0; padding: 10px var(--pd-pad) 0; gap: 3px 8px; }
+.phone-root .ph-directory :is(.pd-search, .d-host-search) {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  gap: 8px;
+  border: 0;
+  border-radius: 9px;
+  padding-inline: 12px 5px;
+  background: var(--pd-field);
+  color: var(--am-muted);
+}
+.phone-root .ph-directory .pd-search { background: var(--pd-paper); margin: 10px var(--pd-pad); height: 40px; }
+.phone-root .ph-directory .pd-quick .pd-search { margin-top: 0; }
+.phone-root .ph-directory .pd-search input::-webkit-search-cancel-button { display: none; }
+.phone-root .ph-directory :is(.pd-search, .d-host-search):focus-within { box-shadow: 0 0 0 1px var(--am-accent); }
+.phone-root .ph-directory :is(.pd-search, .d-host-search) input {
+  min-width: 0;
+  flex: 1;
+  height: 40px;
+  font-size: 16px;
+  color: var(--am-fg);
+  background: transparent;
+  outline: none;
+}
+.phone-root .ph-directory :is(.pd-search, .d-host-search) input::placeholder { font-size: 14px; color: var(--am-muted); }
+.phone-root .ph-directory :is(.fi-folders, .fi-read) { gap: 2px; }
+.phone-root .ph-directory :is(.fi-folders, .fi-read, .fi-pages) :is(label, select, button) {
+  min-height: 44px;
+  padding-inline: 4px;
+  border: 0;
+  background: transparent;
+}
+.phone-root .ph-directory .fi-folders label { padding: 0; }
+.phone-root .ph-directory .fi-folders button { min-width: 40px; }
+.phone-root .ph-directory .fi-folders .fi-batch { color: var(--am-accent); padding-inline-end: 0; }
+.phone-root .ph-directory .fi-folders .fi-delete { color: var(--am-danger); }
+.phone-root .ph-directory .fi-read .fleet-reload { width: 44px; }
+.phone-root .ph-directory .fi-read button[aria-pressed=true] { background: var(--am-tint); }
+.phone-root .ph-directory .fi-selection { margin-bottom: 8px; padding-block: 4px; gap: 0 12px; }
+.phone-root .ph-directory .fi-selection > :is(label, button) { min-height: 40px; }
+.phone-root .ph-directory .fi-results .fi-select { width: 20px; height: 20px; margin-inline: 0 10px; }
+.phone-root .ph-directory .fi-results .fleet-meters { background: var(--pd-field); }
+.phone-root .ph-directory :is(.fi-line, .fi-note, .fi-pages) { margin: 0; padding-inline: var(--pd-pad); }
+.phone-root .ph-directory .fi-line { min-height: 34px; padding-block: 4px; overflow-wrap: anywhere; }
+.phone-root .ph-directory .fi-line button { min-height: 36px; }
+.phone-root .ph-directory .fi-note { padding-block: 12px; }
+.phone-root .ph-directory .fi-pages { background: var(--pd-paper); color: var(--am-muted); gap: 2px; }
+.phone-root .ph-directory .fi-pages button { width: 40px; }
+.phone-root .ph-directory .fi-pages button:disabled { opacity: .4; }
+.phone-root .ph-directory .fi-pages select { min-width: 0; }
+.phone-root .ph-directory .fi-monitor { margin-top: 8px; }
+.phone-root .ph-directory .fi-monitor .fi-card { padding: 14px var(--pd-pad); }
+.phone-root .ph-directory .fi-monitor .fi-pages { padding: 0; }
+.phone-root .ph-directory .fi-monitor button { min-height: 40px; }
+.phone-root .ph-directory .hc-inventory > :not(.hc-grid) { padding-inline: var(--pd-pad); }
+.phone-root .ph-directory .hc-grid { gap: 8px; }
+.phone-root .ph-directory .hc-link { padding: 14px var(--pd-pad) 0; }
+@container task-list (max-width: 760px) {
+  .phone-root .ph-directory .fi-read { border-top: 1px solid var(--pd-line); }
+}
+@container task-list (max-width: 410px) {
+  .phone-root .ph-directory .fi-signals svg { display: none; }
+}
+
+/* Resource detail and controls. */
+.phone-root .ph-directory .pd-identity { padding: 14px var(--pd-pad); }
+.phone-root .ph-directory .pd-identity h1 { font-size: 19px; font-weight: 630; }
+.phone-root .ph-directory .pd-identity .ph-glyph { width: 42px; height: 42px; }
+.phone-root .ph-directory .pd-actions {
+  display: flex;
+  margin: 14px 0 -14px;
+  border-top: 1px solid var(--pd-line);
+}
+.phone-root .ph-directory .pd-action {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 62px;
+  padding: 8px 3px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.phone-root .ph-directory .pd-action:disabled { opacity: .5; }
+.phone-root .ph-directory .pd-tools { margin-top: 8px; background: var(--pd-paper); }
+.phone-root .ph-directory .pd-tools > [role=status] {
+  padding: 10px var(--pd-pad);
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--pd-line);
+  background: transparent;
+}
+.phone-root .ph-directory .am-task-links { gap: 0; padding-inline: 4px; }
+.phone-root .ph-directory .am-task-links button { flex: 1 1 78px; justify-content: center; min-height: 44px; }
+.phone-root .ph-directory :is(.pd-action, .am-task-links button, .ph-row, .fi-folders button):enabled:active,
+.phone-root .ph-directory .ph-row:active { background: var(--am-tint); }
+.phone-root .ph-terminal > .ph-bar {
+  min-height: 50px;
+  background: var(--pd-paper);
+  border-bottom: 1px solid var(--pd-line);
+  padding: 2px 4px;
+  gap: 0;
+}
+.phone-root .ph-terminal > .ph-bar .ph-count { color: var(--am-accent); font-variant-numeric: tabular-nums; }
+@media (max-height: 500px) {
+  .phone-root .ph-terminal > .ph-bar { min-height: 44px; padding-block: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .phone-root .ph-directory :is(.ph-row, .pd-action, .ph-icon, .pd-tabs button) { transition: background-color .13s, color .13s; }
+}

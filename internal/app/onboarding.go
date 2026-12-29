@@ -25,6 +25,8 @@ func (c protectedCredentials) add(value string) {
 }
 
 func (c protectedCredentials) addLaunch(b pluginBook) {
+	c.add(b.defaultAI.Key)
+	c.add(b.defaultAI.Identity)
 	for _, v := range b.account.Keys.list() {
 		c.add(v)
 	}
@@ -225,7 +227,7 @@ func (o *OrchService) RoomOnboarding(room string) ([]OnboardingBrief, error) {
 	}
 	for _, binding := range b.Cloud {
 		a := binding.Account
-		if binding.Project != b.room.ProjectID || !deliveryAvailable(a) || a.ProjectMismatch || a.AgentID != "" && !active[a.AgentID] {
+		if !binding.matches(b.room) || !deliveryAvailable(a) || a.ProjectMismatch || a.AgentID != "" && !active[a.AgentID] {
 			continue
 		}
 		v := base

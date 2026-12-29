@@ -13,6 +13,9 @@ const roomPluginsSchema = `CREATE TABLE IF NOT EXISTS room_plugins (
 
 var ErrRoomPluginsChanged = errors.New("room plugins changed, refresh before continuing")
 
+// Reserved installation-level record, independent of all room snapshots.
+const RailwayAccessID = "@railway-access"
+
 // RoomPlugins keeps configuration and history together, separate from
 // portable settings and the roster delivered to older clients.
 func (s *Store) RoomPlugins(roomID string) (revision int, payload string, err error) {
@@ -32,6 +35,22 @@ func (s *Store) RoomPlugins(roomID string) (revision int, payload string, err er
 // revision in the write itself so even a late first save cannot recreate
 // a deleted room's settings.
 func (s *Store) SaveRoomPlugins(roomID string, revision, directoryRevision int, payload string) error {
+	return s.SaveGuardedRoomPlugins(roomID, revision, directoryRevision, payload, RoomPluginGuard{})
+}
+
+// Unset fields indicate a write that does not rely on that grant.
+type RoomPluginGuard struct {
+	AccountRevision   int
+	AssistantRevision int
+	RailwayRevision   int
+	ProjectID         string
+	PreviousProjectID string // source of a reused credential when changing scope
+}
+
+// SaveGuardedRoomPlugins checks the grants used for this write in the same
+// transaction. Revocation in a different room or deletion of a project can
+// happen without changing the local room or directory revision.
+func (s *Store) SaveGuardedRoomPlugins(roomID string, revision, directoryRevision int, payload string, guard RoomPluginGuard) error {
 	if roomID == "" || revision < 0 || directoryRevision < 0 || payload == "" {
 		return errors.New("invalid room plugin snapshot")
 	}
@@ -46,6 +65,27 @@ func (s *Store) SaveRoomPlugins(roomID string, revision, directoryRevision int, 
 		return err
 	}
 	defer tx.Rollback()
+	if err = s.checkRailwayWrite(tx, roomID, payload); err != nil {
+		return err
+	}
+	if guard != (RoomPluginGuard{}) {
+		var approved bool
+		if err := tx.QueryRow(`SELECT (?=0 OR EXISTS(SELECT 1 FROM room_plugins WHERE room_id=? AND revision=?))
+			AND (?=0 OR EXISTS(SELECT 1 FROM room_plugins WHERE room_id=? AND revision=?))
+			AND (?=0 OR EXISTS(SELECT 1 FROM room_plugins WHERE room_id=? AND revision=?))
+			AND (?='' OR EXISTS(SELECT 1 FROM projects WHERE id=?))
+			AND (?='' OR EXISTS(SELECT 1 FROM projects WHERE id=?))`,
+			guard.AccountRevision, SetupAccountID, guard.AccountRevision,
+			guard.AssistantRevision, DefaultAssistantID, guard.AssistantRevision,
+			guard.RailwayRevision, RailwayAccessID, guard.RailwayRevision,
+			guard.ProjectID, guard.ProjectID,
+			guard.PreviousProjectID, guard.PreviousProjectID).Scan(&approved); err != nil {
+			return err
+		}
+		if !approved {
+			return ErrRoomPluginsChanged
+		}
+	}
 	const current = "COALESCE((SELECT revision FROM room_directory WHERE id=1),0)"
 	var result sql.Result
 	if revision == 0 {

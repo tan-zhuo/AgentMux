@@ -2,7 +2,7 @@
 
 在群聊首页点「配置仓库、部署与员工入职资料」。已有消息时，桌面点标题栏的文件夹图标，手机点右上角「… → 项目设置」。可以先关联 AI 讨论需求，等要写代码或发布时再补齐对应配置。
 
-在「自动立项 → 平台账号」授权一次后，直接在全员工作群说项目目标。AI 会按需规划仓库、环境、数据库和子域名，后续项目可以复用这套授权。参见[在工作群里创建项目资源](automatic-setup.zh-CN.md)。自动立项会创建新的私有仓库，可选 Vercel、Neon 和 Cloudflare。已有仓库与环境沿用下面的手动关联流程。
+要新建仓库，桌面点侧栏「授权」，手机点「更多 → 账号与授权」，在「代码托管」展开 GitHub 或 GitLab，选择一个平台授权。每个服务保存一份自动立项授权，默认全局生效，也可限定到一个工作群或一个项目。可选的 Vercel、Neon 和 Cloudflare 沿用该范围。在范围内已启用 AI 的群说项目目标，AI 可按需规划新的私有仓库、环境、数据库和子域名。参见[在工作群里创建项目资源](automatic-setup.zh-CN.md)。已有仓库与环境仍按下文在群内单独关联。
 
 ## 先让员工知道项目背景
 
@@ -13,7 +13,7 @@
 
 这套入职资料会在处理请求时根据当前成员身份和本群的授权重新生成。创建员工不触发额外的模型请求或终端启动。对话员工有自己的岗位清单和组队目标摘录，接入工作区后走工作区授权。岗位清单用于提供工作指引，不会安装工具、复制其他同事的私有资料或开放部署权限。
 
-进度统计只看仍与本群消息关联的非聊天工单，按排期、进行中、待评审、受阻和已验收计数。受阻统计使用失败状态。工单数不能代表工时或完成率。群名、简报、项目授权等发生改变后，原有计划或已同意分享背景的交付可能需要重新确认。关闭共享不会撤回已经发给模型的内容。
+入职预览只统计仍与本群消息关联的非聊天工单，按排期、进行中、待评审、受阻和已验收计数。受阻统计使用失败状态。要跨群跟进项目，请查看[项目总览的关联群任务](work-rooms.zh-CN.md#从项目回到群聊和任务)。工单数不能代表工时或完成率。群名、简报、项目授权等发生改变后，原有计划或已同意分享背景的交付可能需要重新确认。关闭共享不会撤回已经发给模型的内容。
 
 ## 选择全组共用的代码仓库
 
@@ -23,6 +23,27 @@
 
 一个群同时绑定一个仓库，与云端交付共用。变更仓库、目标分支或令牌会使旧交付授权失效，并清除本地环境绑定和对应部署记录。不会删除平台资源。多群可以各自绑定同一个仓库，但仍需在仓库配置分支保护和合并规则。绑定 Git 仓库不会同步不同主机上的工作目录。
 
+## Railway 已有服务
+
+这条路径适用于 Railway 已经从 **GitHub** 仓库构建的服务。可以先连接 Railway，等选定项目后再到群里关联仓库。无需先授权 AI 或自动立项。AgentMux 不会创建 Railway 项目、服务、数据库或环境，也不会替你连接 Railway 与 GitHub。
+
+1. 桌面打开「授权」，手机打开「更多 → 账号与授权」。在「部署与数据 → Railway」输入[工作区或账号令牌](https://railway.com/account/tokens)。使用专用 API 令牌，尽量限定在所需工作区。此处使用 Bearer 认证，不接受 Railway 项目令牌。
+2. 选择「使用范围」，点「验证并连接」。每个 AgentMux 服务可保存一份 Railway 授权，与自动立项范围相互独立。默认全局，可限定到一个工作群或与某个 AgentMux 项目关联的群。指定「全员工作群」只授权这个群。验证只读取令牌可见的工作区 ID，要求至少有一个可访问工作区。成功不代表可以部署。
+3. 在范围内的群打开「项目设置 → 代码仓库」，关联对应的 GitHub 仓库，核对目标分支。进入「测试环境」，选择 Railway 和「复用 Railway 授权」，点「查找已有环境」。只读查询会列出匹配的「项目 / 服务 / 环境」。即使只有一项也需要手动选中，选中后才填入三个 UUID。
+4. 核对分支、可选域名和 ID，保存后点「检查配置」。在「生产环境」重复操作，选择不同的环境 ID。查找、保存和检查都不会发起部署。实际发布按下节单独确认。
+
+### 查不到服务时
+
+- 核对本群已关联的仓库和授权范围。AgentMux 只检查令牌列出的工作区，按 GitHub 的 `组织或用户/仓库` 匹配服务实例的源码，忽略大小写。GitLab、纯镜像服务、已删除的资源、无访问权限的环境不会作为候选。生产环境还必须是非临时环境。支持的环境名称见下节。
+- 查找最多用时 25 秒，读取工作区列表后最多请求 32 页，包含项目、环境和服务的后续分页。最多返回 100 个匹配项。超限、分页异常或请求失败时不展示部分结果。可改用更小范围的 Railway 工作区令牌，或手填 Railway 项目、服务和环境的 UUID。手填后仍需通过配置检查。
+- 也可选择「本群专用令牌」，手填 UUID 和单独的令牌。此方式不使用服务级授权查找环境。已有专用令牌不会自动转换为复用授权。
+
+### 更换与撤销
+
+重新保存 Railway 授权时必须再次输入令牌，即使只改使用范围或再次使用同一个令牌，也会产生新的授权 ID。群内复用授权的环境只保留引用。撤销、更换授权或原范围失效后，旧绑定不能再检查配置、查询平台部署状态或部署。编辑受影响的环境，重新选择授权方式和目标，保存后再次检查。部署提交前还会复核当前授权。
+
+撤销不取消已提交的部署，不影响独立绑定的本群令牌，也不会删除平台资源。如遇部署结果未知，先到 Railway 核实，按下节提示解除本地锁定后再改绑。只解除群内环境绑定不会撤销服务级授权。
+
 ## 测试、域名与生产
 
 手动关联时，先在平台建立项目并关联相同仓库，分别配置测试和生产的环境变量、数据源、访问控制和域名。核对平台的 Git 自动部署规则，避免推送触发未经审核的构建。AgentMux 不会改写这些规则。项目设置使用独立的部署令牌，最低 8 个字符。建议按项目和环境缩小授权范围。
@@ -30,7 +51,7 @@
 | 平台 | 需要的信息 | 当前支持范围 |
 | --- | --- | --- |
 | Vercel | 项目 ID、可选团队 ID | GitHub、GitLab。测试走标准 Preview，生产走 Production。拒绝匹配自定义环境分支规则的提交 |
-| Railway | 项目、服务、环境的 UUID，账号或工作区令牌 | GitHub。核对项目、服务、环境和源仓库，通过指定 SHA 发起部署，不修改持续部署触发分支 |
+| Railway | 选择匹配项或手填项目、服务、环境的 UUID。可复用独立授权或使用本群专用令牌 | GitHub。核对项目、服务、环境和源仓库，通过指定 SHA 发起部署，不修改持续部署触发分支 |
 | Render | 服务 ID | GitHub、GitLab。服务须属于命名环境，关联的 Git 分支须匹配。定时任务不支持 |
 
 Railway 和 Render 的测试环境名支持 test、staging、preview、qa、testing、dev、development。生产环境名支持 production 或 prod，忽略大小写。命名本身不能隔离生产数据和密钥。
@@ -44,7 +65,7 @@ Railway 和 Render 的测试环境名支持 test、staging、preview、qa、test
 
 ## 权限与验证
 
-仓库和部署令牌保存在服务端加密的群设置里，完整备份也包含它们。令牌不通过设置读取接口返回，不属于入职资料。共享服务的已授权使用者共享操作权限。群范围和生产确认框不能替代独立账号、最小权限、平台保护规则或双人审批。不要向不受信任的人员开放服务。解除关联后，仍需在提供方吊销令牌。
+仓库和本群专用的部署令牌保存在服务端加密的群设置里。服务级 Railway 令牌单独加密保存，复用时不复制到各群。完整备份也可能包含历史令牌。令牌不通过设置读取接口返回，不属于入职资料。共享服务的已授权使用者共享操作权限。群范围和生产确认框不能替代独立账号、最小权限、平台保护规则或双人审批。不要向不受信任的人员开放服务。解除关联后，仍需在提供方吊销令牌。
 
 本地复查需 Linux、Go 1.25.4、Node.js 24、tmux、Chromium 和 Playwright。浏览器脚本用临时构建替换外部服务，使用真实 RPC 与隔离数据库，不会访问真实仓库或部署资源。
 
@@ -53,14 +74,17 @@ Railway 和 Render 的测试环境名支持 test、staging、preview、qa、test
 go test -tags headless -count=1 ./...
 go vet -tags headless ./...
 go test -tags headless -race ./internal/hosting ./internal/plugin ./internal/forge
-go test -tags headless -race ./internal/app -run 'Launch|Onboarding|Delivery|RoomEmployee|Boss'
+go test -tags headless -race ./internal/app -run 'Launch|Onboarding|Delivery|RoomEmployee|Boss|Railway'
 work=$(mktemp -d)
 npm install --prefix "$work" --no-save playwright
 export NODE_PATH="$work/node_modules" CHROMIUM="$(command -v chromium)"
 node frontend/tests/setup.browser.cjs
 node frontend/tests/launch.browser.cjs
+node frontend/tests/railway.browser.cjs
 node frontend/tests/delivery.browser.cjs
 node frontend/tests/boss.browser.cjs
 ```
+
+`railway.browser.cjs` 用模拟令牌和平台响应，在桌面与手机视口中检查一次授权、两套环境的匹配与保存、配置检查、撤销失效及凭据隔离。脚本禁止提交部署请求。Go 测试另行覆盖分页、仓库与环境不符、权限变化、删除重建及部署前撤销。可用 `go test -race -tags headless -count=1 ./internal/hosting ./internal/app -run Railway` 单独复测。
 
 接口参考包括 [Vercel SDK](https://github.com/vercel/sdk/tree/8d42eb84307584c2be46471ca2fc4cfe03aa40d7/src)、[Railway CLI GraphQL 定义](https://github.com/railwayapp/cli/tree/3124fb465b30efec42e96aaf9e0b66a0aba9bb93/src/gql) 和 [Render CLI 客户端](https://github.com/render-oss/cli/tree/da7f225766f99deb3f3669f60973f9a69796ef05/pkg/client)。实际接口、账号权限、应用构建和计费仍需在获授权的测试项目验证。

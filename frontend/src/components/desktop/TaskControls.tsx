@@ -9,7 +9,7 @@ import { allTasks, type Task } from '../../lib/overview'
 import { useAppStore } from '../../store/useAppStore'
 import { useDialogs } from '../../store/useDialogs'
 import { useT } from '../../store/useI18n'
-import { hostTool, openHosts, openOverview, openTeam, openTools } from './navigation'
+import { hostTool, openHosts, openOverview, openProject, openTeam, openTools } from './navigation'
 
 export function TaskContext({ task, phone }: { task: Task; phone?: boolean }) {
   const t = useT()
@@ -26,7 +26,7 @@ export function TaskContext({ task, phone }: { task: Task; phone?: boolean }) {
   }
   return <dl className="am-task-path">
     <dt><Folder />{t('workspace.project')}</dt>
-    <dd><button onClick={() => phone ? detail('project', project.id) : openOverview({ ...allTasks, project: project.id })}>{project.name}</button></dd>
+    <dd><button onClick={() => phone ? detail('project', project.id) : openProject(project.id)}>{project.name}</button></dd>
     <dt><Server />{t('overview.hosts')}</dt>
     <dd><button onClick={() => phone ? hostTool(host.id, 'detail') : openHosts(host.id)}>{host.name}</button></dd>
     <dt><Layers />{t('control.workspace')}</dt>

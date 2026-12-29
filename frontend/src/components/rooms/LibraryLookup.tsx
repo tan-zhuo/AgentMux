@@ -17,7 +17,7 @@ function visibleTo(hit: LibraryHit, person: Person) {
 export function Passage({ hit, source = false }: { hit: LibraryHit; source?: boolean }) {
   const t = useT()
   const lang = useI18n(s => s.lang)
-  return <article className={source ? 'rl-hit' : 'rl-page'} data-id={hit.id} data-scope={hit.scope}>
+  return <article className={source ? 'rl-hit' : 'rl-page'} data-id={hit.id} data-scope={hit.scope} data-number={hit.number}>
     {source && <header><BookOpenText size={16}/><strong>{hit.name}</strong>
       <small>{t(`room.${hit.scope}`)}</small></header>}
     <small>{['v' + hit.version, sourceLocation(hit.location, lang), t('room.fragment', { n: hit.number })].filter(Boolean).join(' · ')}</small>

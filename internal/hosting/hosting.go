@@ -34,6 +34,9 @@ type Client struct {
 	Domain string
 	Token  string       `json:"-"`
 	client *http.Client // package-local protocol tests
+	// Recheck revocable credentials after remote preflight and immediately
+	// before submitting a Railway deployment.
+	BeforeRailwayDeploy func() error `json:"-"`
 }
 
 type Info struct {
@@ -205,6 +208,14 @@ func (c Client) submit(ctx context.Context, b binding, sha string) (Info, error)
 	case "vercel":
 		i, err = c.vercelDeployment(ctx, b, sha, "")
 	case "railway":
+		if c.BeforeRailwayDeploy != nil {
+			if err := c.BeforeRailwayDeploy(); err != nil {
+				return Info{}, PreflightError{err}
+			}
+			if err := ctx.Err(); err != nil {
+				return Info{}, PreflightError{err}
+			}
+		}
 		i, err = c.deployRailway(ctx, sha)
 	case "render":
 		i, err = c.renderDeployment(ctx, sha, "")

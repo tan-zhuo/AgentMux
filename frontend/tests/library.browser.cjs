@@ -72,6 +72,7 @@ else:
     try {
       await page.addInitScript(v=>localStorage.setItem('agentmux.token',v),token)
       await page.goto(origin)
+      if (phone) await $('.rw-channel').filter({ hasText: '全员工作群' }).click()
       await open()
       if (!phone) {
         await $('.rl-semantic').check()

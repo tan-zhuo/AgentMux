@@ -6,6 +6,8 @@ import { reactionChoices } from '../../lib/expressions'
 import type { RoomMessage } from '../../lib/rooms'
 import { useT } from '../../store/useI18n'
 
+const interactive = 'button, a, input, textarea, summary, details, pre, code, .rw-attachments, .rw-photo-viewer'
+
 type Props = {
   message: RoomMessage
   agent?: string
@@ -49,7 +51,7 @@ export function Bubble({ message, agent = '', attempt = 0, stage = 0, enabled = 
   function hold(e: ReactPointerEvent<HTMLDivElement>) {
     clearPress()
     if (!enabled || busy || open || !e.isPrimary || e.pointerType !== 'touch') return
-    if (!(e.target instanceof Element) || e.target.closest('button, summary, details, a')) return
+    if (!(e.target instanceof Element) || e.target.closest(interactive)) return
     if (!e.target.closest('.rw-balloon, .rw-sticker') || window.getSelection()?.toString()) return
     press.current = { x: e.clientX, y: e.clientY, timer: window.setTimeout(() => {
       press.current = null
@@ -131,7 +133,7 @@ export function Bubble({ message, agent = '', attempt = 0, stage = 0, enabled = 
     <div className="rw-balloon-row" onPointerDown={hold} onPointerMove={move} onPointerUp={clearPress}
       onPointerCancel={clearPress} onPointerLeave={clearPress} onContextMenu={e => {
         if (!enabled || busy || window.getSelection()?.toString() ||
-            !(e.target instanceof Element) || e.target.closest('button,a,input,textarea,summary,details')) return
+            !(e.target instanceof Element) || e.target.closest(interactive)) return
         if (!e.target.closest('.rw-balloon,.rw-sticker')) return
         e.preventDefault()
         clearPress()

@@ -58,6 +58,18 @@ func (b pluginBook) bossSensitive(text string) bool {
 
 func (s *CloudService) bossSources(b pluginBook) []BossSource {
 	sources := []BossSource{}
+	if a := b.defaultAI; a.covers(b.room) && (!personal(a.Provider) || s.desktop) {
+		name := map[string]string{"codex": "Codex", "claude": "Claude Code"}[a.Provider]
+		if name == "" {
+			for _, m := range assistantModels() {
+				if m.Provider == a.Provider {
+					name = m.Name
+					break
+				}
+			}
+		}
+		sources = append(sources, BossSource{ID: defaultSource, Provider: a.Provider, Model: a.Model, Personal: personal(a.Provider), Name: name})
+	}
 	if b.parent != nil && b.Boss != nil && b.Boss.SourceID == parentSource {
 		for _, source := range s.bossSources(*b.parent) {
 			if source.ID == b.parent.Boss.SourceID && source.Provider == b.Boss.Provider {
@@ -93,7 +105,7 @@ func (s *CloudService) bossSources(b pluginBook) []BossSource {
 	}
 	for _, e := range b.Cloud {
 		a := e.Account
-		if counts[a.ID] != 1 || !roomUUID(a.ID) || e.Project != b.room.ProjectID || !deliveryAvailable(a) || a.ProjectMismatch ||
+		if counts[a.ID] != 1 || !roomUUID(a.ID) || !e.matches(b.room) || !deliveryAvailable(a) || a.ProjectMismatch ||
 			!deliveryText(a.Name, 64) || b.bossSensitive(a.Name) || s.checkAgent(b.room, a.AgentID) != nil {
 			continue
 		}
@@ -136,7 +148,16 @@ func (s *CloudService) bossTarget(b pluginBook, sourceID, model string) (plugin.
 		}
 		return plugin.AI{}, &cloudBinding{Account: CloudAccount{Provider: sourceID}, Identity: b.Boss.Identity}, nil
 	}
-	if sourceID == "direct" {
+	if sourceID == defaultSource {
+		a := b.defaultAI
+		if b.Boss == nil || b.Boss.SourceID != defaultSource || b.Boss.GrantID != a.ID || a.Model != model || b.Boss.Project != b.room.ProjectID || b.Boss.Provider != a.Provider {
+			return plugin.AI{}, nil, errBossSource
+		}
+		if found.Personal {
+			return plugin.AI{}, &cloudBinding{Account: CloudAccount{Provider: a.Provider}, Identity: a.Identity}, nil
+		}
+		key = a.Key
+	} else if sourceID == "direct" {
 		if found.Model != model {
 			return plugin.AI{}, nil, errBossSource
 		}

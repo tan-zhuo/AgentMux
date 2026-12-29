@@ -2,12 +2,9 @@
 .rw-hub .rw-links { display:flex; flex-direction:column; flex:1; min-height:0; min-width:0; }
 .mx-inbox {
   background: var(--am-surface); display:flex; flex-direction:column; flex: none;
-  border-right:1px solid var(--am-line); width:clamp(245px,21vw,338px); min-height:0;
+  border-right:1px solid var(--am-line); position:relative; min-height:0;
 }
-.mx-app { height:64px; display:flex; align-items:center; padding:0 18px; gap:7px; font-size:19px; letter-spacing:-.55px; }
-.mx-app .overview-logo { transform:scale(.72); transform-origin:left center; margin-right:-6px; }
-.mx-app .overview-logo::before { left:0; }
-.mx-app strong { font-weight:700; }
+.mx-inbox .mx-search-row { padding-top:16px; }
 .mx-search-row { flex:none; display:flex; align-items:center; padding:2px 15px; gap:8px; }
 .mx-search, .mx-add {
   height:35px; display:flex; gap:7px; align-items:center; justify-content:center;
@@ -56,22 +53,7 @@
 .mx-channel-row:is(:hover,:focus-within) .mx-pin { opacity:1; pointer-events:auto; }
 .mx-channel-row:is(:hover,:focus-within) time { visibility:hidden; }
 .mx-channel-row:is(:hover,:focus-within) .rw-channel-title { padding-right:26px; }
-.mx-channels .rw-roster { padding:0; margin-top:9px; }
-.mx-channels .rw-roster:first-child { margin-top:0; }
-.mx-channels .rw-roster:not(:first-child) { border-top:1px solid var(--am-line); padding-top:4px; }
-.mx-channels .rw-roster .rw-row { padding:1px 10px; margin-bottom:2px; }
-.mx-channels .rw-row strong, .mx-channels .rw-row .rw-link { font-size:12px; font-weight:500; color:var(--am-muted); }
-.mx-channels .rw-row .rw-link:hover { color:var(--am-accent); text-decoration:none; }
-.mx-channels .rw-list { margin:0; padding:0; overflow:visible; }
-.mx-channels .rw-person { height:62px; padding:0 7px 0 12px; }
-.mx-channels .rw-person-name { gap:12px; }
-.mx-channels .rw-meta strong { font-size:14.5px; font-weight:560; }
 .rw-person .rw-meta strong svg { color:#d99825; margin-left:5px; }
-.mx-channels .rw-meta small { font-size:12.5px; }
-.mx-channels .rw-person-name .rw-staff-id { display:none; }
-.mx-channels .rw-face i { width:11px; height:11px; bottom:-1px; right:-1px; }
-.mx-channels .rw-mention { color:var(--am-muted); }
-.mx-channels .rw-person:hover .rw-mention { color:var(--am-accent); }
 .mx-hire { display:flex; align-items:center; justify-content:center; gap:8px; font-size:13px;
   flex:none; height:50px; border-top:1px solid var(--am-line); color:var(--am-text); }
 .mx-hire:hover { background:var(--rw-hover); color:var(--am-accent); }
@@ -84,6 +66,5 @@
   .mx-channel-row:is(:hover,:focus-within) .rw-channel-title { padding-right:0; }
   .mx-channel-row:is(:hover,:focus-within) time { visibility:visible; }
   .mx-filters button { min-height:36px; }
-  .mx-channels .rw-person .rw-mention { width:40px; }
   .mx-search, .mx-add { height:40px; }
 }

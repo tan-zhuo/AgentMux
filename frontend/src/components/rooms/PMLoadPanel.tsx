@@ -7,6 +7,7 @@ import type { Person, WorkboardItem, WorkboardRow } from '../../lib/rooms'
 import { loadFilters, matchesLoad, searchWorkboard, workboardItems, workboardRows, type LoadFilter, type LoadSort } from '../../lib/workboard'
 import { useFmt, useI18n, useT } from '../../store/useI18n'
 import { Avatar } from './RoomParts'
+import { ProfileButton } from './MemberProfile'
 import { useProjectText } from './projectTeamText'
 import { useDeliveryText } from './deliveryText'
 import './pmLoad.css'
@@ -75,12 +76,16 @@ function PersonLoad({ row, person, filter, query, progress }: {
     ['review', row.roomReview], ['blocked', row.blocked], ['done', row.roomDone],
   ] as const
   return <section className="pm-person" data-agent={row.agentId} data-blocked={row.blocked > 0}>
-    <button className="pt-load" onClick={() => progress(row.agentId)} title={tx('openPerson')}>
-      <Avatar person={person ?? {id: row.agentId, name}} size={34}/>
-      <span className="pm-name"><strong>{name}</strong><small title={title}><BrandIcon brand={row.provider} size={13} className="mr-1" fallback={null}/>{title}</small></span>
-      <span className="pm-total">{tx('assigned')} <b>{row.load}</b></span>
-      <ChevronRight size={16}/>
-    </button>
+    <div className="pm-person-header">
+      <ProfileButton person={{id:row.agentId, name}} kind={row.provider?'cloud':'workspace'}>
+        <Avatar person={person ?? {id: row.agentId, name}} size={34}/>
+      </ProfileButton>
+      <button className="pt-load" onClick={() => progress(row.agentId)} title={tx('openPerson')}>
+        <span className="pm-name"><strong>{name}</strong><small title={title}><BrandIcon brand={row.provider} size={13} className="mr-1" fallback={null}/>{title}</small></span>
+        <span className="pm-total">{tx('assigned')} <b>{row.load}</b></span>
+        <ChevronRight size={16}/>
+      </button>
+    </div>
     <div className="pt-counts">
       {counts.map(([key, count]) =>
         <span key={key} data-metric={key} data-full={count > 0}>{tx(key)} <b>{count}</b></span>

@@ -39,6 +39,7 @@ public class MainActivity extends BridgeActivity {
     private final ActivityResultLauncher<String> saveBackup = registerForActivityResult(
             new ActivityResultContracts.CreateDocument("application/octet-stream"), this::onBackupDestination);
     private String pendingArchive;
+    private final AttachmentExport attachments = new AttachmentExport(this);
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -82,6 +83,7 @@ public class MainActivity extends BridgeActivity {
         this.bridge.setWebViewClient(new BridgeWebViewClient(this.bridge) {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (attachments.handle(view, request)) return true;
                 if (!"agentmux-backup".equals(request.getUrl().getScheme())) {
                     return super.shouldOverrideUrlLoading(view, request);
                 }
@@ -110,6 +112,12 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         });
+    }
+
+    @Override
+    public void onDestroy() {
+        attachments.close();
+        super.onDestroy();
     }
 
     private void onBackupDestination(Uri destination) {

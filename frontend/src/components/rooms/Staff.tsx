@@ -1,6 +1,6 @@
 import { Archive, ArchiveRestore, Check, ChevronDown, Cpu, Dices, MemoryStick, Monitor, Plus, RefreshCw, Search, Server, SlidersHorizontal, UserRoundPlus, UsersRound } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import { errText, metrics, on, rooms, servers, teams } from '../../lib/api'
+import { useEffect, useLayoutEffect, useState } from 'react'
+import { errText, on, rooms, servers, teams } from '../../lib/api'
 import { executingAgent } from '../../lib/team'
 import { itRoles, itRoster, rolePreset } from '../../lib/itRoles'
 import type { Lang } from '../../lib/i18n'
@@ -10,7 +10,9 @@ import {
   batchHires, capacity, defaultBudget, employeeCode, gib, maxBatch, nameIssues, resizeBatch, suggestName,
   type Budget, type HireRow, type StaffBatch, type StaffHire,
 } from '../../lib/staff'
-import type { Agent, HardwareInfo, MetricSample, Workspace } from '../../lib/types'
+import type { Agent, Workspace } from '../../lib/types'
+import type { FleetSample } from '../../lib/fleet'
+import { useFleet } from '../useFleet'
 import { useAppStore } from '../../store/useAppStore'
 import { confirmAction } from '../../store/useConfirm'
 import { useFmt, useI18n, useT } from '../../store/useI18n'
@@ -77,6 +79,7 @@ const labels = {
     'CPU とメモリを 20% 確保し、少ない方で試算。追加枠には使用量と稼働人数を反映します。コンテナ制限、GPU、モデル枠は含みません。グループ作業は最大 6 ステップ同時実行です。',
     'Reserves 20% of CPU and memory and uses the lower limit. Spare capacity accounts for current usage and running instances (terminals and team jobs counted separately). Container limits, GPUs and model quotas are excluded. Team runs allow up to 6 parallel steps.',
   ],
+  stale: ['读数已过期，等待重新采集。', '讀數已過期，等待重新擷取。', '測定値が期限切れです。再取得を待っています。', 'Reading expired. Waiting for a new sample.'],
   partial: ['指标不完整，暂不估算。请检查主机授权和系统命令路径。', '指標不完整，暫不估算。請檢查主機權限和系統指令路徑。', '測定値が不足しています。権限とホストの PATH を確認してください。', 'Incomplete readings. Check host permissions and system PATH before estimating capacity.'],
   offline: ['连接后可估算容量', '連線後可估算容量', '接続すると容量を推定できます', 'Connect to estimate capacity'],
   saturated: ['当前余量不足，建议切换主机或稍后再执行。', '目前餘量不足，建議切換主機或稍後執行。', '空き容量が不足しています。他のホストを選ぶか時間をおいてください。', 'No spare capacity. Try another host or run later.'],
@@ -116,12 +119,18 @@ function initialBudget(): Budget {
   return defaultBudget
 }
 
-// Only sample connected hosts while this sheet is visible. The backend caps
-// simultaneous probes. Never use an old reading to size a disconnected host.
-function useFleet(ids: string, selected: string, revision: number, refresh: number) {
-  const [samples, update] = useState(new Map<string, MetricSample>())
-  const [hardware, setHardware] = useState<HardwareInfo>()
-  const [failed, fail] = useState(false)
+// The full-load limit uses hardware totals. Current utilization only
+// constrains spare capacity. Never coerce unavailable counters to zero.
+function estimateCapacity(sample: FleetSample | undefined, budget: Budget, running: number) {
+  if (!sample || sample.cpu == null || sample.memory == null) return
+  return capacity({ ok: true, cores: sample.cores, cpuPercent: sample.cpu, memTotalBytes: sample.total,
+    memUsedBytes: Math.round(sample.total * sample.memory / 100) }, budget, running)
+}
+
+function useStaffFleet(selected: string, revision: number, refresh: number) {
+  const { items, prioritize, refresh: reload, enabled } = useFleet(true)
+  useLayoutEffect(() => { prioritize([], selected) }, [prioritize, selected])
+  useEffect(() => { if (refresh) reload() }, [refresh, reload])
   const [archived, setArchived] = useState<Agent[]>([])
   const [archiveError, setArchiveError] = useState('')
   const [working, setWorking] = useState<Set<string>>()
@@ -133,49 +142,38 @@ function useFleet(ids: string, selected: string, revision: number, refresh: numb
     return () => { mounted = false }
   }, [revision, refresh])
   useEffect(() => {
-    if (!selected) return
-    let mounted = true
-    void metrics.hardware(selected).then(info => {
-      if (mounted) setHardware(info)
-    }, () => { if (mounted) setHardware(undefined) })
-    return () => { mounted = false }
-  }, [selected, refresh])
-  useEffect(() => {
-    const keys = JSON.parse(ids) as string[]
-    let mounted = true
-    let sequence = 0
+    if (!enabled) return
+    let mounted = true, busy = false, dirty = false
     let timer: number
-    let debounce: number
-    const active = async () => {
-      const v = ++sequence
+    const schedule = (delay: number) => {
+      clearTimeout(timer)
+      timer = window.setTimeout(active, delay)
+    }
+    async function active() {
+      if (busy) { dirty = true; return }
+      busy = true
       try {
         const runs = (await teams.list()).filter(run => run.status === 'running')
-        const data = await Promise.all(runs.map(run => teams.get(run.id)))
-        const workers = data.flatMap(run => run.tasks.filter(s => s.status === 'running').map(s => executingAgent(run, s)))
-        if (mounted && v === sequence) setWorking(new Set(workers))
-      } catch { if (mounted && v === sequence) setWorking(undefined) }
-    }
-    const sample = async () => {
-      if (!document.hidden) {
-        void active()
-        try {
-          const readings = keys.length ? await metrics.sampleMany(keys) : []
-          if (mounted) {
-            update(new Map(readings.map(s => [s.serverId, s])))
-            fail(false)
+        const workers = new Set<string>()
+        for (let i = 0; mounted && i < runs.length; i += 4) {
+          const batch = await Promise.all(runs.slice(i, i+4).map(run => teams.get(run.id)))
+          for (const run of batch) {
+            for (const task of run.tasks) if (task.status === 'running') workers.add(executingAgent(run, task))
           }
-        } catch { if (mounted) { update(new Map()); fail(true) } }
+        }
+        if (mounted) setWorking(workers)
+      } catch { if (mounted) setWorking(undefined) }
+      finally {
+        busy = false
+        if (mounted) schedule(dirty ? 150 : 20_000)
+        dirty = false
       }
-      if (mounted) timer = window.setTimeout(sample, 20000)
     }
-    void sample()
-    const off = on('team:changed', () => {
-      clearTimeout(debounce)
-      debounce = window.setTimeout(active, 150)
-    })
-    return () => { mounted = false; clearTimeout(timer); clearTimeout(debounce); off() }
-  }, [ids, refresh])
-  return { samples, failed, working, archived, archiveError, hardware: hardware?.ok && hardware.serverId === selected ? hardware : undefined }
+    void active()
+    const off = on('team:changed', () => schedule(150))
+    return () => { mounted = false; clearTimeout(timer); off() }
+  }, [enabled, refresh])
+  return { items, working, archived, archiveError }
 }
 
 interface Props {
@@ -305,8 +303,7 @@ export function Staff({ directory, room, close, inspect, create, initialAgent }:
   const host = hosts.find(h => h.id === selected) ?? hosts.find(h => !selected && online(h.id) && h.kind !== 'desktop') ?? hosts[0]
   const connectable = host && host.kind !== 'desktop'
   const current = connectable && online(host.id)
-  const ids = JSON.stringify(hosts.filter(h => online(h.id) && h.kind !== 'desktop').map(h => h.id))
-  const fleet = useFleet(ids, current ? host.id : '', directory.revision, refresh)
+  const fleet = useStaffFleet(current ? host.id : '', directory.revision, refresh)
   const spaces = new Map(snapshot.workspaces.map(w => [w.id, w]))
   const profiles = new Map(directory.profiles.map(p => [p.agentId, p]))
   const workspaces = snapshot.workspaces.filter(w => w.serverId === host?.id)
@@ -338,10 +335,10 @@ export function Staff({ directory, room, close, inspect, create, initialAgent }:
   const firstIssue = issues.findIndex(Boolean)
   const invalid = issues[0]
   const ws = workspaces.find(w => w.id === draft?.workspaceId)
-  const sample = current ? fleet.samples.get(host.id) : undefined
+  const reading = current ? fleet.items.get(host.id) : undefined
+  const sample = reading?.sample
   const running = counts.get(host?.id) ?? 0
-  const estimate = capacity(sample, budget, running)
-  const { hardware } = fleet
+  const estimate = estimateCapacity(sample, budget, running)
   useEffect(() => { void useAppStore.getState().refreshConnections() }, [])
 
   function tune(next: Budget) {
@@ -451,8 +448,8 @@ export function Staff({ directory, room, close, inspect, create, initialAgent }:
           <div className="st-rail">
             {hosts.map(h => {
               const live = online(h.id) && h.kind !== 'desktop'
-              const data = live ? fleet.samples.get(h.id) : undefined
-              const slots = fleet.working && capacity(data, budget, counts.get(h.id) ?? 0)
+              const data = live ? fleet.items.get(h.id)?.sample : undefined
+              const slots = fleet.working && estimateCapacity(data, budget, counts.get(h.id) ?? 0)
               return <button key={h.id} className="st-server" data-host={h.id} disabled={busy}
                 aria-pressed={h === host} onClick={() => {
                   if (h !== host) void leave(() => { select(h.id); showRetired(false) })
@@ -471,16 +468,17 @@ export function Staff({ directory, room, close, inspect, create, initialAgent }:
             <section className="st-machine">
               <div className="st-row">
                 <strong className="st-hostname">{host.name}</strong>
-                {current && sample?.ok && <time>{fmt.time(sample.at)}</time>}
+                {reading?.sample && <time>{fmt.time(reading.at / 1000)}</time>}
                 {!current && connectable && <button className="rw-link" disabled={busy} onClick={() => void connect()}>{t('serverDetail.connect')}</button>}
               </div>
               {!connectable ? <small>{tx('onlyScreen')}</small> : !current ? <small>{tx('offline')}</small> :
-                !sample?.ok || !estimate ? <small>{sample?.ok ? tx('partial') : sample?.error || t(fleet.failed || sample ? 'metrics.readFailed' : 'metrics.reading')}</small> :
+                !sample || sample.cpu == null || sample.memory == null || !estimate ? <small>{sample ? tx('partial') :
+                  reading?.state === 'stale' ? tx('stale') : t(reading?.state === 'failed' ? 'metrics.readFailed' : 'metrics.reading')}</small> :
                 <>
-                  <small className="st-spec">{[sample.distro, sample.arch, hardware?.cpuModel, hardware?.product].filter(Boolean).join(' · ')}</small>
+                  <small className="st-spec">{[sample.distro, sample.arch, sample.cpuModel, sample.product].filter(v => typeof v === 'string' && v).join(' · ')}</small>
                   <div className="st-meters">
-                    {([['CPU', Cpu, sample.cores + ' vCPU', sample.cpuPercent],
-                      [t('metrics.memory'), MemoryStick, (sample.memTotalBytes / gib).toFixed(1) + ' GiB', sample.memUsedBytes / sample.memTotalBytes * 100]] as const)
+                    {([['CPU', Cpu, sample.cores + ' vCPU', sample.cpu],
+                      [t('metrics.memory'), MemoryStick, (sample.total / gib).toFixed(1) + ' GiB', sample.memory]] as const)
                       .map(([title, Icon, amount, pct]) => <div key={title}>
                         <div className="st-row"><Icon size={16}/><span>{amount}</span><small>{pct.toFixed(0)}%</small></div>
                         <meter min={0} max={100} value={pct} aria-label={title} data-hot={pct >= 80}/>
