@@ -6,7 +6,10 @@ import {
   Users, Waypoints, X,
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { DeliveryReport } from '../rooms/Delivery'
+import { useDeliveryText } from '../rooms/deliveryText'
 import { isCustomOrder } from '../desktop/order'
+import { BrandSelect } from '../BrandIcon'
 import { CliMark } from '../desktop/CliMark'
 import { PlannerNote, RunNotice } from '../desktop/TeamControls'
 import { confirmExecution, confirmStop } from '../../lib/teamControl'
@@ -45,6 +48,7 @@ interface Props {
   update: (request: TeamRequest) => void
   reset: (mode?: TeamMode | 'copy') => void
   run: TeamRun | null
+  receiveDelivery: (next: TeamRun) => void
   assignments: Assignment[]
   setAssignments: (next: Assignment[]) => void
   history: TeamInfo[]
@@ -312,11 +316,12 @@ function Setup({ state, step, go }: { state: Props; step: number; go: (n: number
         <fieldset className="min-w-0 space-y-5" disabled={busy}>
           <div>
             <label className="ptm-heading" htmlFor="phone-team-planner">{t('team.coordinator')}</label>
-            <select className="ptm-input" id="phone-team-planner" value={planner} onChange={(e) => update({ ...request, planner: e.target.value })}>
+            <BrandSelect brand={planner === 'ollama' ? planner : selected.find(a => a?.agent.id === planner)?.cli}
+              fallback={null} className="ptm-input" id="phone-team-planner" value={planner} onChange={(e) => update({ ...request, planner: e.target.value })}>
               {selected.map((a) => a && <option key={a.agent.id} value={a.agent.id}>{a.agent.name} · {a.host.name}</option>)}
               <option value="ollama">Ollama</option>
               <option value="manual">{t('team.manual')}</option>
-            </select>
+            </BrandSelect>
             <PlannerNote request={request} update={update} active={state.active} />
           </div>
           <div className="ptm-panel px-4 pt-1 pb-4">
@@ -495,13 +500,17 @@ function Run({ state, run, editTeam, exit }: { state: Props; run: TeamRun; editT
 }
 
 export function PhoneTeam(state: Props) {
+  const tx = useDeliveryText()
   const [step, setStep] = useState(state.fromAgent ? 1 : 0)
   function start(mode: TeamMode | 'copy') {
     state.reset(mode)
     setStep(1)
   }
-  if (state.run) return <Run key={state.run.id} state={state} run={state.run} editTeam={() => start('copy')}
-    exit={() => { setStep(0); state.reset() }} />
+  const exit = () => { setStep(0); state.reset() }
+  if (state.run?.delivery) return <Page state={state} page={state.run.id} title={tx('title')} back={exit}>
+    <DeliveryReport key={state.run.id} run={state.run} receive={state.receiveDelivery}/>
+  </Page>
+  if (state.run) return <Run key={state.run.id} state={state} run={state.run} editTeam={() => start('copy')} exit={exit} />
   if (step) return <Setup state={state} step={step} go={(n) => { state.dismiss(); setStep(n) }} />
   return <Home state={state} start={start} resume={() => setStep(1)} />
 }

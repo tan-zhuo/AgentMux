@@ -16,14 +16,19 @@ import (
 	"github.com/google/uuid"
 )
 
+var errTeamBusy = errors.New("another team is active or AgentMux is closing")
 var errTeamDisabled = errors.New("enable orchestration before using teams")
 
 // One coordinator per Core, shared by all web and desktop service instances.
 // A coordinator can dispatch several independent workers concurrently.
 type teamControl struct {
+	intakeMu     sync.Mutex
+	wake         chan struct{}
+	queueDone    chan struct{}
 	mu           sync.Mutex
 	id           string
 	cancel       context.CancelFunc
+	current      context.Context
 	closed       bool
 	wg           sync.WaitGroup
 	worktreeAdds map[string]chan struct{}
@@ -33,19 +38,28 @@ func (c *teamControl) begin(id string, limit time.Duration) (context.Context, fu
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed || c.cancel != nil {
-		return nil, nil, errors.New("another team is active or AgentMux is closing")
+		return nil, nil, errTeamBusy
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
-	c.cancel, c.id = cancel, id
+	c.cancel, c.id, c.current = cancel, id, ctx
 	c.wg.Add(1)
 	return ctx, func() {
 		cancel()
 		c.mu.Lock()
-		c.cancel, c.id = nil, ""
-		c.worktreeAdds = nil
+		c.clearLocked(ctx)
 		c.mu.Unlock()
+		c.signalQueue()
 		c.wg.Done()
 	}, nil
+}
+
+// A terminal event can already have triggered a retry with the same ID.
+// Only the owning reservation can clear the slot and its worktree locks.
+func (c *teamControl) clearLocked(ctx context.Context) {
+	if c.current == ctx {
+		c.current, c.cancel, c.id = nil, nil, ""
+		c.worktreeAdds = nil
+	}
 }
 
 func (c *teamControl) stop(id string) bool {
@@ -56,6 +70,12 @@ func (c *teamControl) stop(id string) bool {
 	}
 	c.cancel()
 	return true
+}
+
+func (c *teamControl) closing() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed
 }
 
 func (c *teamControl) shutdown() {
@@ -75,6 +95,9 @@ func (o *OrchService) TeamCancel(id string) error {
 
 func (o *OrchService) teamVersion(id string, revision int) (teamRecord, error) {
 	r, err := o.loadTeam(id)
+	if err == nil && r.Delivery != nil {
+		return teamRecord{}, errors.New("use the room delivery controls for this task")
+	}
 	if err == nil && r.Revision != revision {
 		err = errors.New("team changed, refresh before continuing")
 	}
@@ -146,6 +169,9 @@ func (o *OrchService) TeamRetry(id string, revision, index int, feedback string)
 	if err != nil {
 		return TeamRun{}, err
 	}
+	if r.Intake != nil && r.Intake.CancelledAtMS != 0 {
+		return TeamRun{}, errors.New("withdrawn assignment")
+	}
 	if (r.Status != "review" && r.Status != "failed" && r.Status != "cancelled") || index < 1 || index > len(r.Tasks) || utf8.RuneCountInString(feedback) > 4000 {
 		return TeamRun{}, errors.New("invalid retry")
 	}
@@ -178,13 +204,13 @@ func (r *teamRecord) resetFrom(index int) {
 				ended = t.EndedAt * 1000
 			}
 			t.Previous = append(t.Previous, TeamAttempt{
-				Worktree: t.Worktree, Result: t.Result, Error: t.Error, Exchange: t.Exchange,
+				Sources: t.Sources, Worktree: t.Worktree, Result: t.Result, Error: t.Error, Exchange: t.Exchange,
 				Exchanges: t.Exchanges, Repair: t.Repair, Dialogue: t.Dialogue,
 				Attempt: t.Attempt, EndedAtMS: ended, Status: t.Status,
 			})
 		}
 		t.Exchange, t.Exchanges, t.Repair = nil, nil, nil
-		t.Dialogue, t.ActiveStep = nil, 0
+		t.Dialogue, t.ActiveStep, t.Sources = nil, 0, nil
 		t.Status, t.Result, t.Error, t.Worktree = "pending", "", "", ""
 		t.PatchBytes, t.StartedAt, t.EndedAt, t.EndedAtMS = 0, 0, 0, 0
 		r.Patches[i] = ""
@@ -203,7 +229,13 @@ func (o *OrchService) resolveTeamTask(t TeamTask, target, roomID string) (store.
 		if err != nil {
 			return ws, ref, err
 		}
+		if err = o.checkStaffStamp(dir, roomID, t, ws, actual); err != nil {
+			return ws, ref, err
+		}
 		actual, ref, err = o.roomTaskContext(dir, roomID, t.AgentID, ws.ProjectID, actual)
+		if err == nil && actual == target {
+			err = ref.access.checkApproval(t.TeamMember)
+		}
 		if err != nil {
 			return ws, roomContext{}, fmt.Errorf("%s: %w", t.AgentName, err)
 		}
@@ -226,6 +258,12 @@ func (o *OrchService) launchTeam(r teamRecord) (TeamRun, error) {
 	ctx, release, err := o.core.teams.begin(r.ID, 4*time.Hour)
 	if err != nil {
 		return TeamRun{}, err
+	}
+	if r.Intake != nil {
+		if err := o.checkIntakeLink(r); err != nil {
+			release()
+			return TeamRun{}, err
+		}
 	}
 	if r.Chat {
 		if err := o.prepareRoomChat(&r); err != nil {
@@ -269,26 +307,95 @@ func (o *OrchService) launchTeam(r teamRecord) (TeamRun, error) {
 	go func() {
 		defer release()
 		o.schedule(ctx, &r, locks)
+		// A reader can see the terminal revision immediately after commit.
+		// Make begin wait for the corresponding slot release, and never
+		// invoke event handlers with the reservation mutex held.
+		c := &o.core.teams
+		c.mu.Lock()
+		err := persistTeam(o.core.Store, &r)
+		c.clearLocked(ctx)
+		c.mu.Unlock()
+		if err != nil {
+			o.core.Emit("team:error", err.Error())
+		} else {
+			o.core.Emit("team:changed", r.ID)
+		}
 	}()
 	return reply, nil
 }
 
-func (r *teamRecord) interrupt() {
+// Recover from the last committed checkpoint on process loss or when
+// opening a restored backup. Never dispatch an uncertain write again.
+// A worker may have saved its result just before the coordinator exited.
+func recoverInterruptedTeams(st *store.Store) error {
+	ids, err := st.RunningTeamIDs()
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		r, err := loadTeamRecord(st, id)
+		if err != nil {
+			return err
+		}
+		if r.Status != "running" {
+			continue
+		}
+		r.interrupt(true)
+		if err := persistTeam(st, &r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *teamRecord) interrupt(serviceStopped bool) {
 	r.Status = "cancelled"
-	for i, t := range r.Tasks {
-		if t.Status == "pending" || t.Status == "running" {
-			r.Tasks[i].Status = "cancelled"
-			r.Tasks[i].ActiveStep = 0
-			if t.Status == "running" && t.EndedAtMS == 0 {
-				r.Tasks[i].EndedAtMS = max(t.StartedAt*1000, r.UpdatedAt, lastDialogueTime(t))
-				r.Tasks[i].EndedAt = r.Tasks[i].EndedAtMS / 1000
+	completed := len(r.Tasks) > 0
+	for i := range r.Tasks {
+		t := &r.Tasks[i]
+		completed = completed && t.Status == "done"
+		if t.Status != "pending" && t.Status != "running" {
+			continue
+		}
+		wasRunning := t.Status == "running"
+		if wasRunning && t.EndedAtMS == 0 {
+			t.EndedAtMS = max(t.StartedAt*1000, r.UpdatedAt, lastDialogueTime(*t))
+			t.EndedAt = t.EndedAtMS / 1000
+		}
+		t.Status = "cancelled"
+		t.ActiveStep = 0
+		if !serviceStopped {
+			continue
+		}
+		if wasRunning {
+			t.Error = "team: interrupted"
+		} else {
+			t.Error = "team: not_started"
+			for _, dep := range t.DependsOn {
+				if dep <= 0 || dep > i || r.Tasks[dep-1].Status != "done" {
+					t.Status = "blocked"
+					break
+				}
 			}
+		}
+	}
+	if r.Delivery != nil {
+		if serviceStopped {
+			r.deliveryEvent(-1, "cancel", "服务中断，已停止调度。请先核对云端任务和远程分支，未自动重试。")
+		}
+		return
+	}
+	if serviceStopped && completed {
+		r.Status = "review"
+		if r.Chat {
+			r.Status = "accepted"
 		}
 	}
 }
 
 type teamResult struct {
 	progress   chan error
+	worktree   string
 	exchanges  []WorkflowExchange
 	dialogue   []HandoffTurn
 	activeStep int
@@ -349,6 +456,15 @@ func (o *OrchService) schedule(ctx context.Context, r *teamRecord, locks []strin
 				request, repair = repair, nil
 			}
 			input := r.prepareInput(i, request)
+			if input.base != "" {
+				// Save the checkout before launching a CLI there. An interrupted
+				// worker can leave edits that the operator must inspect on retry.
+				input.recordWorktree = func(path string) error {
+					ack := make(chan error, 1)
+					results <- teamResult{index: input.index, progress: ack, worktree: path}
+					return <-ack
+				}
+			}
 			if input.workflow != nil && (len(input.workflow.upstream) > 0 || len(input.workflow.confirm) > 0) {
 				input.workflow.after = lastReply
 				input.workflow.record = func(turns []HandoffTurn, active int) error {
@@ -376,7 +492,9 @@ func (o *OrchService) schedule(ctx context.Context, r *teamRecord, locks []strin
 		res := <-results
 		if res.progress != nil {
 			t := &r.Tasks[res.index]
-			if res.exchanges != nil {
+			if res.worktree != "" {
+				t.Worktree = res.worktree
+			} else if res.exchanges != nil {
 				t.setExchanges(res.exchanges)
 			} else {
 				t.Dialogue, t.ActiveStep = res.dialogue, res.activeStep
@@ -423,20 +541,20 @@ func (o *OrchService) schedule(ctx context.Context, r *teamRecord, locks []strin
 		}
 	}
 	if ctx.Err() != nil {
-		r.interrupt()
-	}
-	if err := o.saveTeam(r); err != nil {
-		o.core.Emit("team:error", err.Error())
+		r.interrupt(o.core.teams.closing())
 	}
 }
 
 type teamInput struct {
-	repair                       *repairRequest
-	workflow                     *workflowInput
-	index                        int
-	task                         TeamTask
-	target, base, prompt, roomID string
-	patches                      []string
+	runID                              string
+	assignees                          []string
+	recordWorktree                     func(string) error
+	repair                             *repairRequest
+	workflow                           *workflowInput
+	index                              int
+	task                               TeamTask
+	target, base, prompt, roomID, goal string
+	patches                            []string
 }
 
 func (r *teamRecord) input(index int) teamInput {
@@ -445,10 +563,16 @@ func (r *teamRecord) input(index int) teamInput {
 
 func (r *teamRecord) prepareInput(index int, repair *repairRequest) teamInput {
 	t := r.Tasks[index]
-	in := teamInput{index: index, task: t, base: r.Base, target: r.Targets[index], roomID: r.RoomID}
+	in := teamInput{index: index, task: t, goal: r.Goal, base: r.Base, target: r.Targets[index], roomID: r.RoomID}
 	if r.Chat {
 		in.prompt = roomChatPrompt(t, r.chatHistory)
 		return in
+	}
+	if in.roomID != "" {
+		in.runID = r.ID
+		for _, task := range r.Tasks {
+			in.assignees = append(in.assignees, task.AgentID)
+		}
 	}
 	// Apply each ancestor once in topological order, even through diamonds.
 	needed := map[int]bool{index: true}
@@ -534,6 +658,9 @@ func (o *OrchService) executeTeamTask(parent context.Context, in teamInput) team
 		ws, err = o.core.teamWorktree(ctx, ws, in.base, uuid.NewString(), in.patches)
 		if ws.RemotePath != original {
 			t.Worktree = ws.RemotePath
+			if err == nil && in.recordWorktree != nil {
+				err = in.recordWorktree(t.Worktree)
+			}
 		}
 		if err == nil {
 			tree, err = o.core.teamIndex(ctx, ws)
@@ -552,6 +679,19 @@ func (o *OrchService) executeTeamTask(parent context.Context, in teamInput) team
 	if err == nil && in.workflow != nil && len(in.workflow.confirm) > 0 {
 		err = o.checkHandoffTargets(in)
 	}
+	if err == nil && in.roomID != "" && len(ref.access.files) > 0 {
+		t.Sources, err = o.retrieveKnowledge(ctx, in, ws, &ref)
+	}
+	if err == nil && in.roomID != "" {
+		var note string
+		note, err = o.managementBrief(in, ref.projectRole)
+		in.prompt += note
+		// A workboard scan may take time. Revalidate without replacing the
+		// approved excerpts already selected for this prompt.
+		if err == nil && note != "" {
+			_, _, err = o.resolveTeamTask(*t, in.target, in.roomID)
+		}
+	}
 	if err == nil {
 		var answer string
 		if in.roomID != "" {
@@ -565,6 +705,15 @@ func (o *OrchService) executeTeamTask(parent context.Context, in teamInput) team
 		}
 		if err == nil && strings.HasPrefix(strings.TrimSpace(answer), "TEAM_BLOCKED") {
 			err = errors.New("agent reported a blocker")
+		}
+		// A blocked or failed worker may also return a report. Discard it
+		// if membership, skills, or documents were revoked while the CLI ran.
+		if in.roomID != "" {
+			if _, _, checkErr := o.resolveTeamTask(*t, in.target, in.roomID); checkErr != nil {
+				answer = ""
+				t.Sources = nil
+				err = checkErr
+			}
 		}
 		answer = ref.scrubEcho(answer)
 		answer, _ = memory.Redact(answer)
@@ -593,6 +742,9 @@ func (o *OrchService) executeTeamTask(parent context.Context, in teamInput) team
 	switch {
 	case parent.Err() != nil:
 		t.Status = "cancelled"
+		if o.core.teams.closing() {
+			t.Error = "team: interrupted"
+		}
 	case err != nil:
 		t.Status = "failed"
 		t.Error, _ = memory.Redact(err.Error())

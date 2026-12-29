@@ -2,7 +2,9 @@ import { Archive, ArchiveRestore, Check, ChevronDown, Cpu, Dices, MemoryStick, M
 import { useEffect, useState } from 'react'
 import { errText, metrics, on, rooms, servers, teams } from '../../lib/api'
 import { executingAgent } from '../../lib/team'
+import { itRoles, itRoster, rolePreset } from '../../lib/itRoles'
 import type { Lang } from '../../lib/i18n'
+import { cliName } from '../../lib/overview'
 import type { RoomDirectory } from '../../lib/rooms'
 import {
   batchHires, capacity, defaultBudget, employeeCode, gib, maxBatch, nameIssues, resizeBatch, suggestName,
@@ -12,6 +14,7 @@ import type { Agent, HardwareInfo, MetricSample, Workspace } from '../../lib/typ
 import { useAppStore } from '../../store/useAppStore'
 import { confirmAction } from '../../store/useConfirm'
 import { useFmt, useI18n, useT } from '../../store/useI18n'
+import { BrandIcon, BrandSelect } from '../BrandIcon'
 import { hierarchy } from './directoryData'
 import { directoryText } from './directoryText'
 import { Avatar, Sheet, SheetTitle } from './RoomParts'
@@ -22,6 +25,20 @@ const labels = {
   title: ['员工与主机', '員工與主機', 'メンバーとホスト', 'People and hosts'],
   onboard: ['单人创建', '單人建立', '1 人追加', 'Add one'],
   batch: ['批量创建', '批次建立', '一括追加', 'Add in bulk'],
+  itTeam: ['预填 8 人 IT 团队', '預填 8 人 IT 團隊', 'IT チーム 8 名を入力', 'Fill 8 IT roles'],
+  grant: ['项目群将按所选 IT 岗位分工。首次设置岗位会启用相应的 Skill 清单，修改职位可取消该分工。','專案群依選定 IT 職位分工。首次設定將啟用 Skill 清單，修改職位可取消。','初めての IT 役職にはスキル一覧を追加します。役職名の変更で割り当てを解除できます。','Selected IT roles apply to this group. New roles get their skill checklist. Edit a title to clear the assignment.'],
+  teamHint: [
+    '填入职位和交接职责，可逐人编辑。提交后才创建。',
+    '填入職位和交接職責，可逐人編輯。送出後才建立。',
+    '役職と引き継ぎ内容を入力します。個別に編集でき、確定後に登録します。',
+    'Review and edit roles and handoffs before creating any employees.',
+  ],
+  replaceRoles: [
+    '将人数调整为 8，替换前 8 行的职位和职责。昵称、部门和 CLI 设置保留。增加人数可找回其余行。',
+    '將人數調整為 8，替換前 8 列的職位和職責。保留暱稱、部門和 CLI 設定。增加人數可找回其餘列。',
+    '人数を 8 名に変更し、先頭 8 行の役職と担当業務を置き換えます。名前、部署、CLI は維持されます。人数を増やすと他の行も戻ります。',
+    'Set the count to 8 and replace titles and duties in the first 8 rows. Names, departments and CLI choices stay intact. Increase the count to see hidden rows again.',
+  ],
   count: ['创建人数', '建立人數', '人数', 'Count'],
   roster: ['名单预览', '名單預覽', 'メンバーの確認', 'Review employees'],
   overrides: ['展开可单独设置 CLI、部门和职责', '展開可個別設定 CLI、部門與職責', '展開して CLI、部署、担当を個別に設定', 'Expand to customize CLI, department and duties'],
@@ -177,14 +194,19 @@ function commandFor(ws: Workspace) {
   return commands.includes(ws.defaultAgentCommand) ? ws.defaultAgentCommand : 'codex'
 }
 
-function RolePreset({ lang, apply }: { lang: Lang; apply: (preset: Pick<HireRow, 'title' | 'duty'>) => void }) {
+function RolePreset({ lang, apply, value }: { lang: Lang; value?: HireRow['role']; apply: (preset: Pick<HireRow, 'title' | 'duty' | 'role'>) => void }) {
   const dt = directoryText(lang)
-  const roles = ['engineer', 'designer', 'reviewer', 'product', 'Leader'] as const
-  return <label>{dt('template')}<select value="" onChange={e => {
-    const key = e.target.value as typeof roles[number]
-    apply({ title: key === 'Leader' ? key : dt(key), duty: key === 'Leader' ? dt(key) : dt(`${key}Duty`) })
+  const roles = ['engineer', 'designer', 'reviewer', 'Leader'] as const
+  return <label>{dt('template')}<select className="st-role-preset" value={value || ''} onChange={e => {
+    const key = e.target.value
+    const role = itRoles.find(r => r === key)
+    if (role) return apply({...rolePreset(role, lang),role})
+    const standard = roles.find(r => r === key)
+    if (standard) apply(standard === 'Leader' ? { role:undefined, title: standard, duty: dt(standard) } :
+      { role: undefined, title: dt(standard), duty: dt(`${standard}Duty`) })
   }}>
     <option disabled value="">{dt('roleAction')}</option>
+    {itRoles.map(k => <option value={k} key={k}>{rolePreset(k, lang).title}</option>)}
     {roles.map(k => <option value={k} key={k}>{k === 'Leader' ? k : dt(k)}</option>)}
   </select></label>
 }
@@ -216,7 +238,7 @@ function BatchRoster({ lang, batch, change, directory, issues, draft }: {
           <input className="st-row-name" aria-label={label + ' · ' + dt('nickname')} placeholder={dt('nickname')}
             maxLength={40} value={row.nickname} aria-invalid={!!issues[i]} onChange={e => update(i, { nickname: e.target.value })}/>
           <input className="st-row-title" aria-label={label + ' · ' + dt('title')} maxLength={60}
-            placeholder={dt('title')} value={row.title} onChange={e => update(i, { title: e.target.value })}/>
+            placeholder={dt('title')} value={row.title} onChange={e => update(i, { title: e.target.value, role:undefined })}/>
           <button className="rw-icon st-customize" type="button" aria-expanded={open === i} data-custom={!!own}
             aria-label={label + ' · ' + tx('overrides')} onClick={() => expand(open === i ? undefined : i)}>
             <ChevronDown/>
@@ -224,17 +246,17 @@ function BatchRoster({ lang, batch, change, directory, issues, draft }: {
         </div>
         {issues[i] && <p role="alert">{issues[i]}</p>}
         {open !== i && own && <small className="st-overrides">{[
-          row.command,
+          row.command && cliName(row.command),
           row.departmentId !== undefined && (directory.departments.find(d => d.id === row.departmentId)?.name || dt('unassigned')),
           row.duty,
         ].filter(Boolean).join(' · ')}</small>}
         {open === i && <div className="st-custom">
           <div className="st-fields">
             <label>CLI
-              <select className="st-row-cli" value={row.command ?? ''} onChange={e => update(i, { command: e.target.value || undefined })}>
-                <option value="">{tx('inherited')} · {draft.command}</option>
-                {commands.map(cmd => <option key={cmd}>{cmd}</option>)}
-              </select>
+              <BrandSelect brand={cliName(row.command || draft.command)} className="st-row-cli" value={row.command ?? ''} onChange={e => update(i, { command: e.target.value || undefined })}>
+                <option value="">{tx('inherited')} · {cliName(draft.command)}</option>
+                {commands.map(cmd => <option key={cmd} value={cmd}>{cliName(cmd)}</option>)}
+              </BrandSelect>
             </label>
             <label>{dt('department')}
               <select className="st-row-dept" value={row.departmentId ?? '*'}
@@ -246,7 +268,7 @@ function BatchRoster({ lang, batch, change, directory, issues, draft }: {
               </select>
             </label>
           </div>
-          <RolePreset lang={lang} apply={preset => update(i, preset)}/>
+          <RolePreset lang={lang} value={draft.join ? row.role : undefined} apply={preset => update(i, preset)}/>
           <label>{dt('duty')}
             <textarea className="st-row-duty" rows={2} maxLength={2000} value={row.duty}
               onChange={e => update(i, { duty: e.target.value })}/>
@@ -303,7 +325,7 @@ export function Staff({ directory, room, close, inspect, create, initialAgent }:
   const name = (a: Agent) => profiles.get(a.id)?.nickname || a.name
   const query = term.trim().toLowerCase()
   const people = (retired ? archived : active).filter(a => !query ||
-    [name(a), a.name, employeeCode(a.employeeNo), spaces.get(a.workspaceId)?.name, a.command, profiles.get(a.id)?.title]
+    [name(a), a.name, employeeCode(a.employeeNo), spaces.get(a.workspaceId)?.name, cliName(a.command), profiles.get(a.id)?.title]
       .some(value => value?.toLowerCase().includes(query)))
     .sort((a, b) => Number(b.id === initialAgent) - Number(a.id === initialAgent) || b.employeeNo - a.employeeNo)
   const known = [...snapshot.agents, ...fleet.archived].map(name).concat(directory.profiles.map(p => p.nickname))
@@ -341,6 +363,15 @@ export function Staff({ directory, room, close, inspect, create, initialAgent }:
     touched(true)
     warn(''); message('')
   }
+  async function fillTeam() {
+    if (!batch || busy) return
+    const replacing = batch.count > itRoles.length ||
+      batch.rows.slice(0, itRoles.length).some(row => row.title.trim() || row.duty.trim())
+    if (replacing && !await confirmAction({
+      title: tx('itTeam'), message: tx('replaceRoles'), confirmLabel: tx('itTeam'), tone: 'warning',
+    })) return
+    change({ batch: itRoster(batch, lang, known, names) })
+  }
   async function leave(next: () => void) {
     if (!busy && (!dirty || await confirmAction({
       title: tx(batch ? 'batch' : 'onboard'), message: dt('discard'), tone: 'warning', confirmLabel: dt('discardAction'),
@@ -373,8 +404,8 @@ export function Staff({ directory, room, close, inspect, create, initialAgent }:
   async function save(another: boolean) {
     if (disabled || !draft) return
     wait(true); warn(''); message('')
-    const { join, batch, ...data } = draft
-    const input = { ...data, nickname: used, roomId: join ? room : 'all', revision: directory.revision }
+    const { join, batch, role, ...data } = draft
+    const input = { ...data,...(join && !batch && role ? {role}:{}), nickname: used, roomId: join ? room : 'all', revision: directory.revision }
     try {
       const saved = batch ? await rooms.hireBatch(batchHires(batch, input)) : [await rooms.hire(input)]
       const code = (i: number) => employeeCode(saved[i].employeeNo)
@@ -483,6 +514,12 @@ export function Staff({ directory, room, close, inspect, create, initialAgent }:
                   <strong>{tx(batch ? 'batch' : 'onboard')}</strong>
                   <small>{tx('auto')}</small>
                 </div>
+                {batch && <div className="st-it-team">
+                  <button type="button" className="rw-btn st-it-roster" onClick={() => void fillTeam()}>
+                    <UsersRound/>{tx('itTeam')}
+                  </button>
+                  <small>{tx('teamHint')}</small>
+                </div>}
                 <div className="st-fields">
                   <label>{t('agent.workspace')}
                     <select value={ws?.id ?? ''} className="st-workspace"
@@ -497,9 +534,9 @@ export function Staff({ directory, room, close, inspect, create, initialAgent }:
                     </select>
                   </label>
                   <label>CLI
-                    <select className="st-command" value={draft.command} onChange={e => change({ command: e.target.value })}>
-                      {commands.map(cmd => <option key={cmd}>{cmd}</option>)}
-                    </select>
+                    <BrandSelect brand={cliName(draft.command)} className="st-command" value={draft.command} onChange={e => change({ command: e.target.value })}>
+                      {commands.map(cmd => <option key={cmd} value={cmd}>{cliName(cmd)}</option>)}
+                    </BrandSelect>
                   </label>
                 </div>
                 {ws && <small>{host.name} · {ws.remotePath}</small>}
@@ -529,12 +566,13 @@ export function Staff({ directory, room, close, inspect, create, initialAgent }:
                 </div>
                 {group && <label className="st-row st-join"><input type="checkbox" checked={draft.join}
                   onChange={e => change({ join: e.target.checked })}/>{tx('join')} #{group.name}</label>}
+                {group && draft.join && <small>{tx('grant')}</small>}
                 {batch ? <BatchRoster lang={lang} batch={batch} change={change} directory={directory} issues={issues} draft={draft}/> : <>
                   {invalid && <p role="alert">{invalid}</p>}
                   <div className="st-fields">
                     <label>{dt('title')}<input className="st-title" value={draft.title} maxLength={60}
-                      onChange={e => change({ title: e.target.value })}/></label>
-                    <RolePreset lang={lang} apply={change}/>
+                      onChange={e => change({ title: e.target.value, role:undefined })}/></label>
+                    <RolePreset lang={lang} value={draft.join ? draft.role : undefined} apply={change}/>
                   </div>
                   <label>{dt('duty')}
                     <textarea className="st-duty" rows={2} maxLength={2000} value={draft.duty}
@@ -561,13 +599,20 @@ export function Staff({ directory, room, close, inspect, create, initialAgent }:
                   people.map(a => {
                     const profile = profiles.get(a.id)
                     const space = spaces.get(a.workspaceId)
-                    const label = [profile?.title, a.command, space?.name].filter(Boolean).join(' · ')
+                    const cli = cliName(a.command)
+                    const location = [cli, space?.name].filter(Boolean).join(' · ')
+                    const label = [profile?.title, location].filter(Boolean).join(' · ')
                     return <div key={a.id} data-agent={a.id} className="st-person">
                       <button type="button" disabled={retired || busy} onClick={() => inspect(a.id)} title={label}>
                         <Avatar person={{ id: a.id, name: name(a), profile }} size={33}/>
                         <span className="rw-meta">
                           <strong>{name(a)} <span>{employeeCode(a.employeeNo)}</span></strong>
-                          <small>{!retired && working(a) && current && <b>{tx('running')} · </b>}{label}</small>
+                          <small>
+                            {!retired && working(a) && current && <b>{tx('running')} · </b>}
+                            {profile?.title}{profile?.title && location && ' · '}
+                            <BrandIcon brand={cli} size={13} fallback={null} className="mr-1 align-middle"/>
+                            {location}
+                          </small>
                         </span>
                       </button>
                       <button className={'rw-link ' + (retired ? 'st-restore' : 'st-archive')} disabled={busy}

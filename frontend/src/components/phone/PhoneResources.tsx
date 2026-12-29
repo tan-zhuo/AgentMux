@@ -13,6 +13,8 @@ import type { TFunc } from '../../lib/i18n'
 import { cliName, taskState } from '../../lib/overview'
 import { isDesktopKind, isLocalKind, type Agent, type Server, type Workspace } from '../../lib/types'
 import { probeSummary } from '../../lib/tmuxHealth'
+import { FleetMeters, FleetToolbar } from '../Fleet'
+import { useFleet } from '../useFleet'
 import { HostRuntime } from '../TmuxHealth'
 import { hostTool } from '../desktop/navigation'
 import { LoadFailure } from '../LoadFailure'
@@ -60,7 +62,8 @@ function More({ items, name }: { items: MenuItem[]; name: string }) {
   )
 }
 
-function Row({ icon: Icon, cli, title, subtitle, note, onClick, menu }: {
+function Row({ icon: Icon, cli, title, subtitle, note, onClick, menu, children }: {
+  children?:ReactNode
   icon: LucideIcon; cli?: string; title: string; subtitle: string; note?: ReactNode; onClick: () => void; menu?: MenuItem[]
 }) {
   return (
@@ -77,6 +80,7 @@ function Row({ icon: Icon, cli, title, subtitle, note, onClick, menu }: {
         {!menu && <ChevronRight size={17} />}
       </button>
       {menu && <More items={menu} name={title} />}
+      {children}
     </li>
   )
 }
@@ -205,6 +209,7 @@ export function PhoneResources({ onTools, inspect, active }: { onTools: () => vo
   const [workspaceId, setWorkspaceId] = useState('')
   const hosts = tab === 'hosts'
   const host = snapshot.servers.find((s) => hosts && s.id === detail)
+  const fleet = useFleet(active && hosts && !loading && !loadError && !host)
   const project = snapshot.projects.find((p) => !hosts && p.id === detail)
   const parent = host ?? project
   const groups = useMemo(() => {
@@ -280,7 +285,9 @@ export function PhoneResources({ onTools, inspect, active }: { onTools: () => vo
   }
 
   function list() {
-    const foundHosts = snapshot.servers.filter((s) => !query || hit(s.name, s.host, s.username, address(s, t), ...s.tags))
+    const matchingHosts = snapshot.servers.filter((s) => !query || hit(s.name, s.host, s.username, address(s, t), ...(s.tags ?? [])))
+    const foundHosts = fleet.rows(matchingHosts)
+    const restricted = hosts && fleet.filter!=='all'
     const foundProjects = snapshot.projects.filter((p) => !query || hit(p.name, p.description)
       || groups.byProject.get(p.id)?.some(workspaceMatches))
     const searchLabel = t(hosts ? 'phone.findHost' : 'phone.findProject')
@@ -290,16 +297,16 @@ export function PhoneResources({ onTools, inspect, active }: { onTools: () => vo
       <header className="ph-header gap-1">
         <h1 className="mr-auto">{t('phone.resources')}</h1>
         <button className="ph-icon" aria-label={t('phone.tools')} onClick={onTools}><Wrench size={20} /></button>
-        {(count > 0 || query) && <button className="ph-icon ph-filled" aria-label={createLabel} onClick={create}><Plus size={24} /></button>}
+        {(count > 0 || query || restricted) && <button className="ph-icon ph-filled" aria-label={createLabel} onClick={create}><Plus size={24} /></button>}
       </header>
       <div role="group" aria-label={t('phone.resources')} className="mb-3 grid grid-cols-2 rounded-2xl bg-ink-100/5 p-1">
         {(['hosts', 'projects'] as const).map((key) => (
-          <button key={key} aria-label={t(key === 'hosts' ? 'overview.hosts' : 'overview.projects')} aria-pressed={key === tab} onClick={() => { setTab(key); show('') }}
+          <button key={key} aria-label={t(key === 'hosts' ? 'overview.hosts' : 'overview.projects')} aria-pressed={key === tab} onClick={() => { setTab(key); fleet.setFilter('all'); show('') }}
             className={clsx('flex min-h-11 items-center justify-center gap-2 rounded-xl font-medium',
               key === tab ? 'bg-(--phone-tint) text-accent ring-1 ring-accent/25' : 'text-ink-300')}>
             {t(key === 'hosts' ? 'overview.hosts' : 'overview.projects')}
             <span className="text-[13px] tabular-nums">
-              {key === 'hosts' ? foundHosts.length : foundProjects.length}
+              {key === 'hosts' ? matchingHosts.length : foundProjects.length}
             </span>
           </button>
         ))}
@@ -312,16 +319,24 @@ export function PhoneResources({ onTools, inspect, active }: { onTools: () => vo
           className="h-11 min-w-0 flex-1 bg-transparent pr-2 text-base text-ink-100 outline-none placeholder:text-[15px] placeholder:text-ink-300" />
         {search && <button className="ph-icon" aria-label={t('tree.clear')} onClick={() => setSearch('')}><X size={18} /></button>}
       </div>
-      {loadError ? <LoadFailure error={loadError} /> : loading ? <div className="ph-blank">{t('common.loading')}</div> : !count ? query ? <Blank icon={Search} text={t('palette.noMatches')}>
-        <button className={link} onClick={() => setSearch('')}>{t('overview.clear')}</button>
+      {hosts && <FleetToolbar fleet={fleet} hosts={matchingHosts}/>}
+      {loadError ? <LoadFailure error={loadError} /> : loading ? <div className="ph-blank">{t('common.loading')}</div> : !count ? query || restricted ? <Blank icon={Search} text={t('palette.noMatches')}>
+        <button className={link} onClick={() => { setSearch(''); fleet.setFilter('all') }}>{t('overview.clear')}</button>
       </Blank> : <Blank icon={hosts ? ServerIcon : Folder} text={t(hosts ? 'tree.getStarted' : 'tree.noProjects')}>
         <button className={link} onClick={create}><Plus size={18} />{createLabel}</button>
       </Blank> : (
         <ul className="ph-list">
-          {hosts ? foundHosts.map((s) => (
-            <Row key={s.id} icon={hostIcon(s)} title={s.name} subtitle={address(s, t)}
-              note={<HostStatus server={s} />} onClick={() => show(s.id)} />
-          )) : foundProjects.map((p) => {
+          {hosts ? foundHosts.map((s) => {
+            const reading = fleet.items.get(s.id)
+            return <Row key={s.id} icon={hostIcon(s)} title={s.name} subtitle={address(s, t)}
+              note={<HostStatus server={s} />} onClick={() => show(s.id)}>
+              {reading && <FleetMeters server={s} reading={reading} onOpen={() => {
+                const store = useAppStore.getState()
+                store.select({kind:'server',id:s.id})
+                store.setRightPanel('metrics')
+              }}/>}
+            </Row>
+          }) : foundProjects.map((p) => {
             const spaces = groups.byProject.get(p.id) ?? []
             const total = spaces.reduce((sum, w) => sum + (groups.byWorkspace.get(w.id)?.length ?? 0), 0)
             return <Row key={p.id} icon={Folder} title={p.name}

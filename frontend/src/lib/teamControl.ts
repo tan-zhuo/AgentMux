@@ -35,7 +35,7 @@ export async function changeOrchestration(next: boolean) {
 type Act = (job: () => Promise<TeamRun>) => void
 
 export async function confirmExecution(run: TeamRun, assignments: Assignment[], act: Act,
-  retry?: { number: number; feedback: string }) {
+  retry?: { number: number; feedback: string }, dispatch?: { label: string; details: string; due: number }) {
   const numbers = retry ? retryNumbers(run.tasks, retry.number) : run.tasks.map((_, i) => i + 1)
   const tx = workflowText(useI18n.getState().lang)
   const et = edgeText(useI18n.getState().lang)
@@ -66,6 +66,7 @@ export async function confirmExecution(run: TeamRun, assignments: Assignment[], 
     title: t(retry ? 'flow.confirmRetry' : 'flow.confirm', { n: numbers.length }),
     message: t(run.git ? 'flow.git' : 'flow.direct'),
     points: [
+      ...(dispatch ? [run.goal, dispatch.details] : []),
       ...(spec ? [spec.name, spec.rules, q ? tx('questions') + ' ' + q + ' · ' + tx('cost', 2 * q) : '',
         spec.maxRepairs ? tx('returnsLeft') + ' ' + left + ' · ' + tx('repairCost') : ''].filter(Boolean) : []),
       ...(handoffs.length ? [et('cost'), ...handoffs] : []),
@@ -78,14 +79,18 @@ export async function confirmExecution(run: TeamRun, assignments: Assignment[], 
           `#${number} ${task.agentName}`, stage?.name, stage?.gate && t('room.wGateHint'),
           !!stage?.repairTo?.length && tx('returnTo') + ' ' + stage.repairTo.map(n => '#' + n).join(' / '),
           task.role, permission, task.hostName, task.path,
+          dispatch && task.cli, dispatch && task.instruction,
+          task.files && Object.keys(task.files).length && t('room.fileAccess', { n: Object.keys(task.files).length }),
+          task.lookup && t('room.lookupCost', { n: 1 }),
         ].filter(Boolean).join(' · ')
       }),
     ],
     reassurance: t('flow.permission'),
-    confirmLabel: t(retry ? 'team.retry' : 'team.dispatch'),
+    confirmLabel: dispatch?.label ?? t(retry ? 'team.retry' : 'team.dispatch'),
     tone: scope.some(n => !assignments[n - 1].readOnly) ? 'warning' : 'info',
   })
-  if (ok) act(() => retry ? teams.retry(run, retry.number, retry.feedback) : teams.start(run, assignments))
+  if (ok) act(() => retry ? teams.retry(run, retry.number, retry.feedback)
+    : dispatch ? teams.schedule(run, dispatch.due ? 'schedule' : 'queue', dispatch.due) : teams.start(run, assignments))
 }
 
 export async function confirmStop(run: TeamRun, act: Act) {

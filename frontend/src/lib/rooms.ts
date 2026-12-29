@@ -1,4 +1,6 @@
+import type { LibraryFile } from './libraryFiles'
 import { employeeCode } from './staff.ts'
+import type { ITRole } from './itRoles'
 import type { Task } from './overview'
 import type { Assignment } from './team'
 
@@ -13,7 +15,58 @@ export interface RoomProfile {
   skillIds: string[]
   memoryIds: string[]
 }
+export interface RoleSkill {
+  role: ITRole
+  id: string
+  name: string
+  trigger: string
+  steps: string[]
+  constraints: string[]
+  sources: string[]
+}
+export interface RoomCapacityRow {
+  agentId: string
+  active: number
+  assigned: number
+  scheduled: number
+  forPM: number
+  roomDone: number
+  roomOpen: number
+  roomBlocked: number
+  roomReview: number
+}
+// Workload counts cover all groups. Only the current group's unresolved
+// jobs may include their title, timing, individual stage or blocker.
+export interface WorkboardItem {
+  forPM: boolean
+  runId: string
+  goal: string
+  status: string
+  state: 'active' | 'waiting' | 'blocked' | 'review' | 'done'
+  reason: 'running' | 'handoff' | 'dependency' | 'queued' | 'todo' | 'scheduling' | 'scheduled' |
+    'overdue' | 'schedule_failed' | 'failed' | 'upstream_failed' | 'ci_failed' | 'ci_missing' |
+    'ci_pending' | 'changes' | 'repair' | 'review' | 'acceptance' | 'finished'
+  phase: string
+  ci: string
+  round: number
+  updatedAt: number
+  dueAtMs: number
+  done: number
+  total: number
+}
+export interface WorkboardRow extends RoomCapacityRow {
+  name: string
+  provider: string
+  waiting: number
+  load: number
+  blocked: number
+  overdue: number
+  items: WorkboardItem[]
+}
 export interface RoomGroup {
+  projectId?: string
+  roles?: Partial<Record<ITRole, string[]>>
+  roleSkills?: Partial<Record<ITRole, string>>
   id: string
   name: string
   topic: string
@@ -33,6 +86,7 @@ export interface RoomKnowledge {
   enabled: boolean
 }
 export interface RoomDirectory {
+  files?: LibraryFile[]
   // Separate array so an older client can never treat a project document as company knowledge.
   projectKnowledge?: RoomKnowledge[]
   knowledge?: RoomKnowledge[]
@@ -43,6 +97,7 @@ export interface RoomDirectory {
 }
 export interface RoomReaction { stage?: number; agentId?: string; attempt?: number; emoji: string }
 export interface RoomMessage {
+  assistant?: { setupRoom?:string; setupId?:string; id:string; name:string; role:import('./itRoles').ITRole|'assistant'; avatar?:string; joined?:string[]; joinedIds?:string[] }
   sticker?: string
   reactions?: RoomReaction[]
   reactionRevision?: number
@@ -64,16 +119,29 @@ export function newRoomId() {
 }
 
 export interface Person extends Task {
+  projectRole?: ITRole
+  roleSkill?: string
+  roomProject?: string
   id: string
   name: string
   profile?: RoomProfile
   department: string
+  files: LibraryFile[]
   knowledge: RoomKnowledge[]
   leads: boolean
 }
 
 export function knowledgeLabel(doc: RoomKnowledge) {
   return doc.projectId ? doc.title + ' · v' + doc.version : doc.title
+}
+
+export function fileApproval(p: Person, lookup: boolean) {
+  return { files: Object.fromEntries(p.files.map(f => [f.id, f.version])), lookup: lookup && !!p.files.length }
+}
+
+export function approvedFiles(p: Person, m: {files?: Record<string, number>; lookup?: boolean}, lookup: boolean) {
+  return !!m.lookup === (lookup && !!p.files.length) && p.files.length === Object.keys(m.files ?? {}).length &&
+    p.files.every(f => m.files?.[f.id] === f.version)
 }
 
 export function projectDocumentVersions(person: Person): Record<string, number> {
@@ -89,9 +157,16 @@ export function participants(tasks: Task[], directory: RoomDirectory, roomId: st
   return tasks.filter(a => roomId === 'all' || ids.has(a.agent.id)).map(a => {
     const id = a.agent.id
     const profile = profiles.get(id)
+    const role = Object.entries(group?.roles ?? {}).find(([, members]) => members.includes(id))?.[0] as ITRole | undefined
     return {
+      ...(group?.projectId ? {roomProject: group.projectId} : {}),
+      ...(role ? { projectRole: role, roleSkill: group?.roleSkills?.[role] } : {}),
       ...a, id, profile, name: profile?.nickname || a.agent.name,
       department: departments.get(profile?.departmentId ?? '') ?? '',
+      files: (directory.files ?? []).filter(f => f.enabled && (
+        (f.scope === 'company' && f.scopeId === '') ||
+        (f.scope === 'department' && !!f.scopeId && f.scopeId === profile?.departmentId) ||
+        (f.scope === 'project' && !!f.scopeId && f.scopeId === a.project.id))),
       knowledge: [
         ...(directory.knowledge ?? []).filter(doc => doc.enabled && !doc.projectId && (!doc.departmentId || doc.departmentId === profile?.departmentId)),
         ...(directory.projectKnowledge ?? []).filter(doc => doc.enabled && doc.projectId && doc.projectId === a.project.id && !doc.departmentId),
@@ -152,16 +227,45 @@ export function assignments(steps: Step[], goal: string): Assignment[] | null {
   return result
 }
 
-export function combineMessages(a: RoomMessage[], b: RoomMessage[], room: string) {
+// The message body and author never change. Reactions and linked reports
+// have separate revisions and can be received out of order.
+function newerMessage(a: RoomMessage, b: RoomMessage) {
+  const row = (a.reactionRevision ?? 0) >= (b.reactionRevision ?? 0) ? a : b
+  const revision = Math.max(a.runRevision ?? 0, b.runRevision ?? 0)
+  return revision > (row.runRevision ?? 0) ? { ...row, runRevision: revision } : row
+}
+
+function orderedMessages(rows: RoomMessage[], room: string) {
+  if (rows.every((row, i) => row.roomId === room && (!i || row.id > rows[i - 1].id))) return rows
   const items = new Map<number, RoomMessage>()
-  for (const item of [...a, ...b]) {
-    if (item.roomId !== room) continue
-    const prior = items.get(item.id)
-    // Team and reaction updates arrive independently, sometimes out of order.
-    if (!prior) { items.set(item.id, item); continue }
-    const freshest = (prior.reactionRevision ?? 0) > (item.reactionRevision ?? 0) ? prior : item
-    const revision = Math.max(prior.runRevision ?? 0, item.runRevision ?? 0)
-    items.set(item.id, revision ? { ...freshest, runRevision: revision } : freshest)
+  for (const row of rows) {
+    if (row.roomId !== room) continue
+    const prior = items.get(row.id)
+    items.set(row.id, prior ? newerMessage(prior, row) : row)
   }
   return [...items.values()].sort((x, y) => x.id - y.id)
+}
+
+// Keep object identity for unchanged rows. A normal poll of the latest page
+// must not allocate/sort the full history or invalidate the timeline memo.
+export function combineMessages(a: RoomMessage[], b: RoomMessage[], room: string) {
+  const old = orderedMessages(a, room)
+  const incoming = orderedMessages(b, room)
+  if (!old.length) return incoming.length ? incoming : old
+  let i = 0
+  let changed: RoomMessage[] | undefined
+  for (const update of incoming) {
+    while (i < old.length && old[i].id < update.id) {
+      changed?.push(old[i])
+      i++
+    }
+    const matched = old[i]?.id === update.id
+    const value = matched ? newerMessage(old[i], update) : update
+    if (value !== old[i]) changed ??= old.slice(0, i)
+    changed?.push(value)
+    if (matched) i++
+  }
+  if (!changed) return old
+  for (; i < old.length; i++) changed.push(old[i])
+  return changed
 }

@@ -504,7 +504,7 @@ export const themes: Theme[] = [
   },
 ]
 
-export const defaultThemeId = 'macos-dark'
+export const defaultThemeId = 'macos-light'
 
 export function getTheme(id: string): Theme {
   return themes.find((t) => t.id === id) ?? themes[0]

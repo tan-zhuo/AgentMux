@@ -1,3 +1,4 @@
+import { BrandIcon } from '../BrandIcon'
 import { LoadingButton, ToolEmpty, ToolSearch } from './PanelParts'
 import clsx from 'clsx'
 import {
@@ -291,6 +292,7 @@ function IndexRecovery({ issue, stats, revision, searchError, textMode, retry, r
       </div>
       <details className="rounded-lg bg-ink-900 px-3 py-1" open={!phone}>
         <summary className="am-copy font-medium">
+          <BrandIcon brand="ollama" size={16} className="mr-1.5 align-middle"/>
           {['Ollama', model, diagnosis].filter(Boolean).join(' · ')}
         </summary>
         {runtime?.baseUrl && <code className="am-note select-text">{runtime.baseUrl}</code>}

@@ -1,11 +1,16 @@
 package com.agentmux.app;
 
+import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Bundle;
 import android.webkit.SslErrorHandler;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
+import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.graphics.Insets;
 import androidx.core.splashscreen.SplashScreen;
 import androidx.core.view.ViewCompat;
@@ -15,7 +20,26 @@ import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
 
+import java.io.DataInputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.util.Arrays;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 public class MainActivity extends BridgeActivity {
+    // WebView cannot save blob: downloads. Allow only a user-tapped link from
+    // our embedded core to request a picker for a single encrypted archive.
+    private static final Pattern SAVE_BACKUP = Pattern.compile(
+            "agentmux-backup://save/(amx-[0-9a-f]{32}-[0-9]{13}-[0-9a-f]{16}\\.age)");
+    private final ActivityResultLauncher<String> saveBackup = registerForActivityResult(
+            new ActivityResultContracts.CreateDocument("application/octet-stream"), this::onBackupDestination);
+    private String pendingArchive;
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         SplashScreen.installSplashScreen(this);
@@ -57,6 +81,27 @@ public class MainActivity extends BridgeActivity {
         // else stays refused exactly as before.
         this.bridge.setWebViewClient(new BridgeWebViewClient(this.bridge) {
             @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (!"agentmux-backup".equals(request.getUrl().getScheme())) {
+                    return super.shouldOverrideUrlLoading(view, request);
+                }
+                String origin = "http://127.0.0.1:" + CoreService.PORT + "/";
+                Matcher link = SAVE_BACKUP.matcher(request.getUrl().toString());
+                if (request.isForMainFrame() && request.hasGesture() && !request.isRedirect()
+                        && view.getUrl() != null && view.getUrl().startsWith(origin)
+                        && CoreService.alive() && pendingArchive == null && link.matches()) {
+                    pendingArchive = link.group(1);
+                    try {
+                        saveBackup.launch(pendingArchive);
+                    } catch (RuntimeException e) {
+                        pendingArchive = null;
+                        Toast.makeText(MainActivity.this, R.string.backup_failed, Toast.LENGTH_LONG).show();
+                    }
+                }
+                return true;
+            }
+
+            @Override
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
                 if (TrustStore.matches(MainActivity.this, error.getUrl(), error.getCertificate())) {
                     handler.proceed();
@@ -65,5 +110,43 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         });
+    }
+
+    private void onBackupDestination(Uri destination) {
+        String name = pendingArchive;
+        pendingArchive = null;
+        if (destination == null) return;
+        new Thread(() -> {
+            boolean ok = false;
+            try {
+                if (name != null && "content".equals(destination.getScheme())) {
+                    exportBackup(new File(getFilesDir().getCanonicalFile(), "agentmux/backups/" + name), destination);
+                    ok = true;
+                }
+            } catch (IOException | RuntimeException ignored) {
+                // The archive may have rotated while the system picker was open.
+            }
+            int message = ok ? R.string.backup_saved : R.string.backup_failed;
+            runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
+        }, "agentmux-export").start();
+    }
+
+    private void exportBackup(File source, Uri destination) throws IOException {
+        if (!source.getCanonicalFile().equals(source)
+                || !Files.isRegularFile(source.toPath(), LinkOption.NOFOLLOW_LINKS)) throw new IOException();
+        try (DataInputStream in = new DataInputStream(
+                Files.newInputStream(source.toPath(), LinkOption.NOFOLLOW_LINKS))) {
+            byte[] header = "age-encryption.org/v1\n".getBytes(StandardCharsets.US_ASCII);
+            byte[] actual = new byte[header.length];
+            in.readFully(actual);
+            if (!Arrays.equals(actual, header)) throw new IOException();
+            try (OutputStream out = getContentResolver().openOutputStream(destination, "wt")) {
+                if (out == null) throw new IOException();
+                out.write(actual);
+                byte[] buffer = new byte[64 * 1024];
+                int count;
+                while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+            }
+        }
     }
 }

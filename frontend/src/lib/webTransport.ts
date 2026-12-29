@@ -142,7 +142,7 @@ function authRequired() {
 }
 
 /** One RPC over HTTP, mirroring Wails Call.ByName semantics. */
-export async function httpCall<T>(name: string, args: unknown[]): Promise<T> {
+export async function httpCall<T>(name: string, args: unknown[], signal?: AbortSignal): Promise<T> {
   const res = await fetch('/api/call', {
     method: 'POST',
     headers: {
@@ -150,6 +150,7 @@ export async function httpCall<T>(name: string, args: unknown[]): Promise<T> {
       Authorization: `Bearer ${getToken()}`,
     },
     body: JSON.stringify({ name, args }),
+    signal,
   })
   if (res.status === 401) {
     authRequired()

@@ -1,0 +1,153 @@
+.dl-form, .dl-card {
+  container: delivery / inline-size;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.dl-form { padding: 16px 22px; }
+.dl-form fieldset { border: 0; min-width: 0; padding: 0; margin: 0; }
+.dl-form :is(input, select, textarea), .dl-card, .dl-bound { user-select: text; }
+.dl-line, .dl-form h3, .dl-ref, .dl-rules label, .dl-details summary {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+}
+.dl-line { flex-wrap: wrap; }
+.dl-fill { flex: 1; min-width: 0; }
+.dl-end { justify-content: flex-end; }
+.dl-symbol, .dl-placeholder {
+  display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px;
+  background: var(--am-tint); color: var(--am-accent); flex: none;
+}
+.dl-placeholder { width: 30px; height: 30px; border-radius: 50%; background: var(--am-field); color: var(--am-muted); }
+.dl-ref {
+  gap: 4px; padding: 2px 6px; border-radius: 5px; background: var(--am-field);
+  color: var(--am-muted); font-size: 12px;
+}
+.dl-form h3, .dl-bound strong, .dl-card strong { font-size: 14px; font-weight: 600; }
+.dl-form h3 svg { color: var(--am-accent); }
+.dl-form label:not(.dl-rules label), .dl-controls label {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; font-weight: 550;
+}
+.dl-form :is(input:not([type=checkbox]), select, textarea), .dl-controls textarea {
+  min-height: var(--am-hit); width: 100%; min-width: 0; padding: 7px 9px;
+  border: 1px solid var(--am-line); background: var(--am-bg); color: var(--am-fg);
+  border-radius: 8px; font-weight: 400;
+}
+.dl-form textarea, .dl-controls textarea { resize: vertical; display: block; }
+.dl-form .dl-paths { font-family: ui-monospace, monospace; }
+.dl-form small, .dl-card small { display: block; font-weight: 400; }
+.dl-form .dl-warning { color: var(--am-warn); }
+.dl-form .dl-bound {
+  border: 1px solid var(--am-line); padding: 10px 12px;
+  border-radius: 11px; background: var(--am-bg); gap: 10px;
+}
+.dl-bound .dl-symbol { width: 40px; height: 40px; background: var(--am-surface); border: 1px solid var(--am-line); }
+.dl-bound .dl-forget:hover { color: var(--am-danger); }
+.dl-settings { display: grid; gap: 9px; padding-bottom: 14px; border-bottom: 1px solid var(--am-line); }
+.dl-fields { display: grid; grid-template-columns: 1fr 2fr 1fr; gap: 10px; }
+.dl-columns { display: grid; grid-template-columns: 1fr 1fr; padding-block: 18px; }
+.dl-scope, .dl-team { min-width: 0; }
+.dl-scope { padding-right: 20px; }
+.dl-scope label + label { margin-top: 15px; }
+.dl-scope small { margin: 5px 0 0 auto; }
+.dl-scope label small { margin-top: 0; }
+.dl-team { padding-left: 20px; border-left: 1px solid var(--am-line); }
+.dl-team > .dl-line { margin-block: -6px 1px; }
+.dl-pick { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; margin-top: 12px; }
+.dl-pick label, .dl-pick .dl-line select { min-width: 0; flex: 1; }
+.dl-pick .dl-line { flex-wrap: nowrap; }
+.dl-pick .rw-icon { margin-bottom: 1px; }
+.dl-member { position: relative; display: flex; flex: none; }
+.dl-provider-badge {
+  position: absolute; right: -4px; bottom: -3px; display: grid; place-items: center;
+  width: 17px; height: 17px; border-radius: 50%; background: var(--am-surface);
+}
+.dl-team .dl-model { flex: 1 0 calc(100% - 38px); margin-left: 38px; }
+.dl-team .dl-add, .dl-pick + small { margin-top: 8px; }
+.dl-rules { padding-top: 14px; border-top: 1px solid var(--am-line); }
+.dl-rules > .dl-line { margin: 8px 0; gap: 3px 18px; }
+.dl-rules label { cursor: pointer; min-height: var(--am-hit); }
+.dl-rules input { accent-color: var(--am-primary); }
+.dl-form .dl-rules select { width: auto; }
+.dl-buttons [role=alert] .rw-link { margin-left: 5px; }
+
+.dl-event .dl-symbol { border-radius: 50%; }
+.dl-event .rw-sender code { color: var(--am-muted); font-size: 11px; user-select: text; }
+.dl-event:is([data-kind=approve],[data-kind=accepted]) .rw-sender small { color: var(--am-ok); }
+.dl-event[data-kind=changes] .rw-sender small { color: var(--am-warn); }
+.dl-event[data-kind=error] .rw-sender small { color: var(--am-danger); }
+:is(.rw-hub,.dl-report) .dl-card[data-status] {
+  flex: none; width: min(480px, 100%); min-width: 0; color: var(--am-fg);
+  background: var(--am-surface); border-radius: 12px; border: 1px solid var(--am-line); overflow: hidden;
+}
+.dl-event .rw-message-content:has(.dl-card) { width: min(100%, 580px); }
+.dl-event .dl-card { margin-top: 9px; }
+.dl-top { padding: 10px 13px; background: var(--am-tint); }
+.dl-card[data-status=failed] .dl-top { background: color-mix(in srgb, var(--am-danger) 7%, var(--am-surface)); }
+.dl-card[data-status=accepted] .dl-top { background: color-mix(in srgb, var(--am-ok) 8%, var(--am-surface)); }
+.dl-status { font-size: 12px; font-weight: 570; }
+.dl-summary { padding: 12px 13px; }
+.dl-summary > .dl-line { gap: 6px; }
+.dl-card .dl-pr { min-height: 24px; margin-left: auto; }
+.dl-steps { display: flex; list-style: none; gap: 4px; margin: 13px 0 10px; padding: 0; }
+.dl-steps li {
+  flex: 1; min-width: 0; color: var(--am-muted); font-size: 12px; line-height: 1.35;
+  text-align: center; border-top: 4px solid var(--am-line); padding-top: 5px;
+}
+.dl-steps [data-step=done] { border-color: var(--am-ok); }
+.dl-steps [aria-current] { color: var(--am-accent); font-weight: 600; border-color: currentColor; }
+.dl-steps [data-step=failed] { color: var(--am-danger); }
+.dl-steps [data-step=cancelled] { color: var(--am-muted); }
+.dl-details { margin-top: 7px; }
+.dl-details summary { color: var(--am-accent); min-height: 27px; cursor: pointer; }
+.dl-details summary::before {
+  content: ''; width: 6px; height: 6px; border-bottom: 1.5px solid; border-right: 1.5px solid;
+  transform: rotate(-45deg); flex: none;
+}
+.dl-details[open] summary::before { transform: rotate(45deg); }
+.dl-details code { display: block; font-size: 12px; color: var(--am-muted); }
+.dl-details summary code { margin-left: auto; }
+.dl-controls { padding: 9px 13px; border-top: 1px solid var(--am-line); }
+.dl-controls label { margin-bottom: 8px; }
+.dl-controls .dl-line { justify-content: flex-end; }
+.dl-controls .dl-cancel { color: var(--am-muted); margin-right: auto; }
+.dl-controls .dl-cancel:hover { color: var(--am-danger); }
+.dl-controls [role=alert] { margin: 6px 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .dl-spin { animation: dl-turn .85s linear infinite; }
+  @keyframes dl-turn { to { transform: rotate(1turn); } }
+  .dl-steps li { transition: border-color 180ms ease; }
+}
+@container delivery (max-width: 540px) {
+  .dl-fields, .dl-columns { grid-template-columns: minmax(0, 1fr); }
+  .dl-columns { gap: 18px; }
+  .dl-scope { padding-right: 0; }
+  .dl-team { padding: 14px 0 0; border: 0; border-top: 1px solid var(--am-line); }
+  .dl-rules > .dl-line { display: grid; justify-items: start; }
+  .dl-settings .dl-save { flex: 1; }
+}
+@container delivery (max-width: 355px) {
+  .dl-form .dl-bound { gap: 6px; }
+  .dl-bound .dl-symbol { width: 30px; height: 30px; border-radius: 8px; }
+  .dl-summary, .dl-top, .dl-controls { padding: 9px 10px; }
+  .dl-steps { gap: 3px; }
+  .dl-steps li { font-size: 11px; }
+  .dl-controls .rw-btn { padding: 0 7px; }
+  .dl-controls .dl-line { gap: 6px; }
+}
+@media (max-width: 700px) {
+  .dl-form { padding: 13px; }
+  .dl-details summary { min-height: var(--am-hit); }
+}
+
+.dl-report { width: min(100%, 760px); margin: auto; color: var(--am-fg); overflow-wrap: anywhere; }
+.dt-team .dl-report { padding: 18px var(--d-pad); }
+.dl-report-goal { margin: 6px 0 14px; white-space: pre-wrap; user-select: text; }
+.dl-report .dl-card[data-status] { width: 100%; margin-bottom: 18px; }
+.dl-report .dl-event { align-items: flex-start; margin-block: 15px; gap: 10px; }
+.dl-report .rw-sender { font-size: 12px; }
+.dl-report :is(time,small) { color: var(--am-muted); font-size: 12px; }
+.dl-report [role=alert], .dl-report [data-status=failed] .dl-status { color: var(--am-danger); }
+.dl-report [data-status=accepted] .dl-status { color: var(--am-ok); }
+.dl-report :is([data-status=running],[data-status=review]) .dl-status { color: var(--am-accent); }
+.dl-report :enabled { cursor: pointer; }
+.dl-report :disabled { opacity: .55; }

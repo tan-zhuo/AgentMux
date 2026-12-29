@@ -1,0 +1,23 @@
+.am-brand {
+  display: inline-block;
+  flex: none;
+  object-fit: contain;
+  vertical-align: middle;
+  user-select: none;
+}
+:root[data-mode=dark] img.am-brand[data-mono] { filter: invert(1); }
+.am-brand-select {
+  display: block;
+  position: relative;
+  min-width: 0;
+}
+.am-brand-select > .am-brand {
+  position: absolute;
+  inset-inline-start: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  z-index: 1;
+}
+.am-brand-select > select { text-overflow: ellipsis; }
+.am-brand-select:has(> select:disabled) > .am-brand { opacity: .55; }

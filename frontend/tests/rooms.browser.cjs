@@ -45,7 +45,7 @@ withCore(async ({ browser, home, rpc, origin, token }) => {
     const errors = [], calls = []
     page.on('pageerror', err => errors.push(err.message))
     page.on('request', req => { if (req.url().endsWith('/api/call')) calls.push(req.postDataJSON()) })
-    const launches = () => calls.filter(c => c.name.endsWith('TeamStart'))
+    const launches = () => calls.filter(c => /\.(TeamStart|TeamSubmit)$/.test(c.name))
     const $ = s => page.locator(s)
     const note = $('.rw-box textarea')
     const send = $('.rw-compose-bar .rw-primary')
@@ -70,6 +70,26 @@ withCore(async ({ browser, home, rpc, origin, token }) => {
         await $('.rw-post').waitFor()
         assert.equal((await rpc('OrchService.TeamRuns') || []).length, 0)
       }
+      // The explicit @ picker filters independently of the message draft.
+      // Selecting a member must not send or dispatch anything.
+      const draft = '明天联调前先核对库存'
+      const sends = () => calls.filter(c => /\.(RoomChat|RoomPost|TeamStart|TeamSubmit)$/.test(c.name))
+      const before = sends().length
+      await note.fill(draft)
+      await $('.rw-compose-bar .rw-mention-toggle').click()
+      const search = $('.rw-picker [role=combobox]')
+      await search.fill('产品研发')
+      const options = $('.rw-picker [role=option]')
+      assert.equal(await options.count(), 2)
+      const second = await options.nth(1).locator('strong').innerText()
+      await search.press('ArrowDown')
+      await search.press('Enter')
+      const picked = $('.rw-picks button').first()
+      await picked.waitFor()
+      assert.ok((await picked.innerText()).includes('@' + second))
+      assert.equal(await note.inputValue(), draft)
+      assert.equal(sends().length, before)
+      await picked.click()
       await note.fill('@')
       await $('.rw-option').nth(2).waitFor()
       await shot('all')
@@ -86,7 +106,7 @@ withCore(async ({ browser, home, rpc, origin, token }) => {
         await $('.rd-footer button').last().click()
         await $('.rw-name h1').filter({ hasText: name }).waitFor()
       }
-      await $('.rw-compose-bar .rw-link').first().click()
+      await $('.rw-compose-bar .rw-lead').first().click()
       await $('.rw-picks button').filter({ hasText: '小禾' }).waitFor()
       await $('.rw-picks button').last().click()
       assert.equal(await $('.rw-picks button').count(), 3)

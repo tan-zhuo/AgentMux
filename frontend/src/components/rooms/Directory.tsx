@@ -230,7 +230,7 @@ function DirectoryEditor({ view, id, directory, tasks, save, close, back, librar
     if (busy || conflict) return
     setBusy(true)
     try { await save(next, roomId) }
-    catch (e) { setFailure(errText(e)) }
+    catch (e) { setFailure(errText(e).includes('knowledge: department_in_use') ? t('room.deptFiles') : errText(e)) }
     finally { setBusy(false) }
   }
   function submit() {
@@ -239,7 +239,9 @@ function DirectoryEditor({ view, id, directory, tasks, save, close, back, librar
       const next = { ...profile, title: profile.title.trim(), duty: profile.duty.trim(), nickname }
       void persist({ ...base, profiles: [...base.profiles.filter(p => p.agentId !== id), next] })
     } else if (name && editGroup) {
-      const next = { id: targetId, name, topic: topic.trim(), leaderId: lead, memberIds: ids }
+      const roles = group?.roles && Object.fromEntries(Object.entries(group.roles)
+        .map(([role, assigned]) => [role, assigned.filter(key => ids.includes(key))]))
+      const next = { ...group, roles, id: targetId, name, topic: topic.trim(), leaderId: lead, memberIds: ids }
       const groups = group ? base.groups.map(g => g.id === id ? next : g) : [...base.groups, next]
       void persist({ ...base, groups }, targetId)
     } else if (name && view === 'department') {

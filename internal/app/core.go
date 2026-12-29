@@ -12,11 +12,13 @@ import (
 	"sync"
 	"time"
 
+	"agentmux/internal/backup"
 	"agentmux/internal/llm"
 	"agentmux/internal/localx"
 	"agentmux/internal/memory"
 	"agentmux/internal/natmux"
 	"agentmux/internal/orch"
+	"agentmux/internal/profilelock"
 	"agentmux/internal/sftpx"
 	"agentmux/internal/skill"
 	"agentmux/internal/sshx"
@@ -63,8 +65,12 @@ type Core struct {
 	launchMu sync.Mutex
 	// Serialize name/profile changes. Start and terminal attachment take
 	// shared access so the last session check cannot race an archive.
-	staffMu sync.RWMutex
-	teams   teamControl
+	staffMu    sync.RWMutex
+	setups     setupWorkers
+	pluginBusy sync.Map   // one outbound operation or configuration change per room
+	bossBusy   sync.Map   // at most one text turn per group; grants can still be revoked
+	cloudAuth  sync.Mutex // prevent local provider switching during an approved operation
+	teams      teamControl
 
 	remoteMuxMu sync.Mutex
 	remoteMux   map[string]*natmux.Client
@@ -83,18 +89,34 @@ type Core struct {
 	emitMu sync.RWMutex
 	emitFn func(name string, data any)
 
+	profile  *os.File
+	backups  *backup.Manager
 	stopOnce sync.Once
 	stopCh   chan struct{}
 }
 
 // NewCore opens the database and builds the connection machinery.
 func NewCore() (*Core, error) {
+	dir, err := store.AppDir()
+	if err != nil {
+		return nil, err
+	}
+	lock, err := profilelock.Acquire(dir)
+	if err != nil {
+		return nil, err
+	}
+	started := false
+	defer func() {
+		if !started {
+			_ = lock.Close()
+		}
+	}()
 	st, err := store.Open()
 	if err != nil {
 		return nil, err
 	}
 
-	c := &Core{Store: st, stopCh: make(chan struct{})}
+	c := &Core{Store: st, profile: lock, stopCh: make(chan struct{})}
 	c.Pool = sshx.NewPool(c, idleTTL, func(s sshx.ConnState) {
 		c.Emit("server:state", s)
 	})
@@ -134,11 +156,16 @@ func NewCore() (*Core, error) {
 	// A run only exists inside a running process, so anything the database
 	// still calls "running" died with the last one.
 	_ = st.RecoverRunningRuns()
-	if err := st.InterruptTeams(); err != nil {
+	if err := recoverInterruptedTeams(st); err != nil {
 		_ = st.Close()
 		return nil, err
 	}
 
+	// A restored backup must never launch a previously approved job.
+	if err := NewOrchService(c).holdQueue("restart"); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
 	registry, err := c.buildRegistry()
 	if err != nil {
 		_ = st.Close()
@@ -150,6 +177,12 @@ func NewCore() (*Core, error) {
 		Model: func() string { return c.ChatModel() },
 		Emit:  c.Emit,
 	})
+	c.backups = backup.New(st, func() { c.Emit("backup:changed", "") })
+	c.backups.Start()
+	started = true
+	c.teams.wake = make(chan struct{}, 1)
+	c.teams.queueDone = make(chan struct{})
+	go NewOrchService(c).runIntakeQueue()
 	c.startPatrol()
 	return c, nil
 }
@@ -439,11 +472,21 @@ func (c *Core) Emit(name string, data any) {
 func (c *Core) Shutdown() {
 	c.stopOnce.Do(func() {
 		close(c.stopCh)
+		c.setups.shutdown()
 		c.teams.shutdown()
+		if c.teams.queueDone != nil {
+			<-c.teams.queueDone
+		}
+		if c.backups != nil {
+			c.backups.Close()
+		}
 		c.Shells.CloseAll()
 		c.Files.Close()
 		c.Pool.Stop()
 		_ = c.Store.Close()
+		if c.profile != nil {
+			_ = c.profile.Close()
+		}
 	})
 }
 

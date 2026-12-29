@@ -19,6 +19,9 @@ import { anchorBelow, openContextMenu, separator, type MenuItem } from '../../st
 import { useDialogs } from '../../store/useDialogs'
 import { useT } from '../../store/useI18n'
 import { hostTool, openTools, useDesktopNav } from './navigation'
+import { FleetMeters, FleetToolbar } from '../Fleet'
+import { useFleet } from '../useFleet'
+import type { Reading } from '../../lib/fleet'
 import './hosts.css'
 
 function address(server: Server, t: TFunc) {
@@ -36,7 +39,8 @@ type HostsProps = {
   onFilter: (hostId: string, workspace?: Workspace, agentId?: string) => void
 }
 
-function HostRow({ server, count, connected, selected, choose }: {
+function HostRow({ server, count, connected, selected, choose, reading }: {
+  reading?: Reading
   choose: () => void
   selected: boolean
   server: Server
@@ -179,11 +183,12 @@ function HostRow({ server, count, connected, selected, choose }: {
           <Ellipsis size={18} />
         </button>
       </div>
+      {reading && <FleetMeters server={server} reading={reading} onOpen={()=>hostTool(id,'metrics')}/>}
     </li>
   )
 }
 
-function HostDetail({ server, tasks, onFilter, back }: Pick<HostsProps, 'tasks' | 'onFilter'> & { server: Server; back: () => void }) {
+function HostDetail({ server, tasks, onFilter, back, inspectRuntime }: Pick<HostsProps, 'tasks' | 'onFilter'> & { server: Server; back: () => void; inspectRuntime:boolean }) {
   const t = useT()
   const { id, name, kind } = server
   const snapshot = useAppStore(s => s.snapshot)
@@ -224,7 +229,9 @@ function HostDetail({ server, tasks, onFilter, back }: Pick<HostsProps, 'tasks' 
           <button className="d-btn" onClick={() => onFilter(id)}>{t('hosts.viewTasks')} · {tasks.length}</button>
           <button className="d-btn" onClick={() => hostTool(id, 'metrics')}><Activity size={15} />{t('tools.metrics')}</button>
         </div>
-        {connected && <HostRuntime serverId={id} />}
+        {/* Sorting may change the suggested selection. A tmux probe is an
+            active SSH operation, so wait for an explicit host selection. */}
+        {connected && (isLocalKind(kind) || inspectRuntime) && <HostRuntime serverId={id} />}
         <div className="am-task-links mt-2">
           <button onClick={() => hostTool(id, 'tmux')}>{t('tools.tmux')}</button>
           <button onClick={() => hostTool(id, 'toolkit')}>{t('tools.toolkit')}</button>
@@ -265,6 +272,8 @@ export function Hosts({ onFilter, active, tasks }: HostsProps) {
   const open = useDialogs(s => s.open)
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
+  const fleet = useFleet(active && !loading && !loadError && (filter==='all' || filter==='online'))
+  const { setFilter:setFleetFilter } = fleet
   const [picked, pick] = useState('')
   const narrow = useViewport(w => w < 930)
   const requested = useDesktopNav(s => s.hostId)
@@ -286,10 +295,11 @@ export function Hosts({ onFilter, active, tasks }: HostsProps) {
     if (requested && active) {
       setSearch('')
       setFilter('all')
+      setFleetFilter('all')
       choose(requested)
       useDesktopNav.setState({ hostId: '' })
     }
-  }, [requested, active])
+  }, [requested, active, setFleetFilter])
 
   const query = search.trim().toLowerCase()
   const matches = snapshot.servers.filter(s => !query || [s.name, address(s,t), s.host, s.username, ...(s.tags ?? [])]
@@ -300,6 +310,7 @@ export function Hosts({ onFilter, active, tasks }: HostsProps) {
     { id: 'desktop', title: t('server.kind.desktop'), rows: matches.filter(s => isDesktopKind(s.kind)) },
   ]
   const visible = groups.filter(g => filter === 'all' || filter === g.id)
+    .map(g => ({...g,rows:fleet.rows(g.rows)}))
   const rows = visible.flatMap(g => g.rows)
   const current = rows.find(s => s.id === picked) ?? (narrow ? undefined : rows[0])
   useEffect(() => {
@@ -311,7 +322,7 @@ export function Hosts({ onFilter, active, tasks }: HostsProps) {
       <header className="d-header">
         <h1>{t('hosts.title')}</h1>
         <button className="d-btn d-primary" disabled={!!loadError || loading} onClick={() => open({ kind: 'server',
-          onSaved: s => { setSearch(''); setFilter('all'); choose(s.id) } })}>
+          onSaved: s => { setSearch(''); setFilter('all'); setFleetFilter('all'); choose(s.id) } })}>
           <Plus size={17} />{t('server.addHost')}
         </button>
       </header>
@@ -319,7 +330,7 @@ export function Hosts({ onFilter, active, tasks }: HostsProps) {
         <div className="d-list" hidden={!!current && narrow}>
           <div className="d-tabs">
             {[{ id: 'all', title: t('overview.all'), rows: matches }, ...groups].map(g =>
-              <button key={g.id} aria-pressed={filter === g.id} onClick={() => { setFilter(g.id); pick('') }}>
+              <button key={g.id} aria-pressed={filter === g.id} onClick={() => { setFilter(g.id); setFleetFilter('all'); pick('') }}>
                 {g.title}<b>{g.rows.length}</b>
               </button>)}
           </div>
@@ -330,20 +341,21 @@ export function Hosts({ onFilter, active, tasks }: HostsProps) {
                 onChange={e => { setSearch(e.target.value); pick('') }} />
             </label>
           </div>
+          {(filter==='all' || filter==='online') && <FleetToolbar fleet={fleet} hosts={matches}/>}
           <div className="d-scroll">
             {visible.map(({ id, title, rows }) => rows.length > 0 && <section className="d-group" key={id}>
               <h2>{title} <small>{rows.length}</small></h2>
               <ul>{rows.map(server => <HostRow key={server.id} server={server} selected={server.id === current?.id}
-                count={byHost.get(server.id)?.length ?? 0} connected={!!connections[server.id]?.connected} choose={() => choose(server.id)} />)}</ul>
+                reading={fleet.items.get(server.id)} count={byHost.get(server.id)?.length ?? 0} connected={!!connections[server.id]?.connected} choose={() => choose(server.id)} />)}</ul>
             </section>)}
             {loadError ? <LoadFailure error={loadError} /> : !rows.length && <div className="d-host-empty">
               <ServerIcon size={32} />
-              <p>{loading ? t('common.loading') : query || filter !== 'all' ? t('hosts.noResults') : t('hosts.empty')}</p>
-              {(query || filter !== 'all') && <button className="d-btn" onClick={() => { setSearch(''); setFilter('all') }}>{t('overview.clear')}</button>}
+              <p>{loading ? t('common.loading') : query || filter !== 'all' || fleet.filter !== 'all' ? t('hosts.noResults') : t('hosts.empty')}</p>
+              {(query || filter !== 'all' || fleet.filter !== 'all') && <button className="d-btn" onClick={() => { setSearch(''); setFilter('all'); setFleetFilter('all') }}>{t('overview.clear')}</button>}
             </div>}
           </div>
         </div>
-        {active && current && <HostDetail key={current.id} server={current} onFilter={onFilter}
+        {active && current && <HostDetail key={current.id} server={current} inspectRuntime={picked===current.id} onFilter={onFilter}
           tasks={byHost.get(current.id) ?? []} back={() => pick('')} />}
       </div>
     </div>

@@ -14,6 +14,7 @@ import {
   type Assignment, type AssignmentDrafts, type TaskStatus, type TeamInfo, type TeamRequest,
   type TeamRun, type TeamStatus,
 } from '../lib/team'
+import { DeliveryReport } from './rooms/Delivery'
 import { handoffText } from './rooms/handoffText'
 import { useFmt, useI18n, useT } from '../store/useI18n'
 import { Button, textareaClass } from './ui'
@@ -111,7 +112,7 @@ function TaskReport({ run, index, act, busy }: { run: TeamRun; index: number; ac
   const t = useT()
   const fmt = useFmt()
   const task = run.tasks[index]
-  const canRetry = ['review', 'failed', 'cancelled'].includes(run.status) && task.status !== 'blocked'
+  const canRetry = !run.intake?.cancelledAtMs && ['review', 'failed', 'cancelled'].includes(run.status) && task.status !== 'blocked'
   const Permission = task.readOnly ? LockKeyhole : Pencil
   return (
     <div className="tm-report">
@@ -480,7 +481,10 @@ export function TeamCenter({ tasks, linked, projectId, agentId, onProject, activ
   const enable = () => void toggle(true)
   const retryLoad = () => { setError(''); setReload(n => n + 1) }
 
-  const assignments = run ? assignmentsFor(run, drafts) : []
+  // Remote actions can finish after the user has selected another history entry.
+  const receiveDelivery = (next: TeamRun) => change(s => s.run?.id === next.id && s.run.revision < next.revision
+    ? { ...s, run: next } : s)
+  const assignments = run && !run.delivery ? assignmentsFor(run, drafts) : []
   const setAssignments = (next: Assignment[]) => {
     if (run?.status !== 'draft') return
     setDrafts(prev => new Map(prev).set(run.id, { revision: run.revision, assignments: next }))
@@ -489,7 +493,7 @@ export function TeamCenter({ tasks, linked, projectId, agentId, onProject, activ
   if (phone) return (
     <PhoneTeam key={entry} active={active} power={power} retryLoad={retryLoad}
       hasSetup={!!selection?.request} fromAgent={!!agentId} missingEntry={missingEntry} choices={choices} request={request} update={setRequest}
-      history={history} run={run} assignments={assignments} setAssignments={setAssignments} act={act} enabled={enabled} enable={enable} busy={busy}
+      history={history} run={run} receiveDelivery={receiveDelivery} assignments={assignments} setAssignments={setAssignments} act={act} enabled={enabled} enable={enable} busy={busy}
       error={error} dismiss={() => setError('')} create={create} createLabel={createLabel}
       reset={(mode) => {
         if (!mode) change(s => ({ request: s.request }))
@@ -509,7 +513,7 @@ export function TeamCenter({ tasks, linked, projectId, agentId, onProject, activ
     <div className="dt-team">
       <header className="d-header">
         <h1>{t('team.title')}</h1>
-        {power}
+        {!run?.delivery && power}
         <label className="d-btn dt-picker dt-history">
           <History size={16} /><span>{t('team.history')}</span>
           <select aria-label={t('team.history')} value="" disabled={busy}
@@ -531,7 +535,9 @@ export function TeamCenter({ tasks, linked, projectId, agentId, onProject, activ
         {!config && <button className="d-btn" onClick={retryLoad}>{t('common.retry')}</button>}
         <button className="d-icon" aria-label={t('common.close')} onClick={() => setError('')}><X size={16} /></button>
       </div>}
-      {run ? <Detail key={run.id} run={run} act={act} busy={busy} enabled={!!enabled} enable={enable}
+      {run?.delivery ? <div ref={scroll} className="dt-scroll">
+        <DeliveryReport key={run.id} run={run} receive={receiveDelivery}/>
+      </div> : run ? <Detail key={run.id} run={run} act={act} busy={busy} enabled={!!enabled} enable={enable}
         assignments={assignments} setAssignments={setAssignments}
         copy={() => reset(reuseTeam(run))} scroll={scroll} /> : <>
         <div ref={scroll} className="dt-scroll" key={entry}>

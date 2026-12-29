@@ -66,7 +66,7 @@ type Hardware struct {
 // that may be missing or unreadable (dmidecode without root, no lscpu on a
 // minimal box, no GPU at all) degrades to an empty section rather than an
 // error, and the parser treats every section as optional.
-const hwScript = `
+const hwScript = commandPath + `
 echo "#sys"; cat /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name 2>/dev/null
 echo "#lscpu"; lscpu 2>/dev/null
 echo "#cpuinfo"; grep -E '^(model name|physical id|cpu cores|processor|Hardware|Model)' /proc/cpuinfo 2>/dev/null

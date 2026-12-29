@@ -1,10 +1,33 @@
+import type { Delivery } from './delivery'
 import type { Task } from './overview'
 import type { TFunc } from './i18n'
 
 export type TeamMode = 'parallel' | 'pipeline' | 'review'
-export type TeamStatus = 'draft' | 'running' | 'review' | 'accepted' | 'failed' | 'cancelled'
+export type IntakeRoute = 'queue' | 'todo' | 'pm'
+export interface TeamIntake {
+  route: IntakeRoute
+  waited?: boolean
+  atMs: number
+  pmId?: string
+  pmName?: string
+  pmSkill?: string
+  pmHost?: string
+  pmPath?: string
+  pmCli?: string
+  advice?: string
+  adviceAtMs?: number
+  scheduledAtMs?: number
+  dueAtMs?: number
+  problem?: 'restart' | 'disabled' | 'changed'
+  problemAtMs?: number
+  cancelledAtMs?: number
+}
+export type TeamStatus = 'todo' | 'queued' | 'scheduling' | 'scheduled' | 'draft' | 'running' | 'review' | 'accepted' | 'failed' | 'cancelled'
 export type TaskStatus = 'pending' | 'running' | 'done' | 'failed' | 'blocked' | 'cancelled'
 export interface TeamMember {
+  skillStamp?: string
+  files?: Record<string, number>
+  lookup?: boolean
   projectDocs?: Record<string, number>
   agentId: string
   role: string
@@ -70,6 +93,7 @@ export interface RoomChatRequest {
 
 export interface Clarification { step: number; question: string; answer: string; questionAtMs?: number; answerAtMs?: number }
 export interface Attempt {
+  sources?: {id: string; version: number; number: number}[]
   dialogue?: HandoffTurn[]
   exchange?: Clarification
   exchanges?: Clarification[]
@@ -108,6 +132,8 @@ export interface TeamInfo {
 }
 
 export interface TeamRun extends TeamInfo {
+  delivery?: Delivery
+  intake?: TeamIntake
   workflow?: WorkflowSpec
   replyTo?: RoomReplyRef & { author: string; text: string }
   mode: TeamMode
@@ -117,11 +143,21 @@ export interface TeamRun extends TeamInfo {
   tasks: TeamTask[]
 }
 
+export function awaitingWork(run: TeamRun) {
+  return !!run.intake && ['queued', 'todo', 'scheduling', 'scheduled'].includes(run.status)
+}
+
 export function attemptExchanges(attempt: Attempt) {
   return attempt.exchanges?.length ? attempt.exchanges : attempt.exchange ? [attempt.exchange] : []
 }
 
 export function workflowFailure(reason: string, t: TFunc) {
+  if (reason.includes('room: project_mismatch')) return t('room.projectMismatch')
+  if (reason === 'team: interrupted') return t('team.interrupted')
+  if (reason === 'team: not_started') return t('team.notStarted')
+  if (reason === 'knowledge: invalid_query') return t('room.badQuery')
+  if (reason === 'knowledge: context_full') return t('room.noSpace')
+  if (reason?.includes('knowledge: changed')) return t('room.filesChanged')
   if (reason === 'workflow return limit reached for this connection') return t('room.wReturnLimit')
   const handoff = reason?.match(/^handoff failed: (#\d+ → #\d+): (.+)$/)
   if (handoff) {
@@ -153,6 +189,7 @@ export function executingAgent(run: TeamRun, task: TeamTask) {
 }
 
 export function eligible(task: Task) {
+  if ('roomProject' in task && task.roomProject && task.roomProject !== task.project.id) return false
   const dir = task.workspace.remotePath.replace(/\/+$/, '')
   return ['local', 'ssh'].includes(task.host.kind)
     && ['claude', 'gemini', 'codex'].includes(task.agent.command.trim())

@@ -223,7 +223,7 @@
 .fv-choices code { color: var(--am-muted); font-size: var(--fv-small); max-width: 43%; }
 .fv-choices button[data-selected=true] { background: var(--am-tint); border-color: var(--am-accent); }
 .fv-choices .d-mark { width: 26px; height: 26px; display: grid; place-items: center; color: var(--am-accent); }
-.fv-choices .d-mark svg { width: 20px; height: 20px; }
+.fv-choices .d-mark .am-brand { width: 20px; height: 20px; }
 .fv-choices .d-mark[data-cli=claude] { color: var(--am-warn); }
 .fv-launch .fv-custom { margin-block: 8px; }
 .fv-results { margin-top: 12px; }

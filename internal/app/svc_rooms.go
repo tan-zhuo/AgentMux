@@ -17,16 +17,18 @@ import (
 // An agent without a profile keeps its existing identity. The built-in "all"
 // room follows the agent list, so adding a host never requires a roster edit.
 type RoomDirectory struct {
-	Revision    int              `json:"revision"`
-	Profiles    []RoomProfile    `json:"profiles"`
-	Groups      []RoomGroup      `json:"groups"`
-	Departments []RoomDepartment `json:"departments"`
-	Knowledge   []RoomKnowledge  `json:"knowledge,omitempty"`
+	Files       []store.KnowledgeFile `json:"files,omitempty"` // computed, never accepted from clients
+	Revision    int                   `json:"revision"`
+	Profiles    []RoomProfile         `json:"profiles"`
+	Groups      []RoomGroup           `json:"groups"`
+	Departments []RoomDepartment      `json:"departments"`
+	Knowledge   []RoomKnowledge       `json:"knowledge,omitempty"`
 	// An empty array advertises project scope support even in a fresh directory.
 	ProjectKnowledge []RoomProjectDocument `json:"projectKnowledge"`
 }
 
 type RoomProfile struct {
+	BossID       string   `json:"bossId,omitempty"` // server-owned chat employee binding
 	AgentID      string   `json:"agentId"`
 	Nickname     string   `json:"nickname"`
 	Avatar       string   `json:"avatar"`
@@ -39,11 +41,15 @@ type RoomProfile struct {
 }
 
 type RoomGroup struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Topic     string   `json:"topic"`
-	LeaderID  string   `json:"leaderId"`
-	MemberIDs []string `json:"memberIds"`
+	ID           string              `json:"id"`
+	Name         string              `json:"name"`
+	Topic        string              `json:"topic"`
+	LeaderID     string              `json:"leaderId"`
+	MemberIDs    []string            `json:"memberIds"`
+	ProjectID    string              `json:"projectId,omitempty"`
+	Roles        map[string][]string `json:"roles,omitempty"`
+	RoleSkills   map[string]string   `json:"roleSkills,omitempty"`
+	clearProject bool
 }
 
 type RoomDepartment struct {
@@ -95,10 +101,13 @@ func (o *OrchService) readRoomDirectory() (RoomDirectory, error) {
 
 func (o *OrchService) RoomDirectory() (RoomDirectory, error) {
 	d, err := o.readRoomDirectory()
-	if err != nil || d.Revision == 0 {
-		return d, err
+	if err == nil && d.Revision != 0 {
+		d, err = o.validateRoomDirectory(d, d)
 	}
-	return o.validateRoomDirectory(d, d)
+	if err != nil {
+		return RoomDirectory{}, err
+	}
+	return o.withKnowledgeFiles(d)
 }
 
 func (o *OrchService) SaveRoomDirectory(d RoomDirectory) (RoomDirectory, error) {
@@ -118,6 +127,10 @@ func (o *OrchService) SaveRoomDirectory(d RoomDirectory) (RoomDirectory, error) 
 	}
 	if d.ProjectKnowledge == nil {
 		d.ProjectKnowledge = previous.ProjectKnowledge
+	}
+	d.Files = nil
+	if err := o.guardDepartmentFiles(previous, d); err != nil {
+		return RoomDirectory{}, err
 	}
 	d, err = o.validateRoomDirectory(d, previous)
 	if err != nil {
@@ -152,7 +165,7 @@ func (o *OrchService) SaveRoomDirectory(d RoomDirectory) (RoomDirectory, error) 
 		return RoomDirectory{}, err
 	}
 	o.core.Emit("rooms:changed", "")
-	return d, nil
+	return o.withKnowledgeFiles(d)
 }
 
 func roomText(s string, limit int, multiline bool) bool {
@@ -211,7 +224,11 @@ func (o *OrchService) validateRoomDirectory(d, previous RoomDirectory) (RoomDire
 	if err != nil {
 		return RoomDirectory{}, err
 	}
-	d.Groups, err = validateRoomGroups(append([]RoomGroup{}, d.Groups...), previous.Groups, exists)
+	scope, err := o.roomRoleScope(agents, d.Groups, previous.Groups)
+	if err != nil {
+		return RoomDirectory{}, err
+	}
+	d.Groups, err = validateRoomGroups(append([]RoomGroup{}, d.Groups...), previous.Groups, exists, scope)
 	if err != nil {
 		return RoomDirectory{}, err
 	}
@@ -253,6 +270,7 @@ func (o *OrchService) validateRoomProfiles(items, previous []RoomProfile, exists
 	profiles := make([]RoomProfile, 0, len(items))
 	for _, p := range items {
 		prior, known := old[p.AgentID]
+		p.BossID = prior.BossID
 		if !exists[p.AgentID] {
 			if known {
 				continue
@@ -296,13 +314,20 @@ func (o *OrchService) validateRoomProfiles(items, previous []RoomProfile, exists
 		profiles = append(profiles, p)
 		managers[p.AgentID], names[key] = p.ManagerID, true
 	}
+	// Clearing all editable fields or using an older client must not
+	// make an existing employee appear eligible for conversion again.
+	for _, p := range previous {
+		if _, present := managers[p.AgentID]; !present && p.BossID != "" && exists[p.AgentID] {
+			profiles = append(profiles, RoomProfile{AgentID: p.AgentID, BossID: p.BossID, SkillIDs: []string{}, MemoryIDs: []string{}})
+		}
+	}
 	if roomCycle(managers) {
 		return nil, errors.New("reporting hierarchy contains a cycle")
 	}
 	return profiles, nil
 }
 
-func validateRoomGroups(items, previous []RoomGroup, exists map[string]bool) ([]RoomGroup, error) {
+func validateRoomGroups(items, previous []RoomGroup, exists map[string]bool, scope roomRoleScope) ([]RoomGroup, error) {
 	names := map[string]bool{}
 	oldGroups := make(map[string]RoomGroup, len(previous))
 	for _, g := range previous {
@@ -341,6 +366,12 @@ func validateRoomGroups(items, previous []RoomGroup, exists map[string]bool) ([]
 			g.LeaderID = ""
 		}
 		g.MemberIDs = ids
+		if err := scope.validateRoles(&g, prior, seen); err != nil {
+			return nil, err
+		}
+		if err := validateRoleSkills(&g, prior); err != nil {
+			return nil, err
+		}
 		items[i] = g
 		groups[g.ID], names[key] = true, true
 	}
@@ -370,9 +401,10 @@ func roomCLI(command string) string {
 }
 
 func roomSkillAllowed(sk store.Skill, projectID, command string) bool {
-	if sk.Status != store.SkillActive {
-		return false
-	}
+	return sk.Status == store.SkillActive && skillInRoomScope(sk, projectID, command)
+}
+
+func skillInRoomScope(sk store.Skill, projectID, command string) bool {
 	switch sk.Scope {
 	case store.SkillGlobal:
 		return true

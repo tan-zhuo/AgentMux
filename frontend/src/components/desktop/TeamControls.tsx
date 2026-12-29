@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { errText, llm } from '../../lib/api'
 import type { LLMStatus, OrchConfig } from '../../lib/types'
 import type { TeamRequest, TeamRun } from '../../lib/team'
+import { BrandIcon } from '../BrandIcon'
 import { useT } from '../../store/useI18n'
 
 export function TeamPower({ config, busy, toggle }: {
@@ -39,7 +40,7 @@ export function PlannerNote({ request, update, active }: {
   if (planner !== 'ollama') return <p className="tm-note">{t(planner === 'manual' ? 'flow.manual' : 'team.planHint')}</p>
   const unavailable = !!error || (status && (!status.reachable || !status.chatModelReady))
   return <div className="tm-note">
-    <p>{t('flow.ollama')}</p>
+    <p><BrandIcon brand="ollama" size={15} className="mr-1.5 align-middle"/>{t('flow.ollama')}</p>
     {unavailable ? <div className="tm-ollama" role="status">
       <p><CircleAlert size={16} />{error || (status?.reachable ? t('flow.noChat', { model: status.chatModel }) : t('flow.offline'))}</p>
       <button type="button" onClick={() => update({ ...request, planner: 'manual' })}>{t('team.manual')}</button>

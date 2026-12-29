@@ -145,6 +145,9 @@ if n>=4: print('[PASS]')
         assert.deepEqual(library.templates[0], saved)
         await $('.wf-goal').fill('检查下单流程，研发和测试分别汇报，最后由小禾验收。')
       }
+      // React Flow measures the new nodes before rendering their SVG edges.
+      // Seeing the department card alone does not mean the template has settled.
+      await $('.wc-wire').nth(3).waitFor({ state: 'attached' })
       assert.equal(await $('.wc-wire').count(), 4)
       await shot('overview')
       await press(node(2))

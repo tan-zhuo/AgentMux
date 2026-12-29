@@ -93,7 +93,7 @@
   background: var(--am-tint);
 }
 .rd-avatars { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 12px; }
-.rd-avatars button { min-width: 40px; min-height: max(40px, var(--am-hit)); font-size: 21px; border-radius: var(--am-radius); }
+.rd-avatars button { display: inline-grid; place-items: center; min-width: 40px; min-height: max(40px, var(--am-hit)); font-size: 21px; border-radius: var(--am-radius); }
 .rd-avatars button[aria-pressed=true], .rd-avatars button:hover { background: var(--am-tint); }
 .rd-description { min-width: 0; flex: 1; }
 .rd-description > * { display: block; }

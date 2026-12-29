@@ -267,3 +267,44 @@ func TestTeamOllamaPlanAndBlockedReport(t *testing.T) {
 		t.Fatalf("blocker was lost %+v", r.Tasks)
 	}
 }
+
+// A PM following a blocker may retry immediately on the terminal event.
+// The old scheduler's deferred cleanup must not release the retry's slot.
+func TestTeamRetryFromTerminalEvent(t *testing.T) {
+	o, req, ws := newTeamServiceTest(t)
+	draft, assignments := draftTeam(t, o, req)
+	flag := filepath.Join(ws.RemotePath, "fail")
+	if err := os.WriteFile(flag, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	retry := make(chan error, 1)
+	o.core.SetEmitter(func(event string, payload any) {
+		if event != "team:changed" || payload != draft.ID {
+			return
+		}
+		r, err := o.TeamGet(draft.ID)
+		if err != nil || r.Status != "failed" {
+			return
+		}
+		o.core.SetEmitter(nil)
+		if err = os.Remove(flag); err == nil {
+			_, err = o.TeamRetry(r.ID, r.Revision, 1, "resolve the blocker")
+		}
+		retry <- err
+	})
+	if _, err := o.TeamStart(draft.ID, draft.Revision, assignments); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-retry:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("retry blocked on terminal event")
+	}
+	got := waitTeam(t, o, draft.ID, "review")
+	if got.Tasks[0].Attempt != 2 || got.Tasks[1].Attempt != 1 {
+		t.Fatal("unexpected retry scope")
+	}
+}

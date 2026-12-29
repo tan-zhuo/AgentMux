@@ -1,3 +1,4 @@
+import { BrandIcon } from '../BrandIcon'
 import {
   Background, BaseEdge, ConnectionMode, EdgeLabelRenderer, Handle, MarkerType, MiniMap, Position, ReactFlow,
   ReactFlowProvider, getBezierPath, getSmoothStepPath, useReactFlow, useViewport,
@@ -68,7 +69,7 @@ function ModuleCard({ data, selected }: NodeProps<ModuleNode>) {
         : first?.department && <small>{first.department}</small>}
     </div>
     <div className="wc-node-foot">
-      {dept ? <Building2 size={13}/> : <Monitor size={13}/>}
+      {dept ? <Building2 size={13}/> : <BrandIcon brand={first?.cli} size={13} fallback={Monitor}/>}
       <span>{detail || (dept ? ct('noTeam') : step.role || ct('owner'))}</span>
       <b data-write={!step.readOnly}>{step.readOnly ? <LockKeyhole size={12}/> : <Pencil size={12}/>}
         {t(step.readOnly ? 'team.readOnly' : 'team.write')}</b>

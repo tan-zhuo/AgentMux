@@ -1,6 +1,6 @@
 import type { WorkflowTemplate } from './workflow'
 import type { StaffHire } from './staff'
-import type { Assignment, RoomChatRequest, TeamInfo, TeamRequest, TeamRun } from './team'
+import type { IntakeRoute, Assignment, RoomChatRequest, TeamInfo, TeamRequest, TeamRun } from './team'
 import { Call, Events } from '@wailsio/runtime'
 import { httpCall, isDesktop, sseOn } from './webTransport'
 
@@ -75,14 +75,30 @@ import type {
 } from './types'
 
 import type { RoomDirectory, RoomMessage } from './rooms'
+import { roomRead } from './roomRefresh'
 
 // Wails binds methods as "<go package path>.<Type>.<Method>".
 const PKG = 'agentmux/internal/app'
 
-function call<T>(service: string, method: string, ...args: unknown[]): Promise<T> {
+export function call<T>(service: string, method: string, ...args: unknown[]): Promise<T> {
   const name = `${PKG}.${service}.${method}`
   if (isDesktop) return Call.ByName(name, ...args) as unknown as Promise<T>
   return httpCall<T>(name, args)
+}
+
+/** Cancellable, read-only RPCs, such as polls scoped to a visible panel. */
+export async function callWithSignal<T>(signal: AbortSignal, service: string, method: string, ...args: unknown[]): Promise<T> {
+  signal.throwIfAborted()
+  const name = `${PKG}.${service}.${method}`
+  if (!isDesktop) return httpCall<T>(name, args, signal)
+  const request = Call.ByName(name, ...args)
+  const abort = () => { void request.cancel().catch(() => {}) }
+  signal.addEventListener('abort', abort, { once: true })
+  try {
+    return await request
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
 }
 
 /** Subscribe to a backend event. Returns an unsubscribe function. */
@@ -417,6 +433,8 @@ export interface RoomPreview {
 type WorkflowLibrary = { revision: number; templates: WorkflowTemplate[] }
 
 export const rooms = {
+  capacity: (room: string) => call<import('./rooms').RoomCapacityRow[]>('OrchService', 'RoomCapacity', room),
+  roleSkills: () => call<import('./rooms').RoleSkill[]>('OrchService', 'RoomRoleSkills'),
   hire: (input: StaffHire) => call<Agent>('OrchService', 'RoomHire', input),
   hireBatch: (rows: StaffHire[]) => call<Agent[]>('OrchService', 'RoomHireBatch', rows),
   archived: () => call<Agent[]>('OrchService', 'RoomArchived'),
@@ -430,14 +448,18 @@ export const rooms = {
   stickerImage: (id: string) => call<string>('OrchService', 'RoomStickerImage', id),
   addSticker: (image: string) => call<string>('OrchService', 'RoomAddSticker', image),
   removeSticker: (id: string) => call<void>('OrchService', 'RoomRemoveSticker', id),
-  message: (room: string, id: number) => call<RoomMessage>('OrchService', 'RoomMessage', room, id),
+  message: (room: string, id: number, owner?: AbortSignal) =>
+    roomRead(signal => callWithSignal<RoomMessage>(signal, 'OrchService', 'RoomMessage', room, id), owner),
   react: (message: RoomMessage, agent: string, attempt: number, emoji: string, selected: boolean, stage = 0) =>
     stage ? call<RoomMessage>('OrchService', 'RoomStepReact', message.roomId, message.id, agent, attempt, stage, emoji, selected) :
       call<RoomMessage>('OrchService', 'RoomReact', message.roomId, message.id, agent, attempt, emoji, selected),
-  previews: () => call<RoomPreview[]>('OrchService', 'RoomPreviews'),
-  directory: () => call<RoomDirectory>('OrchService', 'RoomDirectory'),
+  previews: (owner?: AbortSignal) =>
+    roomRead(signal => callWithSignal<RoomPreview[]>(signal, 'OrchService', 'RoomPreviews'), owner),
+  directory: (owner?: AbortSignal) =>
+    roomRead(signal => callWithSignal<RoomDirectory>(signal, 'OrchService', 'RoomDirectory'), owner),
   save: (directory: RoomDirectory) => call<RoomDirectory>('OrchService', 'SaveRoomDirectory', directory),
-  messages: (id: string, before = 0) => call<RoomMessage[]>('OrchService', 'RoomMessages', id, before),
+  messages: (id: string, before = 0, owner?: AbortSignal) =>
+    roomRead(signal => callWithSignal<RoomMessage[]>(signal, 'OrchService', 'RoomMessages', id, before), owner),
   post: (id: string, text: string) => call<RoomMessage>('OrchService', 'RoomPost', id, text),
   chat: (request: RoomChatRequest) => call<TeamRun>('OrchService', 'RoomChat', request),
 }
@@ -445,8 +467,17 @@ export const rooms = {
 export const teams = {
   plan: (request: TeamRequest) => call<TeamRun>('OrchService', 'TeamPlan', request),
   list: () => call<TeamInfo[]>('OrchService', 'TeamRuns'),
-  get: (id: string) => call<TeamRun>('OrchService', 'TeamGet', id),
+  get: (id: string, owner?: AbortSignal) =>
+    roomRead(signal => callWithSignal<TeamRun>(signal, 'OrchService', 'TeamGet', id), owner),
   patch: (r: TeamRun, index: number) => call<string>('OrchService', 'TeamPatch', r.id, r.revision, index),
+  submit: (r: TeamRun, tasks: Assignment[], route: IntakeRoute, pmId: string) =>
+    call<TeamRun>('OrchService', 'TeamSubmit', r.id, r.revision, tasks, route, pmId),
+  workload: (agentId: string) =>
+    call<{roomId: string; assigned: number; forPM: number}[]>('OrchService', 'TeamWorkload', agentId),
+  inbox: (room: string) => call<TeamRun[]>('OrchService', 'TeamInbox', room),
+  schedule: (r: TeamRun, action: 'queue' | 'schedule' | 'cancel', due = 0) =>
+    call<TeamRun>('OrchService', 'TeamSchedule', r.id, r.revision, action, due),
+  advice: (r: TeamRun) => call<TeamRun>('OrchService', 'TeamPMAdvice', r.id, r.revision),
   start: (r: TeamRun, tasks: Assignment[]) => call<TeamRun>('OrchService', 'TeamStart', r.id, r.revision, tasks),
   retry: (r: TeamRun, index: number, feedback: string) =>
     call<TeamRun>('OrchService', 'TeamRetry', r.id, r.revision, index, feedback),

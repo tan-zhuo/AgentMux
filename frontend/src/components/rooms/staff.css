@@ -236,3 +236,15 @@
   .st-roster > .st-row { gap: 2px 8px; }
   .st-candidate .st-row { gap: 5px; }
 }
+.st-it-team {
+  display: flex;
+  align-items: center;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  padding: 8px;
+  background: var(--am-tint);
+  border-radius: 10px;
+}
+.st-it-team .st-it-roster { color: var(--am-accent); background: var(--am-surface); }
+.st-it-team small { flex: 1 1 16em; }
+.st-form .st-role-preset { text-overflow: ellipsis; }

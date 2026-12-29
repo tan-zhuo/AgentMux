@@ -6,7 +6,7 @@
 
 A desktop control plane for Claude Code, Codex, Gemini CLI, Grok CLI, OpenCode, Aider, Cursor CLI, and similar tools — running on remote hosts **and** on this computer.
 
-English · [中文](README.zh-CN.md)
+English · [中文](README.zh-CN.md) · [Chat-driven project creation (中文)](docs/automatic-setup.zh-CN.md) · [Project setup, onboarding and deployments (中文)](docs/project-launch.zh-CN.md)
 
 ![AgentMux](docs/demo.gif)
 
@@ -132,10 +132,9 @@ including Nord, Solarized and a light theme.
 
 Stated plainly, because they decide whether this is the right tool:
 
-- **One operator per installation.** State, credentials and the decision log live
-  on the workstation. There is no shared server, no team account and no central
-  audit sink; two people working the same fleet see the same `tmux` sessions but
-  keep separate histories.
+- **One operator per core.** Your devices can connect to a standalone server or
+  use independent local profiles. The server token grants full control. There
+  are no separate operator accounts or per-user audit trails.
 - **Model spend is out of scope.** Agent traffic goes from the host to whichever
   provider the agent CLI is configured for. AgentMux does not proxy it and does
   not read the keys — which also means it cannot report cost or enforce a budget.
@@ -326,16 +325,25 @@ better home.
 
 The first start generates an access token and prints it in the log (persisted
 as `serve-token` in the data directory; `AGENTMUX_TOKEN` overrides it). Open
-`http://host:8642` on the tablet, enter the token once, and everything —
+`https://host:8642` on the tablet with TLS enabled, enter the token once, and everything —
 terminals, agents, the toolkit, file browsing — works. "Add to Home Screen"
 (Safari on iPad, Chrome on Android) installs it as a standalone app. Android
 goes one step further: the `agentmux-android.apk` attached to each release
 embeds the full core, so SSH runs from the device itself and no always-on
 machine is needed (see `mobile/`). Both the Android app and the desktop app
 can switch between their own core and a remote serve under Settings →
-Connections → Connection, and the choice is remembered. Closing the browser stops nothing, exactly
-like closing the desktop window — the agents live in remote tmux. Put a HTTPS
-reverse proxy in front for use over the public internet — for example Caddy,
+Connections → Connection, and the choice is remembered.
+
+**Continuity and recovery.** A standalone server continues accepted group jobs
+after all clients disconnect. Use the same server and token to access the
+history on another device. Local coordination and scheduled backups need the
+local core to stay running. Under Settings → Data & backups, save the recovery
+key separately and enable scheduled encrypted snapshots. Set `AGENTMUX_BACKUP_DIR`
+to an existing mounted directory before enrollment to keep copies off the
+core disk. Use `agentmux --backup --help` for verification, restore to a new
+profile, or unattended bootstrap. See the [migration and recovery guide (Chinese)](docs/central-backup.zh-CN.md).
+
+Put an HTTPS reverse proxy in front for use over the public internet — for example Caddy,
 which provisions its own certificate:
 
 ```bash

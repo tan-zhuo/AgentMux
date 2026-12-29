@@ -106,7 +106,7 @@ set -eu
 /bin/cat > "${0##*/}.prompt"
 case "${0##*/}" in
   claude) echo "independent-result" ;;
-  codex) echo "writer-result writer-only-fact" ;;
+  codex) echo "writer-result writer-only-fact writer-only-step private-checklist" ;;
   gemini) echo "review-complete" ;;
 esac
 `), 0700); err != nil {
@@ -191,6 +191,53 @@ esac
 	}
 	if _, err := o.TeamRetry(r.ID, r.Revision, 2, "retry"); err == nil {
 		t.Fatal("old approval reused after an in-place skill edit")
+	}
+}
+
+func TestRoomTeamPrivateSkillFragments(t *testing.T) {
+	o, req, ws := newTeamServiceTest(t)
+	worker := req.Members[0].AgentID
+	sk, err := o.core.Store.InsertSkill(store.Skill{
+		Name: "internal playbook", Description: "private description", Trigger: "private trigger",
+		Scope: store.SkillProject, ProjectIDs: []string{ws.ProjectID}, Status: store.SkillActive,
+		Steps: []store.SkillStep{{Order: 1, Description: "internal validation step",
+			Notes:            "first internal line\nsecond \"internal\" line",
+			RecommendedTools: []string{"git", "测试", "internal audit tool", "API_KEY=fixture-credential"}}},
+		Constraints: []string{"private constraint"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := RoomGroup{ID: uuid.NewString(), Name: "Release", MemberIDs: []string{worker}, ProjectID: ws.ProjectID,
+		Roles: map[string][]string{"qa": {worker}}, RoleSkills: map[string]string{"qa": "test-evidence-v1"}}
+	d, err := o.SaveRoomDirectory(RoomDirectory{
+		Groups:   []RoomGroup{g},
+		Profiles: []RoomProfile{{AgentID: worker, SkillIDs: []string{sk.ID}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ref, err := o.roomTaskContext(d, g.ID, worker, ws.ProjectID, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(ref.prompt(), "fixture-credential") || !strings.Contains(ref.prompt(), "API_KEY=[REDACTED:secret]") {
+		t.Fatal("tool credential not redacted before dispatch")
+	}
+	for _, line := range []string{sk.Name, sk.Trigger, sk.Description, sk.Constraints[0], sk.Steps[0].Description,
+		"first internal line", "second \"internal\" line", `second \"internal\" line`, "internal audit tool"} {
+		if got := ref.scrubEcho("Result: " + line); got != "Result: [private member context]" {
+			t.Fatalf("unfiltered skill fragment: %q", got)
+		}
+	}
+	preset, err := g.preset("qa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, public := range []string{preset.Name, preset.Steps[0].Description, "git", "测试"} {
+		if !strings.Contains(ref.prompt(), public) || ref.scrubEcho(public) != public {
+			t.Fatalf("public checklist or common term suppressed: %q", public)
+		}
 	}
 }
 

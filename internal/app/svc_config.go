@@ -13,10 +13,8 @@ import (
 
 // ConfigService carries an installation between machines.
 //
-// The file it writes is the only path by which a secret leaves this computer,
-// so the passphrase is required rather than optional and the export is
-// deliberately an explicit act: nothing here runs on a schedule, syncs, or
-// phones anywhere. The file goes where the person puts it.
+// This portable, selective export always needs a passphrase and a user
+// action. The encrypted database snapshots are managed by BackupService.
 type ConfigService struct{ core *Core }
 
 // NewConfigService binds a configuration service to the core.

@@ -1,3 +1,4 @@
+import { BrandIcon } from '../BrandIcon'
 import { TmuxHealth } from '../TmuxHealth'
 import { LoadingButton, ToolEmpty } from './PanelParts'
 import clsx from 'clsx'
@@ -322,11 +323,7 @@ function ToolRow({
   return (
     <div className="am-surface">
       <div className="flex items-start gap-2">
-        {unusable && status.installed ? <ShieldAlert size={16} className="text-warn" /> : status.installed ? (
-          <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-ok" />
-        ) : (
-          <Circle size={16} className="mt-0.5 shrink-0 am-faint" />
-        )}
+        <BrandIcon brand={status.tool.id} size={22} fallback={Terminal} />
         <div className="min-w-0 flex-1">
           <div className="am-actions">
             <span className="am-heading">{status.tool.name}</span>
@@ -341,6 +338,11 @@ function ToolRow({
             <p className="mt-0.5 am-note text-warn">{status.blocked}</p>
           )}
         </div>
+        {unusable && status.installed ? <ShieldAlert size={16} className="mt-0.5 shrink-0 text-warn" /> : status.installed ? (
+          <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-ok" />
+        ) : (
+          <Circle size={16} className="mt-0.5 shrink-0 am-faint" />
+        )}
       </div>
 
       <div className="am-actions mt-3">

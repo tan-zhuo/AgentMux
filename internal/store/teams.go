@@ -126,11 +126,54 @@ func (s *Store) ListTeams() ([]TeamInfo, error) {
 	return out, rows.Err()
 }
 
-// Work may have changed a remote checkout before the process died. Never
-// replay something automatically when its outcome is unknown.
-func (s *Store) InterruptTeams() error {
-	s.wmu.Lock()
-	defer s.wmu.Unlock()
-	_, err := s.db.Exec("UPDATE team_runs SET status='cancelled',revision=revision+1 WHERE status='running'")
-	return err
+// RunningTeamIDs includes every interrupted team or chat, even if it fell
+// outside the latest 100 records. The coordinator closes each run through
+// the normal revision-checked write so its encrypted tasks and index agree.
+func (s *Store) RunningTeamIDs() ([]string, error) {
+	rows, err := s.db.Query("SELECT id FROM team_runs WHERE status='running' ORDER BY updated_at, rowid")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// IntakeIDs deliberately ignores the 100-run history limit. With a room
+// filter, only return assignments still attached to that room's messages.
+// The queue worker must also find orphaned approvals to put them on hold.
+func (s *Store) IntakeIDs(room string, approvedOnly bool) ([]string, error) {
+	query := `SELECT id FROM team_runs t WHERE status IN ('queued','scheduled','scheduling','todo')`
+	var args []any
+	if approvedOnly {
+		query += " AND status IN ('queued','scheduled')"
+	} else {
+		if room != "" {
+			query += " AND room_id=?"
+			args = append(args, room)
+		}
+		query += ` AND EXISTS (SELECT 1 FROM room_messages m
+            WHERE m.room_id=t.room_id AND m.run_id=t.id AND m.run_id<>'')`
+	}
+	rows, err := s.db.Query(query+" ORDER BY updated_at, rowid", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }

@@ -140,3 +140,91 @@ func TestExecInputCancellation(t *testing.T) {
 		t.Fatal("cancellation disconnected the shared client")
 	}
 }
+
+func TestFleetProbeCancellationLeavesHostAlone(t *testing.T) {
+	p, ch := inputPool(t)
+	sl := p.slotFor("host")
+	sl.refs = 2
+	sl.lastUsed = time.Unix(10, 0)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := p.ExecConnected(ctx, "host", "wait")
+		done <- err
+	}()
+	select {
+	case <-ch.commands:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no sample")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancellation: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("sample did not stop")
+	}
+	select {
+	case <-ch.signals:
+	case <-time.After(2 * time.Second):
+		t.Fatal("sample was not terminated")
+	}
+	sl.mu.Lock()
+	defer sl.mu.Unlock()
+	if sl.client == nil || sl.refs != 2 || sl.lastUsed != time.Unix(10, 0) {
+		t.Fatal("monitoring changed the underlying session or its leases")
+	}
+}
+
+type stalledInputConn struct {
+	inputConn
+	started chan struct{}
+	resume  chan struct{}
+}
+
+func (c stalledInputConn) OpenChannel(string, []byte) (ssh.Channel, <-chan *ssh.Request, error) {
+	c.started <- struct{}{}
+	<-c.resume
+	return nil, nil, errors.New("channel unavailable")
+}
+
+func TestFleetStalledSessionIsNotMultiplied(t *testing.T) {
+	p, ch := inputPool(t)
+	conn := stalledInputConn{inputConn: inputConn{ch: ch}, started: make(chan struct{}, 2), resume: make(chan struct{})}
+	defer close(conn.resume)
+	slot := p.slotFor("host")
+	slot.client = &ssh.Client{Conn: conn}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := p.ExecConnected(ctx, "host", "wait"); done <- err }()
+	select {
+	case <-conn.started:
+	case <-time.After(time.Second):
+		t.Fatal("probe did not open a session")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("caller did not unblock")
+	}
+	next, stop := context.WithTimeout(t.Context(), time.Second)
+	defer stop()
+	if _, err := p.ExecConnected(next, "host", "wait"); err == nil || next.Err() != nil || len(conn.started) != 0 {
+		t.Fatalf("stalled open was repeated: %v", err)
+	}
+	// A replacement client has a distinct identity and can be probed.
+	slot.mu.Lock()
+	slot.client = &ssh.Client{Conn: inputConn{ch: ch}}
+	slot.mu.Unlock()
+	if row, err := p.ExecConnected(next, "host", "read"); err != nil || row.Code != 7 {
+		t.Fatalf("replacement connection blocked: %+v, %v", row, err)
+	}
+}

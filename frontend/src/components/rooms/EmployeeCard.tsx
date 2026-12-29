@@ -1,11 +1,12 @@
 import { employeeCode } from '../../lib/staff'
-import { AtSign, Brain, Building2, FolderOpen, ChevronRight, LibraryBig, Pencil, SquareTerminal, X, Zap } from 'lucide-react'
-import { useId, useState } from 'react'
+import { AtSign, ListTodo, Brain, Building2, FolderOpen, ChevronRight, LibraryBig, Pencil, SquareTerminal, X, Zap } from 'lucide-react'
+import { useEffect, useId, useState } from 'react'
 import { statusLabel } from '../../lib/agentStatus'
-import { rooms } from '../../lib/api'
+import { rooms, teams, on } from '../../lib/api'
 import type { Lang } from '../../lib/i18n'
 import { knowledgeLabel, type Person, type RoomDirectory } from '../../lib/rooms'
 import { useI18n, useT } from '../../store/useI18n'
+import { BrandIcon } from '../BrandIcon'
 import { directoryText } from './directoryText'
 import { Avatar } from './RoomParts'
 import './employee.css'
@@ -14,6 +15,7 @@ type Props = {
   person: Person
   activity?: string
   staff: () => void
+  agenda: (room: string) => void
   directory: RoomDirectory
   people: Person[]
   mention: () => void
@@ -24,6 +26,7 @@ type Props = {
 
 const languages: Record<Lang, number> = { zh: 0, 'zh-Hant': 1, ja: 2, en: 3 }
 const labels = {
+  agenda: ['各群待办与排期', '各群待辦與排程', 'グループ別の依頼', 'Agenda by group'],
   employee: ['AI 员工', 'AI 員工', 'AI メンバー', 'AI team member'],
   edit: ['编辑资料', '編輯資料', 'プロフィール編集', 'Edit profile'],
   duty: ['职责', '職責', '担当業務', 'Duties'],
@@ -72,9 +75,10 @@ function Resources({ person }: { person: Person }) {
     if ((key === 'skills' || key === 'memory') && (!titles || titles === 'error')) void load()
   }
 
-  const company = person.knowledge.filter(k => !k.departmentId && !k.projectId).map(k => k.title)
-  const project = person.knowledge.filter(k => k.projectId).map(knowledgeLabel)
-  const department = person.knowledge.filter(k => k.departmentId).map(k => k.title)
+  const names = (scope: string) => person.files.filter(f => f.scope === scope).map(f => f.name)
+  const company = person.knowledge.filter(k => !k.departmentId && !k.projectId).map(k => k.title).concat(names('company'))
+  const project = person.knowledge.filter(k => k.projectId).map(knowledgeLabel).concat(names('project'))
+  const department = person.knowledge.filter(k => k.departmentId).map(k => k.title).concat(names('department'))
   const resolved = typeof titles === 'object' ? titles : undefined
   const rows = [
     ['company', Building2, company.length, company],
@@ -113,7 +117,38 @@ function Resources({ person }: { person: Person }) {
   </section>
 }
 
-export function EmployeeCard({ person, staff, activity, directory, people, mention, inspect, edit, close }: Props) {
+function Workload({ person, agenda, directory }: Pick<Props, 'person' | 'agenda' | 'directory'>) {
+  const t = useT()
+  const tx = text(useI18n(s => s.lang))
+  const [rows, setRows] = useState<Awaited<ReturnType<typeof teams.workload>>>([])
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let version = 0
+    let timer: number
+    function load() {
+      const key = ++version
+      void teams.workload(person.id).then(result => {
+        if (key === version) { setRows(result); setFailed(false) }
+      }, () => { if (key === version) setFailed(true) })
+    }
+    load()
+    const stop = on('team:changed', () => { clearTimeout(timer); timer = window.setTimeout(load, 150) })
+    return () => { version++; stop(); clearTimeout(timer) }
+  }, [person.id])
+  if (!rows.length && !failed) return null
+  return <section className="emp-agenda"><h3>{tx('agenda')}</h3>
+    {failed ? <p role="alert">{t('toast.failed')}</p> : rows.map(row => {
+      const name = row.roomId === 'all' ? t('room.all') : directory.groups.find(g => g.id === row.roomId)?.name
+      return name && <button className="emp-row" key={row.roomId} onClick={() => agenda(row.roomId)}>
+        <ListTodo size={16}/><span>{name}</span>
+        <span className="emp-count">{[row.assigned && t('team.todo') + ' ' + row.assigned, row.forPM && 'PM ' + row.forPM].filter(Boolean).join(' · ')}</span>
+        <ChevronRight size={15}/>
+      </button>
+    })}
+  </section>
+}
+
+export function EmployeeCard({ person, agenda, staff, activity, directory, people, mention, inspect, edit, close }: Props) {
   const t = useT()
   const lang = useI18n(s => s.lang)
   const tx = text(lang)
@@ -150,12 +185,13 @@ export function EmployeeCard({ person, staff, activity, directory, people, menti
         <dt>{tx('duty')}</dt>
         <dd className="emp-duty">{profile?.duty || <span className="emp-muted">{tx('noDuty')}</span>}</dd>
       </dl>
+      <Workload key={person.id} person={person} agenda={agenda} directory={directory}/>
       <Resources key={[person.id, directory.revision, person.project.id, person.cli].join('/')} person={person}/>
       <section>
         <h3>{tx('runtime')}</h3>
         <dl className="emp-fields">
           {name !== agent.name && <><dt>Agent</dt><dd>{agent.name}</dd></>}
-          <dt>CLI</dt><dd>{person.cli || '—'}</dd>
+          <dt>CLI</dt><dd><BrandIcon brand={person.cli} size={16} fallback={null} className="mr-1.5 align-middle"/>{person.cli || '—'}</dd>
           <dt>{t('server.host')}</dt><dd>{person.host.name}</dd>
           <dt>{t('overview.terminal')}</dt><dd>{statusLabel(person, t)}</dd>
           <dt>{t('workspace.project')}</dt><dd>{person.project.name}</dd>

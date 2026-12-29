@@ -166,8 +166,10 @@ export default function App() {
         void store.refreshConnections()
       }
     }
+    const offTree = on('tree:changed', () => { void useAppStore.getState().refreshSnapshot() })
     window.addEventListener(STREAM_RESUMED, refresh)
     return () => {
+      offTree()
       offAgents()
       offConn()
       window.removeEventListener(STREAM_RESUMED, refresh)

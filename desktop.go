@@ -65,6 +65,7 @@ func runApp() {
 	skillSvc := app.NewSkillService(core)
 	orchSvc := app.NewOrchService(core)
 	configSvc := app.NewConfigService(core)
+	backupSvc := app.NewBackupService(core, false)
 
 	hub := webserve.NewHub()
 	serveSvc := app.NewServeService(core, hub)
@@ -77,8 +78,8 @@ func runApp() {
 	// UpdateService. Check-only updates stand in for served browsers.
 	serveSvc.SetBacking([]any{
 		serverSvc, treeSvc, terminalSvc, tmuxSvc, toolkitSvc, fileSvc,
-		metricsSvc, llmSvc, memorySvc, skillSvc, orchSvc, configSvc,
-		app.NewUpdateCheckService(core), desktopSvc, agentSvc,
+		metricsSvc, llmSvc, memorySvc, skillSvc, orchSvc, configSvc, backupSvc,
+		app.NewUpdateCheckService(core), desktopSvc, agentSvc, app.NewCloudService(core, false),
 	}, dist)
 
 	wailsApp := application.New(application.Options{
@@ -98,7 +99,9 @@ func runApp() {
 			application.NewService(memorySvc),
 			application.NewService(skillSvc),
 			application.NewService(orchSvc),
+			application.NewService(app.NewCloudService(core, true)),
 			application.NewService(configSvc),
+			application.NewService(backupSvc),
 			application.NewService(desktopSvc),
 			application.NewService(agentSvc),
 			application.NewService(updateSvc),
@@ -115,8 +118,8 @@ func runApp() {
 			// back: the process sits there with no window, the Dock icon
 			// activates an app that cannot present one, and the only way out is
 			// Force Quit. AgentMux has one window and closing it is the user
-			// saying they are done — the work itself lives in tmux on the
-			// servers and is not affected either way. When modes switch, the
+			// saying they are done with the local core. Standalone servers
+			// keep running independently. When modes switch, the
 			// new window is created before the old one closes, so the count
 			// never touches zero.
 			ApplicationShouldTerminateAfterLastWindowClosed: true,

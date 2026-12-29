@@ -14,6 +14,9 @@ import { useAppStore } from '../store/useAppStore'
 import { useDialogs } from '../store/useDialogs'
 import { useFmt, useI18n, useT } from '../store/useI18n'
 import { useTheme } from '../store/useTheme'
+import { BrandIcon } from './BrandIcon'
+import { BackupSettings } from './BackupSettings'
+import { backupText } from './backupText'
 import { SectionPage } from './SectionPage'
 import { UpdateCheckButton, UpdateMirrorField } from './UpdateBanner'
 import { Button, Field, Segmented, inputClass } from './ui'
@@ -21,18 +24,20 @@ import { Button, Field, Segmented, inputClass } from './ui'
 export function SettingsPage({ phone, back, initial = 'general' }: { phone?: boolean; back: () => void; initial?: string }) {
   const t = useT()
   useEffect(() => () => { window.dispatchEvent(new Event('agentmux:settings-closed')) }, [])
+  const [section, setSection] = useState(initial)
+  const tx = backupText(useI18n(s => s.lang))
+  const canSwitch = isDesktop || !!getShellOrigin() || !!getBackURL()
   const sections = [
     { id: 'general', label: t('settings.general'), icon: Palette, content: <Appearance /> },
     { id: 'network', label: t('settings.network'), icon: Plug, content: <><ConnectSettings /><ServeSettings /></> },
     { id: 'model', label: t('llm.title'), icon: Bot, content: <LocalModelSettings /> },
-    { id: 'data', label: t('settings.data'), icon: Database, content: <TransferSettings /> },
+    { id: 'data', label: tx('title'), icon: Database, content: <>
+      {/* Drop any one-time recovery key when navigating away. Native pickers remain desktop-only. */}
+      {section === 'data' && <BackupSettings connect={canSwitch ? () => choose('network') : undefined}/>}
+      {isDesktop && <TransferSettings />}
+    </> },
     { id: 'system', label: t('settings.system'), icon: Info, content: <SystemInfo /> },
-  ].filter(({ id }) => {
-    if (id === 'network') return isDesktop || !!getShellOrigin() || !!getBackURL()
-    // Transfer reads paths returned by native Wails file pickers.
-    return id !== 'data' || isDesktop
-  })
-  const [section, setSection] = useState(initial)
+  ].filter(({ id }) => id !== 'network' || canSwitch)
   // Mount on first visit. Switching categories preserves edits and scroll position.
   const [visited, setVisited] = useState([initial])
   function choose(id: string) {
@@ -122,6 +127,7 @@ function normalizeAddr(v: string): string {
  */
 function ConnectSettings() {
   const t = useT()
+  const tx = backupText(useI18n(s => s.lang))
   const shell = getShellOrigin()
   const back = getBackURL()
   // What this page is right now. A desktop remote page carries the back-URL;
@@ -253,6 +259,7 @@ function ConnectSettings() {
         <p className="text-[13px] leading-relaxed text-ink-400">
           {mode === 'remote' ? t('connect.remote.blurb') : t('connect.local.blurb')}
         </p>
+        <p className="text-[13px] leading-relaxed text-ink-300">{tx('separate')}</p>
         {pinFp ? (
           <div className="space-y-2 rounded-card border hairline bg-ink-800 p-2.5">
             <p className="text-[13px] font-semibold text-ink-200">{t('connect.fingerprint')}</p>
@@ -426,12 +433,13 @@ function ServeSettings() {
  */
 function TransferSettings() {
   const t = useT()
+  const tx = backupText(useI18n(s => s.lang))
   const open = useDialogs((s) => s.open)
 
   return (
     <div className="mb-5">
       <h2>{t('settings.transfer')}</h2>
-      <p className="mb-2 text-[13px] leading-relaxed text-ink-400">{t('settings.transfer.blurb')}</p>
+      <p className="mb-2 text-[13px] leading-relaxed text-ink-400">{t('settings.transfer.blurb')} {tx('configOnly')}</p>
       <div className="flex flex-wrap gap-3 mt-5">
         <Button size="sm" onClick={() => open({ kind: 'transfer', mode: 'export' })}>
           <Download size={16} /> {t('settings.transfer.export')}
@@ -546,7 +554,7 @@ function LocalModelSettings() {
 
   return (
     <>
-      <h2>{t('llm.title')}</h2>
+      <h2 className="flex items-center gap-2"><BrandIcon brand="ollama" size={22}/>{t('llm.title')} · Ollama</h2>
       {failure && <p role="alert" className="text-danger mb-3">{failure}</p>}
       <div className="am-settings-card space-y-4">
         <Field label={t('llm.address')} hint={t('llm.address.hint')}>

@@ -1,0 +1,75 @@
+.fleet-bar {
+  flex: none;
+  margin-bottom: 9px;
+  color: var(--am-text);
+  container: fleet-bar / inline-size;
+}
+.fleet-options, .fleet-options button, .fleet-meters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.fleet-options { flex-wrap: wrap; gap: 5px; }
+.fleet-options button, .fleet-options select {
+  border-radius: 7px;
+  font-size: 13px;
+  padding: 5px 8px;
+  min-height: 32px;
+  background: var(--am-field);
+  font-weight: 500;
+}
+.fleet-options button[aria-pressed=true], .fleet-options button:hover, .fleet-meters:hover {
+  background: var(--am-tint);
+  color: var(--am-accent);
+}
+.fleet-options button[data-filter=high][aria-pressed=true] {
+  color: var(--am-danger);
+  background: color-mix(in srgb,var(--am-danger) 8%,transparent);
+}
+.fleet-options b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.fleet-sorting { display: flex; margin-left: auto; gap: 5px; }
+.fleet-options select { border: 1px solid var(--am-line); background: var(--am-surface); }
+.fleet-reload { justify-content: center; width: 32px; }
+.fleet-options button:disabled { opacity: .6; }
+.fleet-bar > small { display: block; font-size: 12px; line-height: 1.55; margin: 7px 0; color: var(--am-muted); }
+.d-host-row:has(.fleet-meters), .ph-row:has(.fleet-meters) { flex-wrap: wrap; }
+.d-host-row:has(.fleet-meters) .d-host-open { padding-bottom: 8px; }
+.fleet-meters {
+  flex: 1 0 100%;
+  min-width: 0;
+  justify-content: space-between;
+  min-height: 41px;
+  margin-bottom: 10px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: var(--am-field);
+  color: var(--am-muted);
+  text-align: left;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.fleet-meters svg { flex-shrink: 0; }
+.fleet-meters[data-reading=failed], .fleet-meters[data-reading=stale] { color: var(--am-warn); }
+.fleet-meters [data-meter] { flex: 1; min-width: 0; }
+.fleet-meters [data-meter] b { font-weight: 600; color: var(--am-fg); }
+.fleet-meters [data-meter=load] { flex: none; }
+.fleet-meters [data-meter] > i, .fleet-meters i > i { display: block; height: 3px; border-radius: 3px; }
+.fleet-meters [data-meter] > i { background: var(--am-line); margin: 4px 6px 0 0; }
+.fleet-meters i > i { background: var(--am-accent); }
+.fleet-meters [data-high=true] b { color: var(--am-danger); }
+.fleet-meters [data-high=true] i > i { background: var(--am-danger); }
+.ph-row:has(.fleet-meters) .ph-pick { flex: 1 0 100%; padding-bottom: 8px; }
+.ph-row .fleet-meters { min-height: 46px; }
+.ph-page .fleet-options button, .ph-page .fleet-options select { min-height: 39px; }
+@container fleet-bar (max-width: 480px) {
+  .fleet-options button { padding-inline: 6px; font-size: 12px; }
+  .fleet-sorting { flex: 1 1 139px; }
+  .fleet-options select { min-width: 0; flex: 1; }
+  .fleet-reload { width: 39px; }
+}
+@container task-list (max-width: 465px) {
+  .fleet-meters [data-meter] b { display: block; }
+  .fleet-meters [data-meter=load] { flex: 1; }
+}
+.ph-row .fleet-meters [data-meter] b { display: block; }
+.ph-row .fleet-meters [data-meter=load] { flex: 1; }

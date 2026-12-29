@@ -24,7 +24,7 @@ const darwinWindow = 1.0
 // darwinScript is one exec, like every other collector here. Every command is
 // guarded: a Mac locked down enough to refuse one of them loses that section
 // and nothing else.
-const darwinScript = `
+const darwinScript = commandPath + `
 echo "#kv"
 for k in hw.ncpu hw.memsize hw.pagesize kern.num_files kern.maxfiles kern.boottime vm.loadavg vm.swapusage; do
   printf '%s\t%s\n' "$k" "$(sysctl -n $k 2>/dev/null)"
@@ -444,7 +444,7 @@ func isDigits(s string) bool {
 // darwinHWScript reads what the machine is, rather than what it is doing. Read
 // once per session, so it can afford system_profiler — which takes a second or
 // two and is the only place a Mac names its own model and its GPU.
-const darwinHWScript = `
+const darwinHWScript = commandPath + `
 echo "#kv"
 for k in hw.model hw.memsize hw.physicalcpu hw.logicalcpu hw.packages hw.cpufrequency_max machdep.cpu.brand_string; do
   printf '%s\t%s\n' "$k" "$(sysctl -n $k 2>/dev/null)"

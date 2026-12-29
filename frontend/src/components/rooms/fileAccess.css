@@ -1,0 +1,27 @@
+.kfa, .kfa-choice, .kfa-sources {
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.kfa summary { cursor: pointer; color: var(--am-accent); }
+.kfa summary svg { display: inline; margin-inline: 3px; vertical-align: -2px; }
+.kfa ul { max-height: 155px; overflow: auto; margin: 5px 0; color: var(--am-muted); }
+.kfa-choice { padding: 9px 12px; background: var(--am-tint); border-radius: 10px; }
+.kfa-choice label { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; cursor: pointer; }
+.kfa-choice[data-compact=true] { padding: 5px 9px; margin-bottom: 6px; }
+.kfa-choice label small { margin-left: auto; }
+.kfa-choice input.kfa-check { appearance: auto; width: 16px; height: 16px; min-height: 0; margin: 0; accent-color: var(--am-accent); cursor: pointer; }
+.kfa-choice .rw-note { margin: 4px 0 0; }
+.kfa-sources { margin-top: 6px; color: var(--am-muted); max-width: min(100%, 590px); }
+.kfa-sources > div { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; font-size: 12px; }
+.kfa-ref { background: var(--am-tint); color: var(--am-accent); border-radius: 6px; padding: 3px 8px; font-weight: 600; }
+.kfa-ref[aria-expanded=true], .kfa-ref:hover { color: white; background: var(--am-primary); }
+.kfa-excerpt { margin-top: 6px; border: 1px solid var(--am-line); border-radius: 10px; padding: 10px 12px; }
+.kfa-excerpt .rw-icon { float: right; }
+.kfa-excerpt strong, .kfa-excerpt small { display: block; }
+.kfa-excerpt strong, .kfa-excerpt p { color: var(--am-text); }
+.kfa-excerpt p { white-space: pre-wrap; max-height: 230px; overflow-y: auto; margin-top: 6px; }
+@media (pointer:coarse) {
+ .kfa-ref { padding: 7px 10px; }
+ .kfa-choice label { min-height: 32px; }
+}

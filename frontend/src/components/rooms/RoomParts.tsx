@@ -1,61 +1,36 @@
+import { BrandIcon } from '../BrandIcon'
+import type { BossControl } from './useBoss'
+import { useBossText } from './bossText'
+import { rolePreset } from '../../lib/itRoles'
+import { useI18n } from '../../store/useI18n'
+import type { CloudAccount } from '../../lib/cloudAccounts'
+import { useDeliveryText } from './deliveryText'
 import { employeeCode } from '../../lib/staff'
-import { AtSign, Network, Pencil, Plus, Search, Users, X } from 'lucide-react'
+import { AtSign, Crown, Network, Pencil, Search, X } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { modalKey } from '../../lib/modal'
-import { stickerTitle } from '../../lib/expressions'
+import { Portrait } from './Portrait'
 import { statusLabel } from '../../lib/agentStatus'
 import { matchesMention, type Person } from '../../lib/rooms'
-import { useFmt, useT } from '../../store/useI18n'
+import { useT } from '../../store/useI18n'
 import { useConfirm } from '../../store/useConfirm'
-import type { Channels } from './useChannels'
 import './roomLinks.css'
 
-export function Avatar({ person, size = 36 }: { person: Pick<Person, 'id' | 'name' | 'profile'>; size?: number }) {
-  const color = Array.from(person.id).reduce((hash, c) => (hash * 31 + c.charCodeAt(0)) % 8, 0)
-  return <span className="rw-avatar" aria-hidden style={{ width: size, height: size, fontSize: size * .46 }}
-    data-hue={color}>{person.profile?.avatar || Array.from(person.name)[0]?.toUpperCase()}</span>
+export function SelfAvatar({ size = 36 }: { size?: number }) {
+  return <span className="rw-avatar rw-portrait" aria-hidden style={{width:size, height:size}}><Portrait seed="me" size={size} self/></span>
 }
 
-export function RoomLinks({ channels, open, selected }: { channels: Channels; open: () => void; selected: boolean }) {
-  const t = useT()
-  const fmt = useFmt()
-  const { directory, previews } = channels
-  const profiles = new Map(directory.profiles.map(p => [p.agentId, p]))
-  const groups = [...directory.groups].sort((a, b) => (previews.get(b.id)?.at ?? 0) - (previews.get(a.id)?.at ?? 0))
-  const today = fmt.date(Date.now() / 1000)
-  return <section className="rw-links">
-    <h2>{t('room.groups')}
-      <button className="d-icon" aria-label={t('room.create')} title={t('room.create')}
-        onClick={() => { open(); channels.setEdit({ view: 'group', id: '' }) }}><Plus size={16} /></button>
-    </h2>
-    {[{ id: 'all', name: t('room.all'), topic: t('room.topic'), memberIds: [] }, ...groups].map(group => {
-      const latest = previews.get(group.id)
-      const sender = latest?.agentId ? profiles.get(latest.agentId)?.nickname || latest.name : t('room.me')
-      const summary = latest ? [sender, latest.sticker ? '[' + stickerTitle(latest.sticker, t) + ']' : latest.text].filter(Boolean).join(' · ') :
-        group.topic || t('room.members') + ' · ' + group.memberIds.length
-      const timestamp = latest && latest.at / 1000
-      const current = selected && channels.id === group.id
-      const faces = group.memberIds.map(id => profiles.get(id)?.avatar).filter(Boolean).slice(0, 4)
-      return <button key={group.id} className="d-nav-item rw-channel" aria-pressed={current}
-        title={group.name} onClick={() => { channels.pick(group.id); open() }}>
-        {group.id === 'all' ? <span className="rw-channel-all"><Users size={18}/></span> :
-          faces.length > 1 ? <span className="rw-channel-faces" aria-hidden>{faces.map((face, i) => <b key={i}>{face}</b>)}</span> :
-          <Avatar size={33} person={{ id: group.id, name: group.name }}/>}
-        <span className="rw-channel-info">
-          <span className="rw-channel-title">
-            <strong>{group.name}</strong>
-            {timestamp != null && <time dateTime={new Date(timestamp * 1000).toISOString()} title={fmt.dateTime(timestamp)}>
-              {fmt.date(timestamp) === today ? fmt.shortTime(timestamp) : fmt.shortDate(timestamp)}
-            </time>}
-          </span>
-          <span className="rw-channel-summary">
-            <span>{summary}</span>
-            {latest?.status && <small data-status={latest.status}>{t(`team.${latest.status}`)}</small>}
-          </span>
-        </span>
-      </button>
-    })}
-  </section>
+export function Avatar({ person, size = 36 }: { person: Pick<Person, 'id' | 'name' | 'profile'> & Partial<Pick<Person, 'agent'>> & {avatar?:string}; size?: number }) {
+  if (person.id === 'me') return <SelfAvatar size={size}/>
+  const color = Array.from(person.id).reduce((hash, c) => (hash * 31 + c.charCodeAt(0)) % 8, 0)
+  const portrait = /^portrait:([1-9]\d{0,2})$/.exec(person.profile?.avatar ?? person.avatar ?? '')
+  if (person.profile?.avatar && !portrait) {
+    return <span className="rw-avatar" aria-hidden style={{ width:size, height:size, fontSize:size * .59 }}
+      data-hue={color}>{person.profile.avatar}</span>
+  }
+  return <span className="rw-avatar rw-portrait" aria-hidden style={{width:size, height:size}}>
+    <Portrait seed={portrait?.[1] ?? String(person.agent?.employeeNo || person.id)} size={size}/>
+  </span>
 }
 
 export function Sheet({ children, title, close, wide = false, busy = false }: {
@@ -98,43 +73,73 @@ export function SheetTitle({ title, close, busy }: { title: string; close: () =>
   </header>
 }
 
-export function MemberList({ people, activity, inspect, mention, edit, manage }: {
+export function MemberList({ boss,talkTo,cloudStaff, deliver, headcount, people, activity, inspect, mention, edit, manage, inboxQuery }: {
+  boss:BossControl; talkTo:(name:string)=>void
+  cloudStaff: CloudAccount[]; headcount: number; deliver: (id: string) => void
   activity: ReadonlyMap<string, string>
+  inboxQuery?: string
   people: Person[]; inspect: (p: Person) => void; mention: (p: Person) => void; edit: (id: string) => void; manage: () => void
 }) {
   const t = useT()
   const [query, filter] = useState('')
-  const matches = matchesMention(people, query)
+  const tx = useDeliveryText()
+  const lang=useI18n(s=>s.lang)
+  const bt=useBossText()
+  const bots=boss.people.filter(p=>[p.name,rolePreset(p.role,lang).title].join(' ').toLowerCase().includes((inboxQuery??query).trim().toLowerCase()))
+  const clouds = cloudStaff.filter(a => [a.name,a.provider,a.repository].join(' ').toLowerCase().includes((inboxQuery??query).trim().toLowerCase()))
+  const compact = inboxQuery != null
+  const matches = matchesMention(people, inboxQuery ?? query)
+  if (compact) matches.sort((a, b) => Number(b.leads) - Number(a.leads))
   const groups = new Map<string, Person[]>()
   for (const p of matches) {
-    const key = p.profile?.departmentId || ''
+    const key = compact ? '' : p.profile?.departmentId || ''
     if (!groups.has(key)) groups.set(key, [])
     groups.get(key)!.push(p)
   }
   return <div className="rw-roster">
-    <div className="rw-row"><strong>{t('room.members')} <small>{people.length}</small></strong>
+    <div className="rw-row"><strong>{t('room.members')} <small>{headcount}</small></strong>
       <button className="rw-link" onClick={manage}><Network size={14} />{t('room.people')}</button></div>
-    <label className="rw-filter"><Search size={16} /><input type="search" value={query} placeholder={t('room.search')}
-      aria-label={t('room.search')} onChange={e => filter(e.target.value)} /></label>
+    {!compact && <label className="rw-filter"><Search size={16} /><input type="search" value={query} placeholder={t('room.search')}
+      aria-label={t('room.search')} onChange={e => filter(e.target.value)} /></label>}
     <div className="rw-list">
+      {bots.length>0 && <section><h3>{bt('staff')} · {bots.length}</h3>
+        {bots.map(p=><div className="rw-person ba-person" key={p.id}>
+          <button className="rw-person-name" title={p.duty} onClick={()=>talkTo(p.name)}>
+            <span className="rw-face"><Avatar person={p} size={compact?40:36}/></span>
+            <span className="rw-meta"><strong>{p.name}</strong><small>{rolePreset(p.role,lang).title} · AI</small></span>
+          </button>
+          <button className="rw-icon rw-mention" aria-label={'@'+p.name} onClick={()=>talkTo(p.name)}><AtSign/></button>
+        </div>)}
+      </section>}
       {Array.from(groups, ([id, members]) => <section key={id}>
         {(id || groups.size > 1) && <h3>{members[0].department || t('overview.other')} · {members.length}</h3>}
         {members.map(p => {
           const live = activity.get(p.id)
+          const role = live || p.profile?.title || (p.leads ? t('room.leader') : '')
           const title = [p.name, employeeCode(p.agent.employeeNo), p.profile?.title, live, p.project.name, p.host.name, p.workspace.remotePath, t('overview.terminal') + ' · ' + statusLabel(p, t)].filter(Boolean).join(' · ')
           return <div className="rw-person" key={p.id}>
             <button className="rw-person-name" title={title} onClick={() => inspect(p)}>
-              <span className="rw-face"><Avatar person={p} /><i data-activity={live ? 'room' : p.disconnected ? 'offline' : p.state} /></span>
-              <span className="rw-meta"><strong>{p.name}<span className="rw-staff-id">{employeeCode(p.agent.employeeNo)}</span></strong>
-                <small data-live={!!live}>{[live || p.profile?.title || (p.leads && t('room.leader')) || p.cli, p.host.name].filter(Boolean).join(' · ')}</small>
+              <span className="rw-face"><Avatar person={p} size={compact ? 40 : 36} /><i data-activity={live ? 'room' : p.disconnected ? 'offline' : p.state} /></span>
+              <span className="rw-meta"><strong>{p.name}{p.leads && <Crown size={13} aria-label={t('room.leader')}/>}<span className="rw-staff-id">{employeeCode(p.agent.employeeNo)}</span></strong>
+                <small data-live={!!live}>{(!role || compact && p.cli !== role) && <BrandIcon brand={p.cli} size={13} fallback={null} className="mr-1"/>}{[role || p.cli, compact ? role && p.cli !== role && p.cli : p.host.name].filter(Boolean).join(' · ')}</small>
               </span>
             </button>
             <button className="rw-icon rw-mention" title={'@' + p.name} aria-label={'@' + p.name} onClick={() => mention(p)}><AtSign /></button>
-            <button className="rw-icon" aria-label={t('room.profile') + ' ' + p.name} onClick={() => edit(p.id)}><Pencil /></button>
+            {!compact && <button className="rw-icon" aria-label={t('room.profile') + ' ' + p.name} onClick={() => edit(p.id)}><Pencil /></button>}
           </div>
         })}
       </section>)}
-      {!matches.length && <p className="rw-note">{t(people.length ? 'room.noMatch' : 'room.empty')}</p>}
+      {clouds.length > 0 && <section>
+        <h3>{tx('title')} · {clouds.length}</h3>
+        {clouds.map(a => <div key={a.id} className="rw-person">
+          <button className="rw-person-name" onClick={() => deliver(a.id)}>
+            <span className="rw-face"><Avatar person={{id:a.agentId||a.id,name:a.name}} size={compact ? 40 : 36}/></span>
+            <span className="rw-meta"><strong>{a.name}</strong><small><BrandIcon brand={a.provider} size={13} fallback={null} className="mr-1"/>{[a.provider,a.repository].filter(Boolean).join(' · ')}</small></span>
+          </button>
+          <button className="rw-icon rw-mention" title={'@'+a.name} aria-label={'@'+a.name} onClick={() => deliver(a.id)}><AtSign/></button>
+        </div>)}
+      </section>}
+      {!!headcount && !matches.length && !clouds.length && !bots.length && <p className="rw-note">{t('room.noMatch')}</p>}
     </div>
   </div>
 }

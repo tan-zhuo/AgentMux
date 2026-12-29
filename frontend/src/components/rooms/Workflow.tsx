@@ -1,11 +1,19 @@
-import { ArrowLeft, Check, ChevronRight, Copy, GitBranch, ListChecks, LoaderCircle, MessagesSquare,
+import { ManagerCheck } from './ManagerCheck'
+import { useStaffing } from './useStaffing'
+import { staffingStamp } from '../../lib/staffing'
+import { useStaffingText } from './staffingText'
+import { UsersRound, ArrowLeft, Check, ChevronRight, Copy, GitBranch, ListChecks, LoaderCircle, MessagesSquare,
   Play, Plus, Power, RotateCcw, Save, Settings2, ShieldCheck, Trash2, Waypoints, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { errText, orch, rooms, teams } from '../../lib/api'
-import { knowledgeLabel, newRoomId, projectDocumentVersions, type Person, type RoomDepartment } from '../../lib/rooms'
+import { FileAccess, LookupChoice } from './FileAccess'
+import { IntakeChoice } from './IntakeChoice'
+import { useIntake } from './useIntake'
+import { approvedFiles, fileApproval, knowledgeLabel, newRoomId, projectDocumentVersions, type Person, type RoomDepartment } from '../../lib/rooms'
 import { changeReview, hasVersion, type Alignment } from '../../lib/changeReview'
+import type { ITRole } from '../../lib/itRoles'
 import { employeeCode } from '../../lib/staff'
-import { eligible, sharedWorkspace, type TeamRun } from '../../lib/team'
+import { eligible, sharedWorkspace, workflowFailure, type TeamRun } from '../../lib/team'
 import { changeOrchestration } from '../../lib/teamControl'
 import {
   canvasPosition, defaultRounds, emptyStep, handoffAssignment, hasRoutes, invalidRoute, invalidRule, invalidStep, normalizeTemplate,
@@ -28,6 +36,8 @@ import './workflowCanvas.css'
 
 type Props = {
   alignment?: Alignment
+  enterprise?: boolean
+  roleBindings?: Partial<Record<ITRole, string>>
   departments: RoomDepartment[]
   roomName: string
   people: Person[]
@@ -123,8 +133,10 @@ function Preview({ template, goal, owners, selected }: {
               '#' + n + ' ' + owners[n - 1].name + ' · ' + t(template.steps[n - 1].readOnly ? 'team.readOnly' : 'team.write')).join(' / ')}</small>}
             <small>{[employeeCode(p.agent.employeeNo), step.departmentId && p.department, p.cli, p.host.name, p.project.name, p.workspace.name, p.workspace.remotePath].filter(Boolean).join(' · ')}</small>
             <small>{t(step.readOnly ? 'team.readOnly' : 'team.write')} · {t('room.resources', {
-              n: p.profile?.skillIds?.length ?? 0, k: p.profile?.memoryIds?.length ?? 0,
+              n: (p.profile?.skillIds?.length ?? 0) + Number(!!p.roleSkill), k: p.profile?.memoryIds?.length ?? 0,
             })}</small>
+            {p.roleSkill && <small>Skill · {p.roleSkill}</small>}
+            <FileAccess person={p}/>
             {!!p.knowledge.length && <small>{t('room.included')} · {p.knowledge.map(knowledgeLabel).join('、')}</small>}
           </div>
         </article>
@@ -140,7 +152,7 @@ function slots(steps: WorkflowStep[]) {
   return steps.reduce((n, s) => n + Math.max(1, s.memberIds?.length || 0), 0)
 }
 
-export function Workflow({ alignment, people, room, roomName, departments, revision, goal: initialGoal, close, saved }: Props) {
+export function Workflow({ alignment, enterprise, roleBindings, people, room, roomName, departments, revision, goal: initialGoal, close, saved }: Props) {
   const t = useT()
   const lang = useI18n(s => s.lang)
   const tx = workflowText(lang)
@@ -151,11 +163,15 @@ export function Workflow({ alignment, people, room, roomName, departments, revis
   const [loadError, fail] = useState('')
   const [base, reset] = useState(() => hydrateGraph(alignment?.participants
     ? changeReview(lang, alignment.participants, alignment.doc)
-    : presetTemplate('delivery', lang, people), portrait()))
+    : presetTemplate(enterprise ? 'enterprise' : 'delivery', lang, people, roleBindings), portrait()))
   const [flow, edit] = useState(base)
   const [goal, update] = useState(initialGoal)
+  const [lookup, setLookup] = useState(false)
   const [git, setGit] = useState(false)
   const [review, preview] = useState<Review>()
+  const staff = useStaffing(room)
+  const staffingText = useStaffingText()
+  const intake = useIntake(people, review?.owners ?? [])
 
   const ct = canvasText(lang)
   const [panel, show] = useState('')
@@ -174,7 +190,7 @@ export function Workflow({ alignment, people, room, roomName, departments, revis
   const dirty = JSON.stringify(flow) !== JSON.stringify(base)
   const stale = !!review && (review.revision !== revision || review.owners.some(p => {
     const live = people.find(item => item.id === p.id)
-    return !live || live.workspace.id !== p.workspace.id || live.workspace.remotePath !== p.workspace.remotePath ||
+    return !live || !approvedFiles(live, fileApproval(p, lookup), lookup) || live.workspace.id !== p.workspace.id || live.workspace.remotePath !== p.workspace.remotePath ||
       live.project.id !== p.project.id || live.host.id !== p.host.id || live.host.name !== p.host.name ||
       live.agent.command !== p.agent.command || live.name !== p.name
   }))
@@ -250,7 +266,7 @@ export function Workflow({ alignment, people, room, roomName, departments, revis
   async function choose(id: string) {
     if (busy || (dirty && !await discard())) return
     const preset = presets.find(key => key === id)
-    const next = preset ? presetTemplate(preset, lang, people) : templates.find(item => item.id === id)
+    const next = preset ? presetTemplate(preset, lang, people, roleBindings) : templates.find(item => item.id === id)
     if (next) replace(id === 'blank' ? { ...next, steps: [] } : normalizeTemplate(next))
   }
 
@@ -403,7 +419,7 @@ export function Workflow({ alignment, people, room, roomName, departments, revis
     preview({ ...expanded, revision })
   }
   async function run() {
-    if (busy || stale || !review || enabled == null) return
+    if (busy || stale || !review || !intake.valid || enabled == null) return
     wait(true)
     warn('')
     const normalized = normalizeTemplate(review.flow)
@@ -416,28 +432,31 @@ export function Workflow({ alignment, people, room, roomName, departments, revis
         setEnabled(config.enabled)
         return
       }
+      if (staff.data?.revision!==review.revision || review.owners.some(p=>!staffingStamp(staff.data,p.id,false))) throw new Error(staffingText('stale'))
       draft = await teams.plan({
         roomId: room, directoryRevision: review.revision, goal: goal.trim(), mode: 'parallel', planner: 'manual', git,
         workflow, assignments, members: review.owners.map((p, i) => ({
-          agentId: p.id, role: normalized.steps[i].role, projectDocs: projectDocumentVersions(p), projectId: p.project.id, workspaceId: p.workspace.id, serverId: p.host.id,
+          agentId: p.id, skillStamp:staffingStamp(staff.data,p.id,false), ...fileApproval(p, lookup), role: normalized.steps[i].role, projectDocs: projectDocumentVersions(p), projectId: p.project.id, workspaceId: p.workspace.id, serverId: p.host.id,
         })),
       })
       // Do not start a stale draft or let an older service silently drop AI review gates.
       if (draft.roomId !== room || !sameWorkflow(workflow, draft.workflow) ||
         draft.tasks.length !== review.owners.length || draft.git !== git || draft.tasks.some((task, i) => {
           const p = review.owners[i]
+          if (task.skillStamp!==staffingStamp(staff.data,p.id,false)) return true
           const docs = projectDocumentVersions(p)
-          return Object.keys(task.projectDocs ?? {}).length !== Object.keys(docs).length ||
+          return !approvedFiles(p, task, lookup) || Object.keys(task.projectDocs ?? {}).length !== Object.keys(docs).length ||
             Object.entries(docs).some(([id, version]) => task.projectDocs?.[id] !== version) || p.id !== task.agentId || p.host.name !== task.hostName || p.workspace.remotePath !== task.path ||
             p.agent.command.trim() !== task.cli || p.id !== normalized.steps[i].agentId ||
             task.readOnly !== assignments[i].readOnly || task.instruction !== assignments[i].instruction ||
             JSON.stringify(task.dependsOn) !== JSON.stringify(assignments[i].dependsOn)
         })) throw new Error(t('desk.targetChanged'))
-      saved(await teams.start(draft, assignments), '')
+      saved(await teams.submit(draft, assignments, intake.route, intake.pmId), '')
     } catch (e) {
-      if (draft) saved(draft, t('room.draft') + ' ' + errText(e))
+      const reason = workflowFailure(errText(e), t)
+      if (draft) saved(draft, t('room.draft') + ' ' + reason)
       else {
-        warn(errText(e))
+        warn(reason)
         retry(n => n + 1)
       }
     } finally { wait(false) }
@@ -456,7 +475,25 @@ export function Workflow({ alignment, people, room, roomName, departments, revis
     if (range) root.current?.querySelector('[data-task="' + range.first + '"]')?.scrollIntoView({ block: 'start' })
   }
   const title = review ? tx('check') : ct('canvas')
-  const showPanel = review || edge || panel === 'settings' || index >= 0
+  const showPanel = review || edge || panel === 'settings' || panel === 'staffing' || index >= 0
+  const positions = flow.steps.flatMap((node,index) => {
+    const ids = node.departmentId && node.memberIds?.length ? node.memberIds : [node.agentId]
+    return ids.map((id,n) => ({
+      index, n, id, name:node.name, role:node.role, readOnly:!!alignment,
+      allowed:people.filter(p=>eligible(p) && (!node.departmentId ||
+        p.profile?.departmentId===node.departmentId && (p.id===id || !ids.includes(p.id)))).map(p=>p.id),
+    }))
+  })
+  function assign(index:number,id:string) {
+    const slot=positions[index]
+    if (alignment || !slot.allowed.includes(id)) return
+    const step=flow.steps[slot.index]
+    if (step.departmentId) {
+      const members=[...(step.memberIds ?? [])]
+      members[slot.n]=id
+      changeNode(step.nodeId!,{memberIds:members})
+    } else changeNode(step.nodeId!,{agentId:id})
+  }
   const exit = async () => {
     if (!busy && (!(dirty || goal !== initialGoal) || await discard())) close()
   }
@@ -488,6 +525,10 @@ export function Workflow({ alignment, people, room, roomName, departments, revis
         {!review && !alignment && <button className="rw-icon wf-blank" title={ct('create')} aria-label={ct('create')} onClick={() => void choose('blank')}><Plus/></button>}
         <div className="wc-spacer"/>
         {!review && <>
+          {!alignment && <button className="rw-btn wc-staffing" disabled={busy} aria-pressed={panel==='staffing'}
+            title={staffingText('title')} aria-label={staffingText('title')} onClick={()=>show(panel==='staffing'?'':'staffing')}>
+            <UsersRound/><span>{staffingText('title')}</span>
+          </button>}
           <button className="rw-icon wc-settings" aria-pressed={panel === 'settings'} aria-label={ct('setup')} title={ct('setup')}
             onClick={() => show(panel === 'settings' ? '' : 'settings')}><Settings2/></button>
           {!alignment && <button className="rw-btn wf-save" disabled={!library || (custom && !dirty)} title={tx('sharing')} aria-label={tx('save')}
@@ -524,7 +565,11 @@ export function Workflow({ alignment, people, room, roomName, departments, revis
               <button disabled={busy} className="rw-icon" onClick={back} aria-label={t('team.back')}><X/></button>
             </header>
             <div className="rw-scroll wf-form wc-preview-body">
+              <ManagerCheck onEnabled={setEnabled} room={room} mode="workflow" state={staff} goal={goal} disabled={busy || stale} wait={wait}
+                slots={review.flow.steps.map(s=>({name:s.name,role:s.role,id:s.agentId,readOnly:true}))}/>
+              <IntakeChoice intake={intake} disabled={busy || stale}/>
               {flow.steps.some(s => s.departmentId) && <p className="wf-callout">{ct('roster')}</p>}
+              <LookupChoice people={review.owners} selected={lookup} change={setLookup} disabled={busy}/>
               <Preview template={review.flow} goal={goal} owners={review.owners} selected={ranges?.[index]}/>
               <p className="rw-note">{t(git ? 'flow.git' : 'flow.direct')}</p>
               {git && <p className="rw-note">{t('team.transfer')} {t('flow.limits')}</p>}
@@ -533,11 +578,19 @@ export function Workflow({ alignment, people, room, roomName, departments, revis
             </div>
             <footer className="rw-actions wf-actions">
               <button className="rw-btn wf-back" disabled={busy} onClick={back}>{t('team.back')}</button>
-              <button className="rw-btn rw-primary wf-start" disabled={busy || stale || enabled == null} onClick={() => void run()}>
-                {busy ? <LoaderCircle className="animate-spin"/> : enabled ? <Play/> : <Power/>}
-                {t(enabled === false ? 'team.enable' : 'room.review')}
+              <button className="rw-btn rw-primary wf-start" disabled={busy || !staff.data || stale || !intake.valid || enabled == null} onClick={() => void run()}>
+                {busy ? <LoaderCircle className="animate-spin"/> : enabled ? <intake.Icon/> : <Power/>}
+                {enabled === false ? t('team.enable') : intake.label}
               </button>
             </footer>
+          </> : panel === 'staffing' ? <>
+            <header className="wc-drawer-head"><h2>{staffingText('title')}</h2>
+              <button className="rw-icon" disabled={busy} onClick={closePanel} aria-label={t('common.close')}><X/></button>
+            </header>
+            <div className="rw-scroll wf-form wc-options">
+              <ManagerCheck onEnabled={setEnabled} room={room} mode="workflow" state={staff} slots={positions} goal={goal} disabled={busy}
+                apply={assign} wait={wait} initialOpen/>
+            </div>
           </> : panel === 'settings' ? <>
             <header className="wc-drawer-head"><h2>{ct('setup')}</h2>
               <button className="rw-icon wc-panel-close" onClick={closePanel} aria-label={t('common.close')}><X/></button>

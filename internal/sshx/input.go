@@ -38,6 +38,40 @@ func (t *OutputTail) String() string {
 // a connection and opening a channel can both block. Let cancellation
 // return promptly without disconnecting other sessions on this client.
 func (p *Pool) ExecInput(ctx context.Context, serverID, cmd, input string) (ExecResult, error) {
+	return runInput(ctx, p.Acquire, serverID, cmd, input, true)
+}
+
+// ExecConnected takes a passive reading. It never resolves credentials,
+// redials a disconnected machine, or resets its idle timeout. A concurrent
+// disconnect or reap may interrupt this sample, which is fine.
+func (p *Pool) ExecConnected(ctx context.Context, serverID, cmd string) (ExecResult, error) {
+	return runInput(ctx, p.passiveClient, serverID, cmd, "", false)
+}
+
+func (p *Pool) passiveClient(serverID string) (*Lease, error) {
+	p.mu.Lock()
+	sl := p.slots[serverID]
+	p.mu.Unlock()
+	if sl != nil && sl.mu.TryLock() {
+		defer sl.mu.Unlock()
+		if client := sl.client; client != nil && sl.sampling != client {
+			// NewSession can hang before a cancellable SSH channel exists.
+			// Reserve this client until the worker actually exits, so refreshes
+			// cannot accumulate blocked workers on an unresponsive peer.
+			sl.sampling = client
+			return &Lease{Client: client, ServerID: serverID, release: func() {
+				sl.mu.Lock()
+				defer sl.mu.Unlock()
+				if sl.sampling == client {
+					sl.sampling = nil
+				}
+			}}, nil
+		}
+	}
+	return nil, errors.New("no idle connection available for sampling")
+}
+
+func runInput(ctx context.Context, acquire func(string) (*Lease, error), serverID, cmd, input string, releaseOnCancel bool) (ExecResult, error) {
 	if err := ctx.Err(); err != nil {
 		return ExecResult{}, err
 	}
@@ -47,7 +81,7 @@ func (p *Pool) ExecInput(ctx context.Context, serverID, cmd, input string) (Exec
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		res, err := p.execInput(ctx, serverID, cmd, input)
+		res, err := execInput(ctx, acquire, serverID, cmd, input, releaseOnCancel)
 		done <- outcome{res, err}
 	}()
 	select {
@@ -61,8 +95,8 @@ func (p *Pool) ExecInput(ctx context.Context, serverID, cmd, input string) (Exec
 	}
 }
 
-func (p *Pool) execInput(ctx context.Context, serverID, cmd, input string) (ExecResult, error) {
-	l, err := p.Acquire(serverID)
+func execInput(ctx context.Context, acquire func(string) (*Lease, error), serverID, cmd, input string, releaseOnCancel bool) (ExecResult, error) {
+	l, err := acquire(serverID)
 	if err != nil {
 		return ExecResult{}, err
 	}
@@ -80,7 +114,9 @@ func (p *Pool) execInput(ctx context.Context, serverID, cmd, input string) (Exec
 		// our lease even if the peer never acknowledges the close.
 		_ = sess.Signal(ssh.SIGTERM)
 		_ = sess.Close()
-		l.Release()
+		if releaseOnCancel {
+			l.Release()
+		}
 	})
 	defer stop()
 	if err := ctx.Err(); err != nil {

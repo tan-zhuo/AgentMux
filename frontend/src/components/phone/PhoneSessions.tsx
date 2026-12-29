@@ -5,6 +5,8 @@ import { isDesktopKind, isLocalKind } from '../../lib/types'
 import { useAppStore, type Tab } from '../../store/useAppStore'
 import { useDialogs } from '../../store/useDialogs'
 import { useT } from '../../store/useI18n'
+import { cliName } from '../../lib/overview'
+import { BrandIcon } from '../BrandIcon'
 import { TerminalArea } from '../TerminalArea'
 import { TerminalKeyBar } from '../TerminalKeyBar'
 
@@ -38,6 +40,7 @@ function TabRow({ tab }: { tab: Tab }) {
   const t = useT()
   const context = useTabContext(tab)
   const Icon = tabIcons[tab.kind]
+  const command = useAppStore(s => tab.kind === 'agent' ? s.snapshot.agents.find(a => a.id === tab.agentId)?.command : undefined)
   return (
     <div className="ph-row">
       <button className="ph-pick" onClick={() => {
@@ -45,7 +48,9 @@ function TabRow({ tab }: { tab: Tab }) {
         store.setActiveTab(tab.id)
         store.setOverview(false)
       }}>
-        <span className="ph-glyph"><Icon size={21} /></span>
+        <span className="ph-glyph">
+          {command ? <BrandIcon brand={cliName(command)} size={21} fallback={Icon} /> : <Icon size={21} />}
+        </span>
         <span className="min-w-0 flex-1">
           <strong className="block truncate">{tab.title}</strong>
           <small className="block truncate">{context}</small>

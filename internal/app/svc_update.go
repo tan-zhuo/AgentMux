@@ -52,6 +52,9 @@ func (u *UpdateService) StartWatch(interval time.Duration) { u.startWatch(interv
 // returns just before the restart so the UI gets the answer.
 func (u *UpdateService) Apply() UpdateResult {
 	return u.apply(func(restartPath string) {
+		// The replacement opens the same database. Release the profile
+		// lock before spawning it, as the standalone updater does.
+		u.core.Shutdown()
 		_ = update.Relaunch(restartPath)
 		application.Get().Quit()
 	})

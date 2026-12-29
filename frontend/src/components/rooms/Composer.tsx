@@ -1,12 +1,25 @@
-import { ArrowUp, Bold, Check, Code, Italic, Maximize2, Minimize2, Smile, Sticker, Strikethrough, Type, AtSign, ChartNoAxesColumn, ChevronDown, CornerDownLeft, Crown, ListChecks, Reply, SendHorizontal, UserPlus, Users, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Sparkles } from 'lucide-react'
+import { setupRequest } from '../../lib/setupRequest'
+import { ProjectNotice } from './ProjectCard'
+import type { Draft } from './chatSession'
+import type { BossControl } from './useBoss'
+import { useBossText } from './bossText'
+import { rolePreset } from '../../lib/itRoles'
+import type { CloudAccount } from '../../lib/cloudAccounts'
+import { useDeliveryText } from './deliveryText'
+import { CloudUpload, ArrowUp, AtSign, Bold, CaseSensitive, ChartNoAxesColumn, Check, ChevronDown, Code, CornerDownLeft, Crown, Italic,
+  ListChecks, LoaderCircle, Maximize2, Minimize2, Reply, Search, Send, Smile, Sticker, Strikethrough, UserPlus, Users, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyEvent } from 'react'
+import { Tooltip } from '../Tooltip'
+import { BrandIcon } from '../BrandIcon'
 import { employeeCode } from '../../lib/staff'
 import { errText, orch, rooms } from '../../lib/api'
-import { knowledgeLabel, matchesMention, parseMentions, projectDocumentVersions, type Person, type RoomMessage } from '../../lib/rooms'
+import { LookupChoice } from './FileAccess'
+import { fileApproval, knowledgeLabel, matchesMention, parseMentions, projectDocumentVersions, type Person, type RoomMessage } from '../../lib/rooms'
 import { changeRequest } from '../../lib/changeReview'
 import { audienceText } from './changeAudienceText'
 import { replyState } from '../../lib/conversation'
-import { eligible, type RoomReplyRef, type TeamRun } from '../../lib/team'
+import { eligible, workflowFailure, type TeamRun } from '../../lib/team'
 import { changeOrchestration } from '../../lib/teamControl'
 import { confirmAction } from '../../store/useConfirm'
 import { useI18n, useT } from '../../store/useI18n'
@@ -20,25 +33,30 @@ const formats = [
 type Picker = 'all' | 'leads' | 'inline' | 'emoji' | 'fox' | 'keys'
 const sendKeys = 'agentmux.room.sendKeys'
 
-export interface Draft { ids: string[]; text: string; thread?: RoomReplyRef }
-
-export function Composer({ room, people, revision, runs, chat, draft, change, review, align, post, progress, disabled, configure, busy, setBusy }: {
+export function Composer({ simple,boss,deliver, cloudStaff, room, people, revision, runs, chat, change, review, align, post, progress, disabled, configure, busy, setBusy }: {
+  deliver: (goal: string, account?: string) => void
+  simple:boolean
+  boss:BossControl
+  cloudStaff: CloudAccount[]
   align: (goal: string) => void
   busy: boolean; setBusy: (value: boolean) => void
   revision: number; runs: Map<string, TeamRun>; chat: (run: TeamRun) => void
-  room: string; people: Person[]; draft: Draft; change: (next: Draft) => void; review: (p: Person[], text: string) => void
+  room: string; people: Person[]; change: (next: Draft) => void; review: (p: Person[], text: string) => void
   post: (message: RoomMessage) => void; progress: (ids: string[]) => void; disabled: boolean; configure: () => void
 }) {
+  const draft = useSyncExternalStore(boss.session.subscribe, boss.session.draft)
   const t = useT()
   const [error, warn] = useState('')
   const [picker, setPicker] = useState<Picker>()
   const mentions = picker === 'all' || picker === 'leads' || picker === 'inline'
   const expressions = picker === 'emoji' || picker === 'fox'
+  const [lookupFor, setLookupFor] = useState('')
   const [expanded, expand] = useState(false)
   const [formatting, format] = useState(false)
   const [ctrl, requireCtrl] = useState(() => {
     try { return localStorage.getItem(sendKeys) === 'ctrl' } catch { return false }
   })
+  const [query, find] = useState('')
   const [index, highlight] = useState(0)
   const [cursor, at] = useState(0)
   const textarea = useRef<HTMLTextAreaElement>(null)
@@ -48,27 +66,67 @@ export function Composer({ room, people, revision, runs, chat, draft, change, re
   const source = thread && replyState(thread, runs.get(thread.runId))
   const match = text.slice(0, cursor).match(/(?:^|\s)[@＠]([^\s@＠，。！？、,!?;]*)$/u)
   const byId = new Map(people.map(p => [p.id, p]))
-  const search = picker === 'inline' ? match?.[1] ?? '' : ''
-  const list = (picker === 'leads' ? people.filter(p => p.leads) : matchesMention(people, search))
-    .filter(p => !ids.includes(p.id))
+  const search = picker === 'inline' ? match?.[1] ?? '' : query
+  const pool = picker === 'leads' ? people.filter(p => p.leads) : people
+  const list = mentions ? matchesMention(pool, search).filter(p => !ids.includes(p.id)) : []
+  const dl = useDeliveryText()
+  const canDeliver = !thread && !ids.length
+  const clouds = canDeliver && mentions && picker !== 'leads'
+    ? cloudStaff.filter(a => a.name.toLowerCase().includes(search.trim().toLowerCase())) : []
+  const lang=useI18n(s=>s.lang)
+  const bt=useBossText()
+  const bots = canDeliver && mentions && picker !== 'leads' ? boss.people.filter(p=>
+    (p.name+' '+rolePreset(p.role,lang).title).toLowerCase().includes(search.trim().toLowerCase())) : []
+  const optionCount = clouds.length + list.length + bots.length
+  function botPick(name:string) {
+    if (disabled || busy) return
+    const goal=match&&picker==='inline'?text.slice(0,cursor-match[1].length-1)+text.slice(cursor):text
+    setPicker(undefined)
+    boss.local(false)
+    change({ids:[],chatId:boss.people.find(p=>p.name===name)?.id,text:'@'+name+' '+goal.trim()})
+    requestAnimationFrame(()=>textarea.current?.focus())
+  }
+  function cloudPick(account: CloudAccount) {
+    if (disabled || busy) return
+    setPicker(undefined)
+    const goal = match && picker === 'inline' ? text.slice(0,cursor-match[1].length-1)+text.slice(cursor) : text
+    deliver(goal.trim(),account.id)
+  }
   const reports = people.filter(p => p.profile?.managerId && ids.includes(p.profile.managerId) && !ids.includes(p.id))
   const label = audienceText(useI18n(s => s.lang))('change')
   const request = !thread && !ids.length ? changeRequest(text, people) : undefined
   const parsed = parseMentions(text, people)
   const chosen = [...new Set([...ids, ...parsed.ids])]
   const target = chosen.length === 1 ? byId.get(chosen[0]) : undefined
-  const targeted = !!(chosen.length || parsed.unresolved.length)
+  const address=text.trim().match(/^[@＠]([^\s，,:：]+)(?:[\s，,:：]+|$)/u)
+  const peer=canDeliver && address ? boss.people.find(p=>p.name.toLowerCase()===address[1].toLowerCase()):undefined
+  const ambiguous=peer && (chosen.length>0 || cloudStaff.some(a=>a.name.toLowerCase()===peer.name.toLowerCase()))
+  const targeted = !peer && !!(chosen.length || parsed.unresolved.length)
+  const speak=canDeliver && !targeted && !ambiguous && boss.enabled && request===undefined
+  const first=!people.length && !cloudStaff.length && !boss.state?.enabled && !boss.note
+  const question=peer&&address?text.trim().slice(address[0].length).trim():text.trim()
+  const botText = draft.quote ? '> ' + draft.quote.by + ' · ' + draft.quote.excerpt + '\n' + question : question
+  const plan=speak && !peer && !draft.quote && !draft.chatId ? boss.armed : undefined
+  const matches=!!plan && setupRequest(botText)
+  const willStart=matches && plan?.id===draft.setupId && !draft.discussOnly
   const asking = /^\/(?:status|进度|進度)[?？!！。]?$/i.test(parsed.body)
-    || !thread && /^(?:进度|進度|进度如何|進度如何|汇报进度|回報進度|進捗)[?？!！。]?$/.test(parsed.body)
+    || !speak && !thread && /^(?:进度|進度|进度如何|進度如何|汇报进度|回報進度|進捗)[?？!！。]?$/.test(parsed.body)
   const direct = request === undefined && target && eligible(target) && !parsed.unresolved.length && !asking
-  const placeholder = thread && target ? t('room.followup', { name: target.name }) : t('room.compose')
+  const blocked = !!boss.pending || !!boss.failed && !boss.failed.restored
+  const canSend = !blocked && !disabled && !busy && !!text.trim() && (!source || asking || source.state === 'ready')
+  const shortcut = t(ctrl ? 'room.ctrlSend' : 'room.enterSend')
+  const placeholder = thread && target ? t('room.followup', { name: target.name }) : speak||first ? bt('placeholder') : t('room.compose')
   useLayoutEffect(() => {
     const box = textarea.current!
     if (expanded) { box.style.removeProperty('height'); return }
-    // Size to the actual wrapped lines on embedded WebKit as well as Chromium.
+    // Modern WebViews can measure wrapping in the normal layout pass. The
+    // old reset/read/write sequence forced two layouts for every keystroke.
+    if (CSS.supports('field-sizing','content')) return
     const size = () => {
-      box.style.height = '0'
-      box.style.height = box.scrollHeight + 'px'
+      // Older WebKit: leave short, already fitting messages alone.
+      if (!box.style.height && box.scrollHeight <= box.clientHeight) return
+      box.style.removeProperty('height')
+      if (box.scrollHeight > box.clientHeight) box.style.height = box.scrollHeight + 'px'
     }
     size()
     let width = box.clientWidth
@@ -83,7 +141,7 @@ export function Composer({ room, people, revision, runs, chat, draft, change, re
     if (!box || disabled || busy) return false
     const next = insertRange(text, box.selectionStart, box.selectionEnd, value, close)
     if (!next) { warn(t('room.tooLong')); setPicker(undefined); return false }
-    change({ ...draft, text: next.text })
+    change(edited(next.text))
     warn('')
     at(next.end)
     requestAnimationFrame(() => {
@@ -112,18 +170,47 @@ export function Composer({ room, people, revision, runs, chat, draft, change, re
     if (matchMedia('(pointer:coarse)').matches) textarea.current?.blur()
     setPicker(picker === kind ? undefined : kind)
   }
+  function navigateMembers(e: ReactKeyEvent) {
+    if (!mentions || !optionCount || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return false
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault()
+      highlight(i => (i + (e.key === 'ArrowUp' ? -1 : 1) + optionCount) % optionCount)
+      return true
+    }
+    if (index < optionCount && (e.key === 'Enter' || (picker === 'inline' && e.key === 'Tab')) && !e.shiftKey) {
+      e.preventDefault()
+      if (picker === 'inline' && optionCount > 1 && !index && e.key === 'Enter' && parsed.unresolved.length) {
+        warn(t('room.unresolved'))
+      } else if (list[index]) add([list[index]])
+      else if(clouds[index-list.length]) cloudPick(clouds[index-list.length])
+      else botPick(bots[index-list.length-clouds.length].name)
+      return true
+    }
+    return false
+  }
   function clearThread() {
     approval.current = ''
     warn('')
     change({ ids: [], text })
     textarea.current?.focus()
   }
+  function edited(next:string):Draft {
+    const mention=(value:string)=>value.trim().match(/^[@＠]([^\s，,:：]+)/u)?.[1]?.toLowerCase()
+    const who = mention(next)
+    const person = who && boss.people.find(p=>p.name.toLowerCase()===who)
+    const destination = draft.text.trim() ? draft.destination : undefined
+    return {...draft,text:next,
+      setupId:!next.trim() ? undefined : draft.text.trim() ? draft.setupId : boss.armed?.id,
+      discussOnly:!!next.trim() && draft.discussOnly,
+      destination:next.trim() ? (destination ?? (boss.state ? boss.destination : undefined)) : undefined,
+      chatId:who===mention(text) && draft.chatId ? draft.chatId : person ? person.id : undefined}
+  }
   function type(next: string, position: number) {
     // A fresh leading mention starts a new conversation. Never forward the
     // quoted member's history to the new recipient, even on paste.
     const switching = thread && /^\s*[@＠]/u.test(next)
     if (switching) approval.current = ''
-    change(switching ? { ids: [], text: next } : { ...draft, text: next })
+    change(switching ? { ids: [], text: next } : edited(next))
     warn('')
     at(position)
     highlight(0)
@@ -132,7 +219,7 @@ export function Composer({ room, people, revision, runs, chat, draft, change, re
   function add(next: Person[]) {
     const selected = [...new Set([...ids, ...next.map(p => p.id)])]
     if (selected.length > 12) { warn(t('room.limit')); setPicker(undefined); return }
-    const start = match && picker ? cursor - match[1].length - 1 : cursor
+    const start = match && mentions ? cursor - match[1].length - 1 : cursor
     at(start)
     change({ ids: selected, text: text.slice(0, start) + text.slice(cursor) })
     setPicker(undefined)
@@ -144,6 +231,8 @@ export function Composer({ room, people, revision, runs, chat, draft, change, re
   }
   function toggle(kind: 'leads' | 'all') {
     highlight(0)
+    find('')
+    expand(false)
     const heads = people.filter(p => p.leads)
     if (kind === 'leads' && heads.length === 1) return add(heads)
     setPicker(picker === kind ? undefined : kind)
@@ -175,7 +264,7 @@ export function Composer({ room, people, revision, runs, chat, draft, change, re
   async function ask(p: Person) {
     const request = {
       roomId: room, directoryRevision: revision, hostName: p.host.name, path: p.workspace.remotePath,
-      cli: p.agent.command.trim(), member: { agentId: p.id, projectId: p.project.id, workspaceId: p.workspace.id,
+      cli: p.agent.command.trim(), member: { agentId: p.id, ...fileApproval(p, p.id === lookupFor), projectId: p.project.id, workspaceId: p.workspace.id,
         serverId: p.host.id, projectDocs: projectDocumentVersions(p), role: p.profile?.title ?? '' },
     }
     const fingerprint = JSON.stringify(request)
@@ -190,7 +279,10 @@ export function Composer({ room, people, revision, runs, chat, draft, change, re
         title: t('room.firstChat', { name: p.name }), message: t('room.firstDetail'),
         points: [
           [p.cli, p.host.name, p.project.name, p.workspace.name, p.workspace.remotePath].join(' · '),
-          t('room.resources', { n: p.profile?.skillIds?.length ?? 0, k: p.profile?.memoryIds?.length ?? 0 }),
+          t('room.resources', { n: (p.profile?.skillIds?.length ?? 0) + Number(!!p.roleSkill), k: p.profile?.memoryIds?.length ?? 0 }),
+          ...(p.files.length ? [t('room.fileAccess', { n: p.files.length }) + ' · ' + p.files.map(f => f.name + ' · v' + f.version).join('、'),
+            ...(request.member.lookup ? [t('room.lookupCost', { n: 1 })] : [t('room.autoFind')])] : []),
+          ...(p.roleSkill ? ['Skill · ' + p.roleSkill] : []),
           ...(p.knowledge.length ? [t('room.included') + ' · ' + p.knowledge.map(knowledgeLabel).join('、')] : []),
           t('room.context'), t('room.approved'),
         ],
@@ -205,9 +297,35 @@ export function Composer({ room, people, revision, runs, chat, draft, change, re
     chat(run)
   }
   async function submit(asTask = false) {
-    if (busy || disabled || !text.trim()) return
+    if (busy || blocked || disabled || !text.trim()) return
     setPicker(undefined)
     warn('')
+    if(ambiguous || draft.chatId && draft.chatId!==peer?.id)return warn(bt('conflict'))
+    if(draft.quote && (!speak || draft.quote.target!==(peer?.id??'assistant')))return warn(bt('conflict'))
+    if(peer && !question)return warn(t('room.goal'))
+    if(speak && botText.length>4000)return warn(t('room.tooLong'))
+    if(speak && !asTask && !asking) {
+      if (draft.destination && draft.destination !== boss.destination) {
+        const ok = await confirmAction({ title:bt('routeChanged'), message:bt('confirmRoute'),
+          points:[[peer?.name || bt('title'),boss.source?.name,boss.state?.model].filter(Boolean).join(' · ')],
+          confirmLabel:t('room.send'), tone:'info' })
+        if (!ok || draft !== boss.session.draft() || !textarea.current?.isConnected) return
+      }
+      if (boss.failed?.restored) boss.session.clear()
+      void boss.speak(peer,botText,willStart?plan?.id:undefined)
+      expand(false)
+      if (!matchMedia('(pointer:coarse)').matches) textarea.current?.focus({ preventScroll:true })
+      return
+    }
+    if (canDeliver && !chosen.length && /^[@＠]/u.test(text.trim())) {
+      const line = text.trim().slice(1)
+      const found = cloudStaff.filter(a => line.toLowerCase().startsWith(a.name.toLowerCase()) &&
+        (!line[a.name.length] || /[\s，,:：]/u.test(line[a.name.length])))
+      if (found.length === 1) {
+        const account = found[0]
+        return deliver(line.slice(account.name.length).replace(/^[\s，,:：]+/u, ''), account.id)
+      }
+    }
     if (request !== undefined) return align(request)
     if (parsed.unresolved.length) return warn(t('room.unresolved') + ' · @' + parsed.unresolved.join(' @'))
     if (thread && (!target || target.id !== thread.agentId || asTask)) return warn(t('room.switch'))
@@ -228,6 +346,9 @@ export function Composer({ room, people, revision, runs, chat, draft, change, re
         await ask(target)
         return
       }
+      if(!boss.note && (first || boss.state?.unavailable || !boss.state)) {
+        boss.show(true);return
+      }
       const message = await rooms.post(room, text.trim())
       post(message)
       change({ ids: [], text: '' })
@@ -236,36 +357,101 @@ export function Composer({ room, people, revision, runs, chat, draft, change, re
       const reason = errText(e)
       if (reason.includes('another team is active')) warn(t('room.busy'))
       else if (reason.includes('the quoted reply is unavailable')) warn(t('room.unavailableReply'))
-      else warn(reason)
+      else warn(workflowFailure(reason, t))
     } finally {
       setBusy(false)
       requestAnimationFrame(() => textarea.current?.focus({ preventScroll: true }))
     }
   }
   return <div className="rw-compose" data-panel={expressions} ref={shell}>
+    {canDeliver && !targeted && !asking && !request && (boss.state?.enabled || boss.state?.unavailable) && <div className="ba-flag">
+      <button className="ba-toggle" disabled={busy} onClick={()=>boss.show(true)}>
+        {boss.enabled && boss.source ? <BrandIcon brand={boss.source.provider} size={15} fallback={Sparkles}/> : <Sparkles size={14}/>}
+        <span>{boss.enabled ? [peer?.name||bt('title'),boss.source?.name].filter(Boolean).join(' · ') : boss.note?bt('note'):bt('connect')}</span>
+      </button>
+
+      {boss.state?.enabled && (!peer || boss.note) && !boss.pending && <button className="ba-note" disabled={busy} title={bt('local')} onClick={()=>{ boss.local(!boss.note); change({...draft,destination:undefined}) }}>
+        {boss.note ? bt('title') : bt('note')}
+      </button>}
+    </div>}
+    {plan && (!text.trim() || matches) && !boss.pending && <ProjectNotice state={plan} matches={matches} willStart={willStart}
+      toggle={()=>change({...draft,setupId:plan.id,discussOnly:willStart})}/>}
+    {boss.failed && <div className="mx-send-error" role="alert">
+      <div><strong>{boss.failed.error}</strong>
+        {!boss.failed.restored && <p>{boss.failed.draft.text}</p>}
+      </div>
+      {!boss.failed.restored && <button className="rw-link" onClick={()=>{
+        if (draft.text || draft.ids.length || draft.thread) return warn(bt('keepDraft'))
+        change(boss.failed!.draft)
+        boss.session.clear()
+        textarea.current?.focus()
+      }}>{bt('restore')}</button>}
+      <button className="rw-icon" aria-label={t('common.close')} onClick={boss.session.clear}><X size={16}/></button>
+    </div>}
+    {draft.quote && <div className="mx-quote-preview">
+      <Reply size={15}/><strong>{draft.quote.by}</strong>
+      <span title={draft.quote.excerpt}>{draft.quote.excerpt}</span>
+      <button className="rw-icon" aria-label={t('common.close')} onClick={()=>change({...draft,quote:undefined})}><X size={16}/></button>
+    </div>}
     {error && <p role="alert">{error}</p>}
+    {target && !asking && !request && <LookupChoice people={[target]} selected={lookupFor === target.id} compact
+      change={yes => setLookupFor(yes ? target.id : '')} disabled={disabled || busy}/>}
     <div className="rw-box" aria-busy={busy} data-expanded={expanded}>
-       {mentions && <div className="rw-picker" role="listbox" id="room-picks" aria-label={t('room.mention')}>
-        <div className="rw-row"><small>{t(picker === 'leads' ? 'room.leadPick' : 'room.mention')}</small>
-          {picker === 'all' && people.length > 1 && people.length <= 12 &&
+      {mentions && <section className="rw-picker">
+        <div className="rw-row">
+          <small>{t(picker === 'leads' ? 'room.leadPick' : 'room.mention')}</small>
+          {picker === 'all' && !query && people.length > 1 && people.length <= 12 &&
             <button className="rw-link" onClick={() => add(people)}><Users size={14}/>{t('room.allMembers')}</button>}
           <button className="rw-icon" aria-label={t('common.close')} onClick={() => setPicker(undefined)}><X /></button>
         </div>
-        {picker !== 'leads' && !thread && !ids.length && people.length > 1 &&
-          (picker === 'all' || text.trim() === '@' || request !== undefined) &&
-          <button className="rw-option rw-align" onClick={() => {
-            setPicker(undefined)
-            align(request ?? text.trim().replace(/^[@＠]$/, ''))
-          }}><Users size={18}/><strong>{label}</strong></button>}
-        {list.map((p, i) => <button role="option" key={p.id} id={'room-option-' + i} aria-selected={index === i}
-          className="rw-option" onClick={() => add([p])}>
-          <Avatar person={p} size={30}/><span className="rw-meta"><strong>{p.name}</strong>
-            <small>{[employeeCode(p.agent.employeeNo), p.profile?.title, p.department, p.project.name, p.host.name, p.cli].filter(Boolean).join(' · ')}</small></span>
-          {p.leads && <Crown size={15}/>} {index === i && <CornerDownLeft size={15}/>}
-        </button>)}
-        {!list.length && <p className="rw-note">{t(picker === 'leads' ? 'room.noLead' : 'room.noMatch')}
-          {picker === 'leads' && <button className="rw-link" onClick={() => { setPicker(undefined); configure() }}>{t('room.settings')}</button>}</p>}
-      </div>}
+        {picker !== 'inline' && <label className="rw-search-field">
+          <Search size={15}/>
+          <input role="combobox" aria-expanded="true" aria-controls="room-picks" aria-autocomplete="list"
+            autoFocus={!matchMedia('(pointer:coarse)').matches} value={query} placeholder={t('room.search')}
+            aria-label={t('room.search')} aria-activedescendant={index < optionCount ? 'room-option-' + index : undefined}
+            onChange={e => { find(e.target.value); highlight(0) }} onKeyDown={navigateMembers}/>
+          {query && <button onClick={() => { find(''); highlight(0) }} aria-label={t('overview.clear')}><X size={15}/></button>}
+        </label>}
+        <div className="rw-member-options">
+          {picker !== 'leads' && !thread && !ids.length && people.length > 1 &&
+            (picker === 'all' ? !query : text.trim() === '@' || request !== undefined) &&
+            <button className="rw-option rw-align" onClick={() => {
+              setPicker(undefined)
+              align(request ?? text.trim().replace(/^[@＠]$/, ''))
+            }}><span><Users size={17}/></span><strong>{label}</strong></button>}
+          <div role="listbox" id="room-picks" aria-label={t('room.mention')}>
+            {list.map((p, i) => <button role="option" key={p.id} id={'room-option-' + i} aria-selected={index === i}
+              className="rw-option" onClick={() => add([p])}>
+              <Avatar person={p} size={34}/>
+              <span className="rw-meta">
+                <span className="rw-suggest-name">
+                  <strong>{p.name}</strong>
+                  {p.leads && <Crown size={14}/>}
+                  <small>{employeeCode(p.agent.employeeNo)}</small>
+                </span>
+                <small>{[p.profile?.title, p.department, p.cli, p.host.name, p.project.name].filter(Boolean).join(' · ')}</small>
+              </span>
+              {index === i && <CornerDownLeft size={15}/>}
+            </button>)}
+            {clouds.map((a, offset) => <button role="option" key={a.id} id={'room-option-' + (list.length+offset)}
+              aria-selected={index === list.length+offset} className="rw-option rw-cloud-option" onClick={() => cloudPick(a)}>
+              <span className="ba-cloud-mark"><BrandIcon brand={a.provider} size={21} fallback={CloudUpload}/></span>
+              <span className="rw-meta"><strong>{a.name}</strong>
+                <small>{dl('title')} · {a.provider} · {a.repository || a.label}</small></span>
+              {index === list.length+offset && <CornerDownLeft size={15}/>}
+            </button>)}
+            {bots.map((p,n)=>{
+              const pos=list.length+clouds.length+n
+              return <button key={p.id} role="option" id={'room-option-'+pos} className="rw-option ba-option" aria-selected={index===pos} onClick={()=>botPick(p.name)}>
+                <Avatar person={p} size={34}/><span className="rw-meta"><strong>{p.name}</strong><small>{rolePreset(p.role,lang).title} · {bt('staff')}</small></span>
+                {index===pos && <CornerDownLeft size={15}/>}
+              </button>
+            })}
+          </div>
+          {!optionCount && <p className="rw-note">{t(picker === 'leads' && !query ? 'room.noLead' : 'room.noMatch')}
+            {picker === 'leads' && !query && <button className="rw-link" onClick={() => { setPicker(undefined); configure() }}>{t('room.settings')}</button>}</p>}
+        </div>
+      </section>}
       {thread && source && <div className="rw-continuation">
         <Reply size={15} />
         <div className="rw-meta">
@@ -276,9 +462,12 @@ export function Composer({ room, people, revision, runs, chat, draft, change, re
           onClick={clearThread}><X /></button>
       </div>}
       {!thread && ids.length > 0 && <div className="rw-picks">
-        {ids.map(id => <button key={id} disabled={busy} title={t('room.remove')} onClick={() => { change({ text, ids: ids.filter(i => i !== id) }); warn('') }}>
-          @{byId.get(id)?.name || t('room.missing')} <X size={13} />
-        </button>)}
+        {ids.map(id => {
+          const p = byId.get(id)
+          return <button key={id} disabled={busy} title={t('room.remove')} onClick={() => { change({ text, ids: ids.filter(i => i !== id) }); warn('') }}>
+            {p && <Avatar person={p} size={21}/>}<span>@{p?.name || t('room.missing')}</span><X size={13} />
+          </button>
+        })}
         {reports.length > 0 && <button disabled={busy} onClick={() => add(reports)}><UserPlus size={14} />{t('room.invite')} · {reports.length}</button>}
       </div>}
       {formatting && <div className="rw-format-bar">
@@ -289,8 +478,8 @@ export function Composer({ room, people, revision, runs, chat, draft, change, re
       </div>}
       <div className="rw-entry">
       <textarea ref={textarea} rows={1} disabled={disabled || busy} placeholder={placeholder} aria-label={placeholder}
-        aria-autocomplete="list" aria-controls={mentions ? 'room-picks' : undefined}
-        aria-activedescendant={mentions && list[index] ? 'room-option-' + index : undefined}
+        aria-autocomplete="list" aria-controls={picker === 'inline' ? 'room-picks' : undefined}
+        aria-activedescendant={picker === 'inline' && index < optionCount ? 'room-option-' + index : undefined}
         onPointerDown={() => setPicker(undefined)} onSelect={e => at(e.currentTarget.selectionStart)}
         value={text} maxLength={4000} onChange={e => type(e.target.value, e.target.selectionStart)}
         onKeyDown={e => {
@@ -298,72 +487,81 @@ export function Composer({ room, people, revision, runs, chat, draft, change, re
           if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
           if (picker && e.key === 'Escape') { e.preventDefault(); setPicker(undefined); return }
           if (expanded && e.key === 'Escape') { e.preventDefault(); expand(false); return }
+          if (draft.quote && e.key === 'Escape') { e.preventDefault(); change({...draft,quote:undefined}); return }
           if (thread && e.key === 'Escape') { e.preventDefault(); clearThread(); return }
           if (e.ctrlKey || e.metaKey) {
             const marker = ({ b: '**', i: '*', e: '\x60' } as Record<string, string>)[e.key.toLowerCase()]
             if (marker && !e.shiftKey) { e.preventDefault(); setPicker(undefined); insert(marker, marker); return }
           }
-          if (mentions && list.length && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-            e.preventDefault()
-            highlight(i => (i + (e.key === 'ArrowUp' ? -1 : 1) + list.length) % list.length)
-            return
-          }
-          if (mentions && list[index] && (e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) {
-            if (picker === 'inline' && list.length > 1 && !index && e.key === 'Enter' && parsed.unresolved.length) {
-              e.preventDefault()
-              warn(t('room.unresolved'))
-              return
-            }
-            e.preventDefault(); add([list[index]]); return
-          }
+          if (e.key === 'Enter' && e.repeat) { e.preventDefault(); return }
+          if (navigateMembers(e)) return
           if (e.key === 'Enter' && !e.shiftKey && (e.ctrlKey || e.metaKey || (!ctrl && !matchMedia('(pointer:coarse)').matches))) {
             e.preventDefault()
             void submit()
           }
         }} />
-        <button className="rw-icon rw-expand-input" title={t(expanded ? 'room.shrinkInput' : 'room.expandInput')}
-          aria-label={t(expanded ? 'room.shrinkInput' : 'room.expandInput')} aria-expanded={expanded}
-          onClick={() => { expand(!expanded); setPicker(undefined); textarea.current?.focus({ preventScroll: true }) }}>
-          {expanded ? <Minimize2/> : <Maximize2/>}
-        </button>
+        <Tooltip label={t(expanded ? 'room.shrinkInput' : 'room.expandInput')}>
+          <button className="rw-icon rw-expand-input" aria-label={t(expanded ? 'room.shrinkInput' : 'room.expandInput')}
+            aria-expanded={expanded} onClick={() => { expand(!expanded); setPicker(undefined); textarea.current?.focus({ preventScroll: true }) }}>
+            {expanded ? <Minimize2/> : <Maximize2/>}
+          </button>
+        </Tooltip>
       </div>
       <div className="rw-compose-bar">
-        <button className="rw-icon rw-emoji-toggle" title={t('room.expressions')} aria-label={t('room.expressions')}
-          aria-expanded={picker === 'emoji'} aria-controls={expressions ? 'room-expressions' : undefined}
-          disabled={busy || disabled} onClick={() => popup('emoji')}><Smile/></button>
-        <button className="rw-icon rw-sticker-toggle" title={t('room.sticker')} aria-label={t('room.sticker')}
-          aria-expanded={picker === 'fox'} disabled={busy || disabled} onClick={() => popup('fox')}><Sticker/></button>
-        <button className="rw-icon rw-style-toggle" title={t('room.style')} aria-label={t('room.style')}
-          aria-pressed={formatting} onClick={() => { format(!formatting); setPicker(undefined) }}><Type/></button>
-        {!thread && <>
-          <button disabled={busy} className="rw-icon" aria-label={t('room.mention')} title={t('room.mention')} onClick={() => toggle('all')}><AtSign/></button>
-          <button disabled={busy} className="rw-link rw-lead" onClick={() => toggle('leads')} title={t('room.leadPick')}
+        <Tooltip label={t('room.style')}>
+          <button className="rw-icon rw-style-toggle" aria-label={t('room.style')}
+            aria-pressed={formatting} onClick={() => { format(!formatting); setPicker(undefined) }}><CaseSensitive/></button>
+        </Tooltip>
+        <Tooltip label={t('room.expressions')}>
+          <button className="rw-icon rw-emoji-toggle" aria-label={t('room.expressions')}
+            aria-expanded={picker === 'emoji'} aria-controls={expressions ? 'room-expressions' : undefined}
+            disabled={busy || disabled} onClick={() => popup('emoji')}><Smile/></button>
+        </Tooltip>
+        {!thread && <Tooltip label={t('room.mention')}>
+          <button disabled={busy} className="rw-icon rw-mention-toggle" aria-label={t('room.mention')}
+            aria-expanded={picker === 'all' || picker === 'inline'} onClick={() => toggle('all')}><AtSign/></button>
+        </Tooltip>}
+        <Tooltip label={t('room.sticker')}>
+          <button className="rw-icon rw-sticker-toggle" aria-label={t('room.sticker')}
+            aria-expanded={picker === 'fox'} disabled={busy || disabled} onClick={() => popup('fox')}><Sticker/></button>
+        </Tooltip>
+        {canDeliver && (!simple || !!cloudStaff.length) && <Tooltip label={dl('title')}>
+          <button disabled={disabled || busy} className="rw-link rw-cloud-assign" aria-label={dl('title')}
+            onClick={() => { setPicker(undefined); deliver(text.trim()) }}><CloudUpload/><span>{dl('title')}</span></button>
+        </Tooltip>}
+        {!first && <i className="rw-compose-divider"/>}
+        {!thread && !!people.length && <Tooltip label={t('room.leadPick')}>
+          <button disabled={busy} className="rw-link rw-lead" onClick={() => toggle('leads')} aria-expanded={picker === 'leads'}
             aria-label={t('room.leadPick')}><Crown/><span>@{t('room.leader')}</span><ChevronDown/></button>
-        </>}
-        <i className="rw-compose-divider"/>
-        <button disabled={busy} className="rw-link rw-summary-toggle" title={t('room.summary')} aria-label={t('room.summary')}
-          onClick={() => { setPicker(undefined); progress(chosen) }}><ChartNoAxesColumn/><span>{t('room.summary')}</span></button>
+        </Tooltip>}
+        {!first && <Tooltip label={t('room.summary')}>
+          <button disabled={busy} className="rw-link rw-summary-toggle" aria-label={t('room.summary')}
+            onClick={() => { setPicker(undefined); progress(chosen) }}><ChartNoAxesColumn/><span>{t('room.summary')}</span></button>
+        </Tooltip>}
         {direct && !thread && <button className="rw-link rw-as-task" title={t('room.plan')} aria-label={t('room.plan')}
           disabled={disabled || busy || !parsed.body} onClick={() => void submit(true)}><ListChecks/><span>{t('room.plan')}</span></button>}
         <div className="rw-send-as">
-          {text.length >= 3600 ? <small>{text.length}/4000</small> :
+          {!text && !thread && !ids.length ? <small className="rw-shortcut">{shortcut}</small> :
+            text.length >= 3600 ? <small>{text.length}/4000</small> :
+            speak ? <small>{peer?'@'+peer.name:bt('title')}</small> :
             request !== undefined ? <small title={label}>{label}</small> :
-            !thread && <small title={t(direct ? 'room.talk' : !targeted ? 'room.note' : 'room.readonly')}>
+            !thread && !!text.trim() && <small title={t(direct ? 'room.talk' : !targeted ? 'room.note' : 'room.readonly')}>
               {direct ? t('room.talk') : !targeted ? t('room.local') : ''}
             </small>}
         </div>
-        <div className="rw-send-group">
+        <div className="rw-send-group" data-ready={canSend}>
           <button className="rw-btn rw-primary"
-            title={t(ctrl ? 'room.ctrlSend' : 'room.enterSend')}
+            title={shortcut}
             aria-label={t(asking ? 'room.summary' : targeted && !direct ? 'room.next' : 'room.send')}
-            disabled={disabled || busy || !text.trim() || !!(!asking && source && source.state !== 'ready')} onClick={() => void submit()}>
+            disabled={!canSend} onClick={() => void submit()}>
             <span>{t(asking ? 'room.summary' : targeted && !direct ? 'room.next' : 'room.send')}</span>
-            <SendHorizontal className="rw-send-plane"/><ArrowUp className="rw-send-up"/>
+            {busy || boss.pending ? <LoaderCircle className="rw-sending"/> : <><Send className="rw-send-plane"/><ArrowUp className="rw-send-up"/></>}
           </button>
           <button className="rw-send-keys" onClick={() => popup('keys')} aria-expanded={picker === 'keys'}
             title={t('room.sendKeys')} aria-label={t('room.sendKeys')}><ChevronDown size={14}/></button>
         </div>
         {picker === 'keys' && <div className="rw-key-menu" role="group" aria-label={t('room.sendKeys')}>
+          <small>{t('room.sendKeys')}</small>
           {[false, true].map(v => <button key={String(v)} aria-pressed={ctrl === v} onClick={() => {
             requireCtrl(v)
             try { localStorage.setItem(sendKeys, v ? 'ctrl' : 'enter') } catch { /* session only */ }

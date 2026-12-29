@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"strings"
 	"time"
 )
@@ -66,6 +67,9 @@ func saveRoomRoster(tx *sql.Tx, revision int, body []byte, removed []string) err
 		if _, err := tx.Exec("DELETE FROM room_messages WHERE room_id=?", id); err != nil {
 			return err
 		}
+		if _, err := tx.Exec("DELETE FROM room_plugins WHERE room_id=?", id); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -81,6 +85,16 @@ func (s *Store) SaveRoomEmployee(a Agent, hire bool, revision int, payload strin
 // SaveRoomEmployees changes the whole roster in one transaction, including
 // the generated employee numbers. A failed row leaves no partial hires.
 func (s *Store) SaveRoomEmployees(agents []Agent, hire bool, revision int, payload string) ([]Agent, error) {
+	return s.saveRoomEmployees(agents, hire, revision, payload, nil)
+}
+
+// HireRoomEmployees pins the workspace checked by the caller. Moving a
+// workspace to another project or host does not revise the room directory.
+func (s *Store) HireRoomEmployees(ws Workspace, agents []Agent, revision int, payload string) ([]Agent, error) {
+	return s.saveRoomEmployees(agents, true, revision, payload, &ws)
+}
+
+func (s *Store) saveRoomEmployees(agents []Agent, hire bool, revision int, payload string, approved *Workspace) ([]Agent, error) {
 	if len(agents) == 0 || !hire && len(agents) != 1 {
 		return nil, errors.New("expected hires or a single archive transition")
 	}
@@ -98,9 +112,21 @@ func (s *Store) SaveRoomEmployees(agents []Agent, hire bool, revision int, paylo
 	if err := saveRoomRoster(tx, revision, body, nil); err != nil {
 		return nil, err
 	}
+	if approved != nil {
+		ws, err := scanWorkspace(tx.QueryRow(`SELECT `+workspaceCols+` FROM workspaces WHERE id=?`, approved.ID))
+		if err != nil {
+			return nil, err
+		}
+		if ws.ProjectID != approved.ProjectID || ws.ServerID != approved.ServerID || ws.RemotePath != approved.RemotePath || !maps.Equal(ws.Env, approved.Env) {
+			return nil, errors.New("workspace changed, review employee placement again")
+		}
+	}
 	saved := make([]Agent, len(agents))
 	for i, a := range agents {
 		if hire {
+			if approved != nil && a.WorkspaceID != approved.ID {
+				return nil, errors.New("unexpected employee workspace")
+			}
 			a.CreatedAt = time.Now().Unix()
 			a.Status = StatusUnknown
 			if err := insertAgent(tx, a); err != nil {
@@ -127,6 +153,7 @@ func (s *Store) SaveRoomEmployees(agents []Agent, hire bool, revision int, paylo
 }
 
 type RoomMessage struct {
+	Assistant        *RoomAssistant `json:"assistant,omitempty"`
 	ID               int64          `json:"id"`
 	RoomID           string         `json:"roomId"`
 	Text             string         `json:"text"`
@@ -164,6 +191,9 @@ func (s *Store) PostRoomSticker(revision int, roomID, stickerID string) (RoomMes
 }
 
 func (s *Store) postRoomMessage(revision int, roomID, text, stickerID string) (RoomMessage, error) {
+	if strings.HasPrefix(text, assistantPrefix) {
+		return RoomMessage{}, errors.New("invalid message")
+	}
 	body, err := s.cipher.Seal(text)
 	if err != nil {
 		return RoomMessage{}, err
@@ -209,6 +239,12 @@ func (s *Store) scanRoomMessage(row interface{ Scan(...any) error }, roomID stri
 	var err error
 	if m.Text, err = s.cipher.Open(body); err != nil {
 		return RoomMessage{}, err
+	}
+	if m.RunID == "" {
+		m.Text, m.Assistant, err = decodeAssistant(m.Text)
+		if err != nil {
+			return RoomMessage{}, err
+		}
 	}
 	if m.Sticker, err = s.cipher.Open(sticker); err != nil {
 		return RoomMessage{}, err

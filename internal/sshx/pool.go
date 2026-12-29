@@ -95,6 +95,7 @@ type slot struct {
 	serverID  string
 	mu        sync.Mutex
 	client    *ssh.Client
+	sampling  *ssh.Client // at most one passive probe per live client
 	refs      int
 	lastUsed  time.Time
 	jumpLease *Lease
@@ -386,6 +387,7 @@ func (sl *slot) teardownLocked() {
 	if sl.client != nil {
 		_ = sl.client.Close()
 		sl.client = nil
+		sl.sampling = nil
 	}
 	if sl.jumpLease != nil {
 		sl.jumpLease.Release()

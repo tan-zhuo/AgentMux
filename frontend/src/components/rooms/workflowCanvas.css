@@ -191,3 +191,12 @@
   .wc-board .wc-map { display: none; }
   .wc-tools .wc-mode-move span { display: none; }
 }
+
+.wc-top .wc-staffing[aria-pressed=true] { background: var(--am-tint); color: var(--am-accent); }
+@media (max-width: 1000px) {
+  .wc-top .wc-staffing span { display: none; }
+  .wc-top .wc-staffing { padding-inline: 5px; }
+}
+@media (max-width: 480px) {
+  .wc-top .wc-staffing { border: 0; background: transparent; }
+}

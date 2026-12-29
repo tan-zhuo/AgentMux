@@ -155,7 +155,7 @@ print(os.path.basename(os.getcwd()) + "已收到")
       assert.match(text, /订单接口约定 · v3/)
     }
     assert.doesNotMatch(await $('.wf-preview').innerText(), /金额使用整数|旧版单位|小满/)
-    assert(!calls.some(name => /\.(RoomChat|TeamPlan|TeamStart|TeamRetry|Launch|Send)$/.test(name)))
+    assert(!calls.some(name => /\.(RoomChat|TeamPlan|TeamStart|TeamSubmit|TeamRetry|Launch|Send)$/.test(name)))
     assert.deepEqual(await rpc('OrchService.TeamRuns') || [], [])
     assert.deepEqual(await rpc('OrchService.RoomMessages', 'all', 0) || [], [])
     await page.reload()

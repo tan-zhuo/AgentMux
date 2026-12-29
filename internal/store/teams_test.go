@@ -42,7 +42,12 @@ func TestTeamSnapshots(t *testing.T) {
 	if _, err := s.SaveTeam(draft, "second browser tab"); err == nil {
 		t.Fatal("stale approval succeeded")
 	}
-	if err := s.InterruptTeams(); err != nil {
+	if ids, err := s.RunningTeamIDs(); err != nil || len(ids) != 1 || ids[0] != running.ID {
+		t.Fatal(ids, err)
+	}
+	cancelled := running
+	cancelled.Status = "cancelled"
+	if _, err := s.SaveTeam(cancelled, "new assignments"); err != nil {
 		t.Fatal(err)
 	}
 	info, payload, err := s.GetTeam(draft.ID)

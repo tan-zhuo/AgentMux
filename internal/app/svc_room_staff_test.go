@@ -387,3 +387,21 @@ func TestRoomEmployeeBatchConcurrentHire(t *testing.T) {
 		t.Fatal("lost explicit avatar or started a session")
 	}
 }
+
+func TestRoomEmployeePortraitPool(t *testing.T) {
+	counts := map[string]int{"🐼": 1, "portrait:4": 1}
+	for i := 0; i < 143; i++ {
+		avatar := nextEmployeeAvatar(counts)
+		if avatar == "" || counts[avatar] != 0 {
+			t.Fatal("reused avatar before pool was exhausted", avatar)
+		}
+		counts[avatar]++
+	}
+	for i := 0; i < 144; i++ {
+		avatar := nextEmployeeAvatar(counts)
+		if counts[avatar] != 1 || avatar == "🐼" {
+			t.Fatal("unbalanced avatar fallback", avatar)
+		}
+		counts[avatar]++
+	}
+}

@@ -38,7 +38,7 @@ print("已收到" + turn["question"])
     const before = prompts().length
     function assertInvocations(n) {
       assert.equal(calls.filter(name => name.endsWith('OrchService.RoomChat')).length, n)
-      assert(!calls.some(name => /\.(TeamPlan|TeamStart|TeamRetry|Launch|Send)$/.test(name)))
+      assert(!calls.some(name => /\.(TeamPlan|TeamStart|TeamSubmit|TeamRetry|Launch|Send)$/.test(name)))
       assert.equal(prompts().length, before + n)
     }
     const label = phone ? '手机端' : '桌面端'

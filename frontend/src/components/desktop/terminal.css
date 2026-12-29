@@ -33,7 +33,7 @@
 .dterm-tab[data-visible='true'] { color: var(--d-txt); background: var(--d-field); }
 .dterm-tab[data-current='true'] { color: var(--d-ink); background: transparent; }
 .dterm-tab .d-mark { width: 18px; height: 18px; background: none; }
-.dterm-tab .d-mark svg { width: 17px; height: 17px; }
+.dterm-tab .d-mark .am-brand { width: 17px; height: 17px; }
 .dterm-label { max-width: 180px; min-width: 0; cursor: pointer; }
 .dterm-controls { padding-inline: 8px 14px; gap: 4px; }
 .dterm-controls button {

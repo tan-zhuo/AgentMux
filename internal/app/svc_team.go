@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,9 @@ import (
 )
 
 type TeamMember struct {
+	SkillStamp  string         `json:"skillStamp,omitempty"`
+	Files       map[string]int `json:"files,omitempty"`
+	Lookup      bool           `json:"lookup,omitempty"`
 	ProjectDocs map[string]int `json:"projectDocs,omitempty"`
 	AgentID     string         `json:"agentId"`
 	Role        string         `json:"role"`
@@ -50,6 +54,7 @@ type TeamAssignment struct {
 }
 
 type TeamTask struct {
+	Sources    []KnowledgeSource  `json:"sources,omitempty"`
 	ActiveStep int                `json:"activeStep,omitempty"`
 	Dialogue   []HandoffTurn      `json:"dialogue,omitempty"`
 	Exchanges  []WorkflowExchange `json:"exchanges,omitempty"`
@@ -76,6 +81,7 @@ type TeamTask struct {
 }
 
 type TeamAttempt struct {
+	Sources   []KnowledgeSource  `json:"sources,omitempty"`
 	Dialogue  []HandoffTurn      `json:"dialogue,omitempty"`
 	Exchanges []WorkflowExchange `json:"exchanges,omitempty"`
 	Repair    *WorkflowRepair    `json:"repair,omitempty"`
@@ -89,6 +95,8 @@ type TeamAttempt struct {
 }
 
 type TeamRun struct {
+	Delivery *Delivery     `json:"delivery,omitempty"`
+	Intake   *TeamIntake   `json:"intake,omitempty"`
 	Workflow *WorkflowSpec `json:"workflow,omitempty"`
 	store.TeamInfo
 	Planner string         `json:"planner"`
@@ -102,6 +110,8 @@ type TeamRun struct {
 // Targets and patches are never client-provided, never emitted to SSE, and
 // persisted inside the encrypted payload for resumable retries.
 type teamRecord struct {
+	Binding  *deliveryBinding `json:",omitempty"`
+	PMTarget string           `json:",omitempty"`
 	TeamRun
 	Targets           []string
 	Patches           []string
@@ -130,35 +140,54 @@ func (o *OrchService) TeamPatch(id string, revision, index int) (string, error) 
 }
 
 func (o *OrchService) loadTeam(id string) (teamRecord, error) {
+	return loadTeamRecord(o.core.Store, id)
+}
+
+func loadTeamRecord(st *store.Store, id string) (teamRecord, error) {
 	var r teamRecord
-	info, payload, err := o.core.Store.GetTeam(id)
+	info, payload, err := st.GetTeam(id)
 	if err != nil {
 		return r, err
 	}
 	if err = json.Unmarshal([]byte(payload), &r); err != nil {
 		return r, err
 	}
+	// A public status index cannot elevate an unapproved todo into work.
+	if (info.Status == "queued" || info.Status == "scheduled") &&
+		(r.Status != info.Status || r.Intake == nil || r.ID != id || r.RoomID != info.RoomID || r.Chat) {
+		return r, errors.New("invalid pending approval")
+	}
 	// The list index is only a projection. Use the encrypted snapshot to
 	// decide which execution and retry rules apply to this record.
 	info.Chat = r.Chat
+	// Earlier releases only updated the index on restart.
+	legacyInterruption := info.Status == "cancelled" && r.Status == "running"
 	r.TeamInfo = info
 	if info.Status == "cancelled" {
-		r.interrupt()
+		r.interrupt(legacyInterruption)
 	}
 	return r, nil
 }
 
-func (o *OrchService) saveTeam(r *teamRecord) error {
+func persistTeam(st *store.Store, r *teamRecord) error {
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}
 	r.TeamInfo.RoomReply = latestRoomReply(r.TeamRun)
-	i, err := o.core.Store.SaveTeamForRoom(r.TeamInfo, string(raw), r.directoryRevision)
+	i, err := st.SaveTeamForRoom(r.TeamInfo, string(raw), r.directoryRevision)
 	if err != nil {
 		return err
 	}
 	r.TeamInfo = i
+	return nil
+}
+
+func (o *OrchService) saveTeam(r *teamRecord) error {
+	if err := persistTeam(o.core.Store, r); err != nil {
+		return err
+	}
+	i := r.TeamInfo
 	if i.RoomID != "" && i.Revision == 1 {
 		o.core.Emit("rooms:changed", i.RoomID)
 	}
@@ -232,11 +261,22 @@ func (o *OrchService) TeamPlan(req TeamRequest) (TeamRun, error) {
 	if req.Mode != "parallel" && req.Mode != "pipeline" && req.Mode != "review" {
 		return TeamRun{}, errors.New("unknown team mode")
 	}
-	ctx, release, err := o.core.teams.begin("planning", 5*time.Minute)
-	if err != nil {
-		return TeamRun{}, err
+	// Room previews never run a model. Allow them during another job so a
+	// second room can put work on the same employee's list.
+	var ctx context.Context
+	var err error
+	if req.RoomID != "" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+	} else {
+		planning, release, err := o.core.teams.begin("planning", 5*time.Minute)
+		if err != nil {
+			return TeamRun{}, err
+		}
+		defer release()
+		ctx = planning
 	}
-	defer release()
 	r := teamRecord{
 		TeamRun: TeamRun{
 			TeamInfo: store.TeamInfo{ID: uuid.NewString(), Goal: req.Goal, Status: "draft", RoomID: req.RoomID},
@@ -265,10 +305,17 @@ func (o *OrchService) TeamPlan(req TeamRequest) (TeamRun, error) {
 			if m.WorkspaceID != ws.ID || m.ProjectID != ws.ProjectID || m.ServerID != ws.ServerID {
 				return TeamRun{}, fmt.Errorf("member %d moved, refresh the project, host and workspace before planning", i+1)
 			}
+			if err := o.checkStaffStamp(dir, req.RoomID, t, ws, target); err != nil {
+				return TeamRun{}, err
+			}
 			if err = dir.checkProjectVersions(m); err != nil {
 				return TeamRun{}, fmt.Errorf("member %d: %w", i+1, err)
 			}
-			target, _, err = o.roomTaskContext(dir, req.RoomID, m.AgentID, ws.ProjectID, target)
+			var ref roomContext
+			target, ref, err = o.roomTaskContext(dir, req.RoomID, m.AgentID, ws.ProjectID, target)
+			if err == nil {
+				err = ref.access.checkApproval(m)
+			}
 			if err != nil {
 				return TeamRun{}, fmt.Errorf("member %d: %w", i+1, err)
 			}
@@ -287,6 +334,9 @@ func (o *OrchService) TeamPlan(req TeamRequest) (TeamRun, error) {
 			if p.Nickname != "" {
 				t.AgentName = p.Nickname
 			}
+		}
+		if req.RoomID == "" && (m.Lookup || len(m.Files) > 0) {
+			return TeamRun{}, errors.New("file retrieval requires a room")
 		}
 		t.DependsOn = []int{}
 		if req.Mode == "pipeline" && i > 0 {

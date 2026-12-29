@@ -6,7 +6,7 @@
 
 面向 Claude Code、Codex、Gemini CLI、Grok CLI、OpenCode、Aider、Cursor CLI 等工具的桌面控制平面——管远程主机，也管本机。
 
-[English](README.md) · 中文 · [工作群与团队编排](docs/work-rooms.zh-CN.md) · [控制、协作与故障复查](docs/control-verification.zh-CN.md)
+[English](README.md) · 中文 · [工作群与团队编排](docs/work-rooms.zh-CN.md) · [项目组、岗位 Skill 与插件](docs/it-delivery.zh-CN.md) · [群聊自动立项](docs/automatic-setup.zh-CN.md) · [项目设置、入职与部署](docs/project-launch.zh-CN.md) · [云账号与环境](docs/cloud-accounts.zh-CN.md) · [群内派单与云端交付](docs/cloud-delivery.zh-CN.md) · [控制、协作与故障复查](docs/control-verification.zh-CN.md)
 
 ![AgentMux](docs/demo.gif)
 
@@ -101,9 +101,8 @@ agent 为何停止推进。它读取集群状态、检索既有上下文，一�
 
 明确写出来，因为这些决定了它是否是合适的工具：
 
-- **一份安装对应一名使用者。** 状态、凭据与决策日志都在本机。没有共享服务端、没有团队
-  账号、没有集中的审计汇聚点；两个人管理同一批主机时看到的是同样的 `tmux` 会话，但各自
-  保留独立的历史。
+- **一个核心对应一名操作者。** 可以只用本机，也能用独立服务让自己的多台设备连接同一份数据。
+  持访问令牌的客户端有完整控制权，尚无分账号的权限与审计。不同核心各有独立历史。
 - **不负责模型开销。** agent 的流量从主机直连它自己配置的服务商。AgentMux 既不代理也不
   读取其 key——这同时意味着它无法统计费用，也无法施加预算限制。
 - **远程类 Unix 主机需要 `tmux`。** 每台远程类 Unix 主机都需要 POSIX shell、`tmux` 与
@@ -254,13 +253,17 @@ agentmux --serve --addr 0.0.0.0:8642   # 桌面版同款（此模式下不支持
 终端。选择会被记住，下次启动自动恢复。要长期在线的还是推荐专门的服务器版。
 
 首次启动会生成访问令牌并打印在日志里（保存在数据目录 `serve-token`，也可用
-`AGENTMUX_TOKEN` 指定）。平板浏览器打开 `http://主机:8642`，输入一次令牌即可——
+`AGENTMUX_TOKEN` 指定）。启用 TLS 后，平板浏览器打开 `https://主机:8642`，输入一次令牌即可——
 终端、agent、工具箱、文件浏览全部可用。iPad 上「分享 → 添加到主屏幕」、安卓上
 「添加到主屏幕」即可当独立应用使用。安卓还有更进一步的选择：Release 附带的
 `agentmux-android.apk` **内嵌了完整核心**，SSH 直接从设备发起，不依赖任何一台
 常开的机器（见 `mobile/`）。安卓 App 和桌面版都能在「设置 → 连接与服务 → 连接模式」里在
-本机核心与远程 serve 之间切换，选择会被记住。关闭浏览器不会停掉任何东西——
-和关掉桌面窗口一样，agent 都活在远端 tmux 里。
+本机核心与远程 serve 之间切换，选择会被记住。
+
+**多设备与数据保护**　只要独立服务在线，关闭客户端后已启动的群任务仍会继续。
+新设备连接同一地址并输入令牌即可查看服务端记录。退出本机核心会停止本机编排和定时备份。
+在「设置 → 数据与备份」保存一次性显示的恢复密钥并开启计划。
+[迁移本机记录、配置独立备份盘和恢复演练](docs/central-backup.zh-CN.md)。
 
 公网访问请放在 HTTPS 反向代理之后，例如 Caddy（自动签证书）：
 

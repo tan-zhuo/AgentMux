@@ -88,7 +88,7 @@
   color: var(--d-light);
   background: color-mix(in srgb, currentColor 10%, transparent);
 }
-.d-mark svg { width: 18px; height: 18px; }
+.d-mark .am-brand { width: 18px; height: 18px; }
 .d-mark[data-cli='codex'], .d-shell [data-tone='0'] { color: var(--d-accent); }
 .d-mark[data-cli='claude'] { color: #ff976d; }
 .d-mark[data-cli='gemini'], .d-shell [data-tone='1'] { color: #ae96ff; }
@@ -128,11 +128,6 @@
 .d-nav-item i { margin-left: auto; color: var(--d-good); }
 .d-nav footer { display: flex; padding: 14px 0; gap: 3px; }
 .d-nav footer button:first-child { margin-right: auto; width: auto; padding-inline: 10px; }
-.d-nav.d-compact { padding: 0 9px; }
-.d-compact :is(strong, button span, button small, button b, button i, h2) { display: none; }
-.d-compact button, .d-compact .d-brand { justify-content: center; padding-inline: 0; }
-.d-compact footer { flex-direction: column; align-items: center; }
-.d-compact footer button:first-child { margin-right: 0; }
 .d-nav-dialog { position: fixed; margin: 0; height: 100%; max-height: 100%; background: var(--d-nav); color: var(--d-ink); }
 .d-nav-dialog .d-nav { height: 100%; }
 .d-nav-dialog::backdrop { background: #0009; }

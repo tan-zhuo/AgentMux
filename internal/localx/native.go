@@ -2,6 +2,7 @@ package localx
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os/exec"
 	"strings"
@@ -35,17 +36,28 @@ func (r *NativeRunner) Available() error {
 
 // Exec runs a command through PowerShell and captures its output. The server id
 // is accepted and ignored, exactly as it is on the POSIX local runner.
-func (r *NativeRunner) Exec(_ string, cmd string) (sshx.ExecResult, error) {
+func (r *NativeRunner) Exec(id string, cmd string) (sshx.ExecResult, error) {
+	return r.ExecContext(context.Background(), id, cmd)
+}
+
+// ExecContext bounds a PowerShell probe independently of longer-lived terminals.
+func (r *NativeRunner) ExecContext(ctx context.Context, _ string, cmd string) (sshx.ExecResult, error) {
 	if err := r.Available(); err != nil {
 		return sshx.ExecResult{}, err
 	}
 	name, args := nativeShellCommand(cmd)
-	c := exec.Command(name, args...)
+	c := exec.CommandContext(ctx, name, args...)
+	if _, bounded := ctx.Deadline(); bounded {
+		c.WaitDelay = time.Second
+	}
 	hideConsole(c)
 	var out, errBuf bytes.Buffer
 	c.Stdout = &out
 	c.Stderr = &errBuf
 	err := c.Run()
+	if ctx.Err() != nil {
+		return sshx.ExecResult{}, ctx.Err()
+	}
 	res := sshx.ExecResult{Stdout: out.String(), Stderr: errBuf.String()}
 	if err != nil {
 		var exitErr *exec.ExitError

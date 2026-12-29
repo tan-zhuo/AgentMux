@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="backup_saved">加密备份已导出</string>
+    <string name="backup_failed">导出失败，请刷新备份列表并尝试其他保存位置。</string>
+</resources>

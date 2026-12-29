@@ -1,9 +1,22 @@
 import type { RoomMessage } from './rooms'
-import { attemptExchanges, type HandoffTurn, type RoomReplyRef, type TeamRun, type TeamTask } from './team.ts'
+import { awaitingWork, attemptExchanges, type HandoffTurn, type RoomReplyRef, type TeamRun, type TeamTask } from './team.ts'
 
 export type PublicTurn = Omit<HandoffTurn, 'kind'> & { kind: HandoffTurn['kind'] | 'question' | 'answer' }
 
+export interface IntakeItem {
+  key: string
+  at: number
+  kind: 'intake'
+  event: 'received' | 'advice' | 'scheduled' | 'problem' | 'cancelled'
+  openAgenda?: boolean
+  message: RoomMessage
+  run: TeamRun
+  intake: NonNullable<TeamRun['intake']>
+}
+
 export type ConversationItem =
+  | IntakeItem
+  | { key: string; at: number; kind: 'delivery'; run: TeamRun; event: import('./delivery').DeliveryEvent; latest: boolean }
   | { key: string; at: number; kind: 'post'; message: RoomMessage; run?: TeamRun }
   | { key: string; at: number; kind: 'dialogue'; run: TeamRun; task: TeamTask; turn: PublicTurn; earlier: boolean }
   | { key: string; at: number; kind: 'answer'; message: RoomMessage; run: TeamRun; task: TeamTask; earlier: boolean; isAttempt: boolean }
@@ -39,19 +52,53 @@ function publicTurns(run: TeamRun, task: TeamTask) {
   return turns
 }
 
+// Receipts are run-level facts. Even a workflow with repeated assignees or
+// retries has only one intake. No receipt counts as an answer or a handoff.
+function intakeItems(run: TeamRun, message: RoomMessage) {
+  const rows: IntakeItem[] = []
+  const intake = run.intake
+  if (!intake || run.chat || !run.tasks.length || !(intake.atMs > 0)) return rows
+  const add = (event: IntakeItem['event'], at?: number) => {
+    if (at && at > 0) rows.push({
+      kind: 'intake', event, message, run, intake, at: Math.max(message.createdAt, intake.atMs, at),
+      key: 'intake/' + run.id + '/' + event + '/' + at,
+    })
+  }
+  add('received', intake.atMs)
+  if (intake.route === 'pm' && intake.pmId && intake.advice?.trim()) add('advice', intake.adviceAtMs)
+  add('scheduled', intake.scheduledAtMs)
+  if (intake.problem) add('problem', intake.problemAtMs)
+  add('cancelled', intake.cancelledAtMs)
+  // Only the latest update offers a shortcut while work is on the agenda.
+  const latest = rows.at(-1)
+  if (latest && !intake.cancelledAtMs && awaitingWork(run)) {
+    latest.openAgenda = true
+  }
+  return rows
+}
+
 // A worker can finish after a newer user message. Keep that actual ordering
 // on reload and never turn an in-flight reply into an extra transcript row.
 export function conversationItems(messages: RoomMessage[], runs: Map<string, TeamRun>) {
   const items: ConversationItem[] = []
   for (const message of messages) {
     const found = runs.get(message.runId)
-    const run = found?.roomId === message.roomId ? found : undefined
+    const run = found?.roomId === message.roomId && found?.id === message.runId ? found : undefined
     const start = message.createdAt
     items.push({ key: 'post/' + message.id, at: start, kind: 'post', message, run })
     if (!run || run.status === 'draft') continue
+    if (run.delivery) {
+      run.delivery.events.forEach((event, i, rows) => items.push({
+        key: 'delivery/' + run.id + '/' + i, kind: 'delivery', run, event, at: Math.max(start, event.at), latest: i === rows.length - 1,
+      }))
+      continue
+    }
+    const receipts = intakeItems(run, message)
+    items.push(...receipts)
+    const received = receipts.reduce((at, r) => Math.max(at, r.at), start)
     // A task can hand a defect back to an earlier step within the same second.
     // Keep its active typing indicator after the report that triggered it.
-    const latest = run.tasks.reduce((at, t) => Math.max(at, t.endedAtMs || 0, t.previous?.at(-1)?.endedAtMs || 0), start)
+    const latest = run.tasks.reduce((at, t) => Math.max(at, t.endedAtMs || 0, t.previous?.at(-1)?.endedAtMs || 0), received)
     for (const task of run.tasks) {
       const key = (attempt: number) => replyKey({ runId: run.id, agentId: task.agentId, attempt, stage: task.stage })
       const showTurns = (attempt: TeamTask, earlier: boolean, anchor: number) => {
@@ -67,7 +114,7 @@ export function conversationItems(messages: RoomMessage[], runs: Map<string, Tea
         // Legacy records have no time or attempt. They remain in task details.
         if (!old.attempt || !old.endedAtMs) continue
         // Older cancelled attempts can have neither an answer nor an error.
-        const prior: TeamTask = { ...task, ...old, attempt: old.attempt, activeStep: undefined, dialogue: old.dialogue,
+        const prior: TeamTask = { ...task, ...old, attempt: old.attempt, activeStep: undefined, sources: old.sources, dialogue: old.dialogue,
           exchange: old.exchange, exchanges: old.exchanges, repair: old.repair,
           status: old.status || (old.error ? 'failed' : old.result ? 'done' : 'cancelled') }
         const at = showTurns(prior, true, Math.max(start, old.endedAtMs))
@@ -76,6 +123,9 @@ export function conversationItems(messages: RoomMessage[], runs: Map<string, Tea
       // Pending dependencies are described on the progress tab. Only show
       // the member as typing after the scheduler has started that worker.
       if (task.status === 'pending') continue
+      // Withdrawing an unstarted order is a single system update. No member
+      // actually ran, so don't render a wall of cancelled worker responses.
+      if (run.intake?.cancelledAtMs && task.status === 'cancelled' && !task.attempt) continue
       const ended = task.endedAtMs || task.endedAt * 1000
       const anchor = ended || (task.status === 'running' ? Math.max(latest + 1, task.startedAt * 1000) : run.updatedAt)
       // Retrying an upstream task leaves downstream attempt numbers untouched until
@@ -151,6 +201,8 @@ export function handoffInbox(messages: RoomMessage[], runs: Map<string, TeamRun>
   for (const message of messages) {
     const run = runs.get(message.runId)
     if (run?.roomId !== message.roomId || !run?.workflow || run.status === 'draft') continue
+    // A queued, held or withdrawn order has not produced a handoff yet.
+    if (run.intake && !run.tasks.some(task => task.attempt > 0)) continue
     for (const receiver of run.tasks) {
       if (!receiver.stage || !run.workflow.steps[receiver.stage - 1]) continue
       const entries = publicTurns(run, receiver)

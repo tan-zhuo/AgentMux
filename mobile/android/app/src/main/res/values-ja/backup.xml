@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="backup_saved">暗号化バックアップを保存しました</string>
+    <string name="backup_failed">保存できませんでした。一覧を更新し、別の保存先をお試しください。</string>
+</resources>

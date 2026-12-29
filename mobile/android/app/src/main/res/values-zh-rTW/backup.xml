@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="backup_saved">加密備份已匯出</string>
+    <string name="backup_failed">匯出失敗，請重新整理備份清單並嘗試其他儲存位置。</string>
+</resources>

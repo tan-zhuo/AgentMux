@@ -1,11 +1,10 @@
-// Command agentmux is a desktop control plane for multi-server AI agents.
-//
-// Everything long-lived runs inside remote tmux sessions; this process is only
-// a viewer and controller, so closing it — or losing the network — never stops
-// an agent.
+// Command agentmux hosts the agent control plane locally or on a server.
+// Hosted sessions may outlive the core. Collaboration, scheduled backups and
+// coordination need an active core but no connected client.
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"embed"
 	"flag"
@@ -20,6 +19,7 @@ import (
 	"time"
 
 	"agentmux/internal/app"
+	"agentmux/internal/kbparse"
 	"agentmux/internal/natmux"
 	"agentmux/internal/store"
 	"agentmux/internal/webserve"
@@ -29,6 +29,20 @@ import (
 var assets embed.FS
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--backup" {
+		if err := backupCommand(context.Background(), os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "AgentMux backup:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	// Parse untrusted PDFs in a separate, time-limited process without
+	// opening the database, window or local server.
+	if len(os.Args) == 2 && os.Args[1] == "--kb-pdf-reader" {
+		kbparse.PDFWorker()
+		return
+	}
+
 	// The same executable is also the native session daemon: the broker that
 	// keeps agents alive on hosts that have no tmux — native Windows. It is
 	// spawned detached with this flag and must never start a window.
@@ -72,7 +86,8 @@ func fatal(context string, err error) {
 // serveMain runs AgentMux as a headless web server: the built frontend, an RPC
 // endpoint and an event stream behind a bearer token. This is what a tablet —
 // Android or iPad — connects to; the browser is just another window onto the
-// same core, and closing it stops nothing, exactly like closing the desktop.
+// same core. The dedicated core stays alive when clients disconnect. Exiting
+// a desktop that hosts its own core also stops its scheduler.
 //
 // The window-bound services are deliberately absent: WindowService and
 // DesktopService drive native webview windows that do not exist here, and
@@ -108,7 +123,9 @@ func serveMain(args []string) {
 		app.NewMemoryService(core),
 		app.NewSkillService(core),
 		app.NewOrchService(core),
+		app.NewCloudService(core, false),
 		app.NewConfigService(core),
+		app.NewBackupService(core, true),
 		app.NewUpdateCheckService(core),
 		desktopSvc,
 		agentSvc,

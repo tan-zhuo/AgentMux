@@ -26,6 +26,7 @@ import { useAppStore } from '../store/useAppStore'
 import { useDialogs, type Dialog } from '../store/useDialogs'
 import { ExitingContext, usePresence } from '../lib/motion'
 import { useT } from '../store/useI18n'
+import { BrandSelect } from './BrandIcon'
 import { DesktopDialog } from './DesktopDialog'
 import { SkillDialog, SkillHistoryDialog } from './SkillDialogs'
 import { SplitDialog } from './SplitDialog'
@@ -310,9 +311,10 @@ function ServerDialog({ held }: { held: NonNullable<Dialog> }) {
                   const saved = local && !existing
                     ? await (kind === 'localwin' ? serverApi.addLocalWin(form.name) : serverApi.addLocal(form.name))
                     : await serverApi.save({ ...form, kind, tags, desktopOs: desk ? desktopOs : '' })
-                  if (dialog.kind === 'server') dialog.onSaved?.(saved)
+                  return saved
                 },
                 existing ? t('server.updated') : t('server.added'),
+                dialog.kind === 'server' ? dialog.onSaved : undefined,
               )
             }
           >
@@ -943,7 +945,9 @@ function AgentDialog({ held }: { held: NonNullable<Dialog> }) {
                   : undefined
           }
         >
-          <select
+          <BrandSelect
+            brand={custom ? '' : selected?.id ?? ''}
+            fallback={null}
             className={inputClass}
             disabled={choices === null}
             value={custom || !selected ? CUSTOM_AGENT : selected.id}
@@ -967,7 +971,7 @@ function AgentDialog({ held }: { held: NonNullable<Dialog> }) {
               </option>
             ))}
             {choices !== null && <option value={CUSTOM_AGENT}>{t('agent.type.custom')}</option>}
-          </select>
+          </BrandSelect>
         </Field>
 
         {(custom || (choices !== null && !selected)) && (

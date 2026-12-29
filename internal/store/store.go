@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -242,6 +243,8 @@ CREATE TABLE IF NOT EXISTS room_directory (
   payload BLOB NOT NULL
 );
 
+` + roomPluginsSchema + `
+
 CREATE TABLE IF NOT EXISTS room_messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   room_id TEXT NOT NULL,
@@ -289,7 +292,7 @@ CREATE TABLE IF NOT EXISTS quick_launches (
   error TEXT NOT NULL DEFAULT ''
 );
 
-` + roomStickerSchema
+` + roomStickerSchema + knowledgeSchema
 
 // Store is the encrypted local database. Every method is safe for concurrent
 // use; SQLite is opened in WAL mode with a single writer guarded by wmu.
@@ -327,6 +330,12 @@ func AppDir() (string, error) {
 	return dir, nil
 }
 
+// databaseURI quotes literal filenames, including '?' and '#' in an imported
+// profile path. A path must never supply SQLite connection options.
+func databaseURI(path string) string {
+	return "file:" + (&url.URL{Path: filepath.ToSlash(path)}).EscapedPath()
+}
+
 // Open initialises the database and the secret cipher.
 func Open() (*Store, error) {
 	dir, err := AppDir()
@@ -334,23 +343,18 @@ func Open() (*Store, error) {
 		return nil, err
 	}
 
-	key, usedFile, err := LoadOrCreateMasterKey(dir)
-	if err != nil {
-		return nil, fmt.Errorf("master key: %w", err)
-	}
-	c, err := NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	c.FellBackToFile = usedFile
-
-	dsn := "file:" + filepath.ToSlash(filepath.Join(dir, "agentmux.db")) + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+	dsn := databaseURI(filepath.Join(dir, "agentmux.db")) + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
 	// modernc's driver serialises writes better with a bounded pool.
 	db.SetMaxOpenConns(4)
+	c, err := profileCipher(db, dir)
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("master key: %w", err)
+	}
 
 	if _, err := db.Exec(schema); err != nil {
 		_ = db.Close()
@@ -358,7 +362,7 @@ func Open() (*Store, error) {
 	}
 	migrate(db)
 
-	return &Store{db: db, cipher: c, KeyInFile: usedFile, Dir: dir}, nil
+	return &Store{db: db, cipher: c, KeyInFile: c.FellBackToFile, Dir: dir}, nil
 }
 
 // migrate applies additive column changes for databases written by older
@@ -374,7 +378,9 @@ func migrate(db *sql.DB) {
 		`ALTER TABLE team_runs ADD COLUMN room_reply_at INTEGER`,
 		`CREATE INDEX IF NOT EXISTS idx_team_listed ON team_runs(updated_at) WHERE is_chat=0 OR status<>'accepted'`,
 		`CREATE INDEX IF NOT EXISTS idx_team_room_pending ON team_runs(room_id,updated_at) WHERE status IN ('running','failed','review','draft')`,
+		`CREATE INDEX IF NOT EXISTS idx_team_intake ON team_runs(updated_at) WHERE status IN ('queued','scheduled','scheduling','todo')`,
 		`CREATE INDEX IF NOT EXISTS idx_team_reply ON team_runs(room_id,room_reply_at DESC) WHERE room_reply_at IS NOT NULL`,
+		`CREATE INDEX IF NOT EXISTS idx_team_room_progress ON team_runs(room_id,status,id) WHERE is_chat=0`,
 		`ALTER TABLE agents ADD COLUMN tmux_pane_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE terminal_tabs ADD COLUMN command TEXT NOT NULL DEFAULT ''`,
 		// How much the orchestrator is allowed to do on a server without

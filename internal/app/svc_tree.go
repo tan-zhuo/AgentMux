@@ -68,7 +68,20 @@ func (t *TreeService) SaveProject(p store.Project) (store.Project, error) {
 
 // DeleteProject removes a project, its workspaces and its agent definitions.
 // Remote tmux sessions are deliberately left running.
-func (t *TreeService) DeleteProject(id string) error { return t.core.Store.DeleteProject(id) }
+func (t *TreeService) DeleteProject(id string) error {
+	return t.core.afterWorkspaceChange(t.core.Store.DeleteProject(id))
+}
+
+// Moving an existing workspace or removing a subtree can revoke access
+// without changing the room directory. Drop open excerpts on other clients
+// and refresh the workspace-to-project mapping.
+func (c *Core) afterWorkspaceChange(err error) error {
+	if err == nil {
+		c.Emit("rooms:changed", "")
+		c.Emit("tree:changed", "")
+	}
+	return err
+}
 
 var workspaceEnvKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
@@ -92,11 +105,17 @@ func (t *TreeService) SaveWorkspace(w store.Workspace) (store.Workspace, error) 
 	if err := validateWorkspaceShell(w); err != nil {
 		return store.Workspace{}, err
 	}
-	return t.core.Store.SaveWorkspace(w)
+	saved, err := t.core.Store.SaveWorkspace(w)
+	if w.ID != "" {
+		err = t.core.afterWorkspaceChange(err)
+	}
+	return saved, err
 }
 
 // DeleteWorkspace removes a workspace and its agent definitions.
-func (t *TreeService) DeleteWorkspace(id string) error { return t.core.Store.DeleteWorkspace(id) }
+func (t *TreeService) DeleteWorkspace(id string) error {
+	return t.core.afterWorkspaceChange(t.core.Store.DeleteWorkspace(id))
+}
 
 // GetSetting reads a UI preference.
 func (t *TreeService) GetSetting(key, def string) string { return t.core.Store.GetSetting(key, def) }

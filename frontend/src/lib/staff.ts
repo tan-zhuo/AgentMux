@@ -1,6 +1,8 @@
+import type { ITRole } from './itRoles'
 import type { MetricSample } from './types'
 
 export interface StaffHire {
+  role?: ITRole
   workspaceId: string
   command: string
   nickname: string
@@ -71,7 +73,7 @@ export function nameIssues(existing: string[], proposed: string[]) {
 }
 
 export const maxBatch = 50
-export type HireRow = Pick<StaffHire, 'nickname' | 'title' | 'duty'> & Partial<Pick<StaffHire, 'departmentId' | 'command'>>
+export type HireRow = Pick<StaffHire, 'nickname' | 'title' | 'duty'> & Partial<Pick<StaffHire, 'role' | 'departmentId' | 'command'>>
 export interface StaffBatch { count: number; rows: HireRow[] }
 
 // Keep hidden rows if the user reduces the count and then restores it.
@@ -90,7 +92,7 @@ export function resizeBatch(batch: StaffBatch | undefined, count: number, existi
 
 export function batchHires(batch: StaffBatch, shared: StaffHire): StaffHire[] {
   return batch.rows.slice(0, batch.count).map(row => ({
-    ...shared, nickname: row.nickname.trim(), title: row.title.trim(), duty: row.duty.trim(),
+    ...shared, ...(shared.roomId && shared.roomId !== 'all' && row.role ? { role: row.role } : {}), nickname: row.nickname.trim(), title: row.title.trim(), duty: row.duty.trim(),
     command: row.command ?? shared.command, departmentId: row.departmentId ?? shared.departmentId,
   }))
 }

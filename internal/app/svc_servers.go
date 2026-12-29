@@ -48,7 +48,7 @@ func (s *ServerService) Save(in store.ServerInput) (store.Server, error) {
 // Delete removes a server and disconnects it.
 func (s *ServerService) Delete(id string) error {
 	s.core.Pool.Disconnect(id)
-	return s.core.Store.DeleteServer(id)
+	return s.core.afterWorkspaceChange(s.core.Store.DeleteServer(id))
 }
 
 // Test reports latency plus a short host summary. For this computer that is a

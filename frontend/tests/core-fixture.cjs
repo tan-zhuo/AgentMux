@@ -9,7 +9,7 @@ const { resolve } = require('node:path')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
 
-module.exports = async function withCore(run) {
+module.exports = async function withCore(run, prepareProfile) {
   assert.equal(process.platform, 'linux')
   assert(process.argv[2], 'Pass the path to a Linux headless AgentMux build')
   const binary = resolve(process.argv[2])
@@ -36,27 +36,38 @@ module.exports = async function withCore(run) {
     return response.json()
   }
   let child, browser
+  async function stop(signal = 'SIGTERM') {
+    if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return
+    const exited = once(child, 'exit')
+    child.kill(signal)
+    await exited
+  }
+  async function restart(signal) {
+    await stop(signal)
+    child = spawn(binary, ['--serve', '--addr', addr], { env, cwd: home, stdio: 'ignore' })
+    await once(child, 'spawn')
+    for (let i = 0; ; i++) {
+      if (await rpc('ServerService.Platform').catch(() => '') === 'linux') break
+      assert(child.exitCode === null && child.signalCode === null && i < 120, 'Cannot reach the temporary server')
+      await delay(100)
+    }
+  }
   try {
     fs.mkdirSync(home + '/.local/bin', { recursive: true })
     fs.writeFileSync(home + '/.profile', 'export PATH=/nonexistent\n')
     fs.writeFileSync(home + '/.local/bin/tmux',
       "#!/bin/sh\nexec '" + tmux.replaceAll("'", "'\\''") + "' -f /dev/null -S " + home + '/socket "$@"\n', { mode: 0o700 })
-    child = spawn(binary, ['--serve', '--addr', addr], { env, cwd: home, stdio: 'ignore' })
-    await once(child, 'spawn')
-    for (let i = 0; ; i++) {
-      if (await rpc('ServerService.Platform').catch(() => '') === 'linux') break
-      assert(child.exitCode === null && i < 120, 'Cannot reach the temporary server')
-      await delay(100)
+    if (prepareProfile) {
+      env.AGENTMUX_DATA_DIR = resolve(home, 'profile')
+      await prepareProfile({ binary, home, env })
     }
+    await restart()
     await rpc('TreeService.SetSetting', 'language', 'zh')
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM })
-    await run({ browser, home, rpc, origin, token })
+    await run({ browser, home, rpc, origin, token, restart })
   } finally {
     await browser?.close()
-    if (child?.pid && child.exitCode === null) {
-      child.kill('SIGTERM')
-      await once(child, 'exit')
-    }
+    await stop()
     spawnSync(tmux, ['-S', home + '/socket', 'kill-server'], { env, stdio: 'ignore' })
     fs.rmSync(home, { recursive: true, force: true })
   }

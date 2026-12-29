@@ -1,0 +1,44 @@
+AgentMux · Third-party marks
+
+These local marks identify the corresponding products or their providers.
+Trademarks remain the property of their owners. Use does not imply endorsement.
+Microsoft Learn uses Microsoft’s mark and DeepWiki uses the Devin provider mark.
+
+SVG Logos by Gil Barbara, CC0-1.0
+https://github.com/gilbarbara/logos
+@iconify-json/logos 1.2.21
+aider, anthropic-icon, claude-icon, cloudflare-icon, cursor-icon, deepseek-icon, docker-icon, github-icon, gitlab-icon, grok-icon, model-context-protocol-icon, neon-icon, nodejs-icon, npm-icon, openai-icon, opencode-icon, python, railway, uv, vercel-icon
+
+Simple Icons 16.42.0, CC0-1.0
+https://simpleicons.org/
+pipx, render, tmux
+
+Lobe Icons · @lobehub/icons-static-svg 1.107.0
+https://github.com/lobehub/lobe-icons
+claudecode-color, codex-color, devin-color, gemini-color, microsoft-color, ollama
+
+Context7 mark · @desource/context7-widget 0.6.0
+https://www.npmjs.com/package/@desource/context7-widget
+
+MIT License
+
+Copyright (c) 2023 LobeHub
+Copyright (c) 2026 DeSource Labs
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

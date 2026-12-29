@@ -118,6 +118,7 @@ public class CoreService extends Service {
         String accessToken = token(this);
         env.put("AGENTMUX_TOKEN", accessToken);
         env.put("AGENTMUX_DATA_DIR", data.getAbsolutePath());
+        env.put("AGENTMUX_EMBEDDED", "android");
         env.put("HOME", getFilesDir().getAbsolutePath());
         env.put("TMPDIR", getCacheDir().getAbsolutePath());
         try {

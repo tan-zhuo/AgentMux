@@ -1,12 +1,11 @@
-/* The channel uses the application rail. A second column is only needed
-   when the member list fits next to the conversation. */
-.rw-hub, .rw-layout, .rw-main, .rw-roster, .rw-thread, .rw-side, .rw-state, .rw-dialog {
+/* Shared structure for the inbox, conversation and overlay sheets. */
+.rw-hub, .rw-layout, .rw-main, .rw-roster, .rw-thread, .rw-state, .rw-dialog {
   display: flex;
   min-width: 0;
   min-height: 0;
 }
 .rw-hub, .rw-layout, .rw-main, .rw-roster, .rw-state { flex: 1; }
-.rw-main, .rw-roster, .rw-thread, .rw-side, .rw-state, .rw-dialog { flex-direction: column; }
+.rw-main, .rw-roster, .rw-thread, .rw-state, .rw-dialog { flex-direction: column; }
 .rw-hub, .rw-state {
   --rw-gutter: clamp(16px, 2vw, 34px);
   --rw-hover: color-mix(in srgb, var(--am-fg) 6%, transparent);
@@ -61,7 +60,6 @@
 .rw-links .d-nav-item small { font-size: 11px; margin-left: auto; flex: none; color: var(--am-accent); }
 .rw-links .d-nav-item small[data-status="failed"] { color: var(--am-danger); }
 .rw-links .d-nav-item small[data-status="running"] { color: var(--am-ok); }
-.rw-side { flex: none; background: var(--am-surface); width: clamp(254px, 20vw, 318px); border-left: 1px solid var(--am-line); padding-bottom: 12px; }
 .rw-roster { padding: 15px 16px 4px; }
 .rw-roster .rw-row { margin-bottom: 10px; }
 .rw-row { justify-content: space-between; flex-wrap: wrap; }
@@ -167,9 +165,6 @@
 .rw-actions { flex-wrap: wrap; justify-content: flex-end; border: none; border-top: 1px solid var(--am-line); }
 .rw-actions p { flex-basis: 100%; max-height: 14dvh; overflow-y: auto; }
 .rw-dialog > .rw-scroll { flex: 0 1 auto; }
-.rw-dialog .rw-links { padding: 14px; }
-.rw-dialog .rw-links h2 { display: none; }
-.rw-dialog .rw-links .d-nav-item { height: var(--am-hit); color: var(--am-text); }
 .rw-arrange { padding: 16px 22px; }
 .rw-goal { padding: 10px 13px; background: var(--am-bg); border-radius: 8px; user-select: text; }
 .rw-presets { margin: 12px 0 3px; }
@@ -189,7 +184,6 @@
 .rw-git { margin-top: 13px; font-weight: 600; }
 .rw-arrange > .rw-note { margin-top: 5px; }
 @container rooms (max-width: 889px) {
-  .rw-side { display: none; }
   .rw-tabs .rw-org { display: flex; }
 }
 @container rooms (max-width: 1060px) {

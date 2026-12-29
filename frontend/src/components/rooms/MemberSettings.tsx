@@ -1,3 +1,4 @@
+import { BrandIcon } from '../BrandIcon'
 import { ArrowUpRight, BookOpen, Search } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { errText, memory, skills } from '../../lib/api'
@@ -5,6 +6,7 @@ import type { RoomDirectory, RoomProfile } from '../../lib/rooms'
 import type { MemoryScope, SkillScope } from '../../lib/types'
 import { confirmAction } from '../../store/useConfirm'
 import { employeeCode } from '../../lib/staff'
+import { itRoles, rolePreset } from '../../lib/itRoles'
 import { useI18n, useT } from '../../store/useI18n'
 import { Button, Field, inputClass, textareaClass } from '../ui'
 import { canUseMemory, canUseSkill, descendants, hierarchy, type Person } from './directoryData'
@@ -21,8 +23,8 @@ interface Props {
   library: (panel: Panel) => void
 }
 
-const avatars = ['🦊', '🐼', '🐧', '🐱', '🐶', '🦉', '🐳', '🐯', '🦁', '🐙', '🤖', '🛸']
-const roles = ['CEO', 'VP', 'Leader', 'product', 'engineer', 'designer', 'reviewer'] as const
+const avatars = [...Array.from({ length: 12 }, (_, i) => 'portrait:' + (i + 1)), '🦊', '🐼', '🐧', '🐱', '🐶', '🦉', '🐳', '🐯', '🦁', '🐙', '🤖', '🛸']
+const roles = ['CEO', 'VP', 'Leader', 'engineer', 'designer', 'reviewer'] as const
 
 type Entry = { id: string; name: string; content: string; scope: SkillScope | MemoryScope }
 const pageSize = 80
@@ -135,17 +137,18 @@ function Knowledge({ person, panel, profile, library, update }: Pick<Props, 'per
 }
 
 export function MemberSettings({ directory, person, people, profile, library, update }: Props) {
-  const tx = directoryText(useI18n(s => s.lang))
+  const lang = useI18n(s => s.lang)
+  const tx = directoryText(lang)
   const [panel, show] = useState<'member' | Panel>('member')
   const [choosing, choose] = useState(false)
   const t = useT()
   const blocked = descendants(people, person.id)
-  const initial = Array.from(profile.nickname.trim() || person.agent.name)[0]?.toUpperCase()
-  const presets = roles.map(role => {
+  const defaults = roles.map(role => {
     if (role === 'CEO' || role === 'VP' || role === 'Leader') return { role, title: role, duty: tx(role) }
     return { role, title: tx(role), duty: tx(`${role}Duty`) }
   })
 
+  const presets = [...itRoles.map(role => ({ role, ...rolePreset(role, lang) })), ...defaults]
   async function apply(role: string) {
     const preset = presets.find(p => p.role === role)
     if (!preset) return
@@ -157,16 +160,17 @@ export function MemberSettings({ directory, person, people, profile, library, up
   return <>
     <div className="rd-person">
       <button className="rd-avatar" title={tx('avatar')} aria-label={tx('avatar')} aria-expanded={choosing}
-        onClick={() => choose(!choosing)}><Avatar size={46} person={{ id: person.id, profile, name: profile.nickname || person.agent.name }} /></button>
+        onClick={() => choose(!choosing)}><Avatar size={46} person={{ agent: person.agent, id: person.id, profile, name: profile.nickname || person.agent.name }} /></button>
       <span className="rd-description">
         <strong>{person.agent.name} {employeeCode(person.agent.employeeNo)}</strong>
-        <span>{[person.cli, person.host.name, person.project.name, person.workspace.remotePath].filter(Boolean).join(' · ')}</span>
+        <span><BrandIcon brand={person.cli} size={14} className="mr-1" fallback={null}/>{[person.cli, person.host.name, person.project.name, person.workspace.remotePath].filter(Boolean).join(' · ')}</span>
       </span>
       <button className="rd-action" aria-expanded={choosing} onClick={() => choose(!choosing)}>{tx('avatar')}</button>
     </div>
     {choosing && <div className="rd-avatars">
-      {['', ...avatars].map(avatar => <button key={avatar} aria-pressed={profile.avatar === avatar}
-        onClick={() => { update({ ...profile, avatar }); choose(false) }}>{avatar || initial}</button>)}
+      {['', ...avatars].map((avatar, index) => <button key={avatar} aria-pressed={profile.avatar === avatar}
+        aria-label={tx('avatar') + ' ' + (avatar.startsWith('portrait:') ? index : avatar || person.name)}
+        onClick={() => { update({ ...profile, avatar }); choose(false) }}><Avatar person={{ ...person, profile: { ...profile, avatar } }} size={30}/></button>)}
     </div>}
     <nav className="rd-tabs">
       <button aria-pressed={panel === 'member'} onClick={() => show('member')}>{tx('member')}</button>

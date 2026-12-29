@@ -55,11 +55,16 @@ func (o *OrchService) SaveConfig(cfg OrchConfig) (OrchConfig, error) {
 		// fleet that changes on a scale of minutes at best.
 		cfg.PatrolMinutes = 5
 	}
+	o.core.teams.intakeMu.Lock()
+	defer o.core.teams.intakeMu.Unlock()
 	if err := o.core.Store.SetSetting(SettingOrchEnabled, boolText(cfg.Enabled)); err != nil {
 		return OrchConfig{}, err
 	}
 	if !cfg.Enabled {
 		o.core.teams.stop("")
+		if err := o.holdQueue("disabled"); err != nil {
+			return OrchConfig{}, err
+		}
 	}
 	if err := o.core.Store.SetSetting(
 		SettingOrchPatrolMinutes, strconv.Itoa(cfg.PatrolMinutes)); err != nil {

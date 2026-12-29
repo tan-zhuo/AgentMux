@@ -1,0 +1,211 @@
+/* Shared by the room transcript, handoffs and saved conversation history. */
+.rw-thread .rw-log {
+  --msg-paper: color-mix(in srgb, var(--am-fg) 7%, var(--am-field));
+  --msg-sent: color-mix(in srgb, var(--am-accent) 13%, var(--am-tint));
+  --msg-meta: var(--am-muted);
+  --msg-blue: var(--am-accent);
+  --msg-tools-shadow: 0 4px 14px #0003;
+}
+[data-mode=light] .rw-thread .rw-log {
+  --msg-paper: #f2f3f5;
+  --msg-sent: #e1ebff;
+  --msg-meta: #707888;
+  --msg-blue: #225fd8;
+  --msg-tools-shadow: 0 3px 10px #1f232914, 0 1px 3px #1f23290a;
+  color: #1f2329;
+}
+.rw-log .rw-date span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 0;
+  background: transparent;
+  color: var(--msg-meta);
+  font-size: 12px;
+}
+.rw-log .rw-date time { color: inherit; }
+.rw-thread .rw-log .rw-date { padding: 2px 0 9px; }
+.rw-log .rw-message + .rw-date { margin-top: 14px; }
+.rw-thread .rw-log .rw-message {
+  position: relative;
+  padding: 9px 0;
+  gap: 11px;
+  scroll-margin: 20px;
+}
+.rw-log .rw-message[data-joined=true] { margin-top: -11px; }
+.rw-log .rw-message[data-joined=true] > .rw-avatar { visibility: hidden; }
+.rw-log .rw-message-content { max-width: min(87%, 860px); }
+.rw-log .rw-sender {
+  color: var(--msg-meta);
+  gap: 4px 7px;
+  font-size: 12px;
+  margin: -1px 0 5px;
+  line-height: 18px;
+}
+.rw-log .rw-sender button { font-size: 13px; font-weight: 530; }
+.rw-log .rw-sender small, .rw-log .rw-sender time {
+  background: none;
+  padding: 0;
+  font-size: 12px;
+  color: var(--msg-meta);
+}
+.rw-log .rw-sender time { margin-left: 3px; font-variant-numeric: tabular-nums; }
+.rw-log .rw-agent-mark {
+  font: 620 10px/15px system-ui, sans-serif;
+  color: var(--msg-blue);
+  border-radius: 4px;
+  padding-inline: 4px;
+  background: color-mix(in srgb, var(--am-accent) 11%, transparent);
+}
+.rw-log .rw-headshot { border-radius: 50%; }
+.rw-log .rw-headshot:enabled:hover { box-shadow: 0 0 0 3px var(--am-tint); }
+.rw-log .rw-balloon-row { gap: 6px; }
+.rw-thread .rw-log .rw-message .rw-balloon {
+  padding: 9px 13px;
+  background: var(--msg-paper);
+  border: none;
+  border-radius: 10px;
+  color: inherit;
+  font-size: 15px;
+  line-height: 1.55;
+}
+.rw-thread .rw-log .rw-own .rw-balloon { background: var(--msg-sent); }
+.rw-thread .rw-log .rw-message .rw-balloon:has(> p[data-emoji-only=true]:only-child) { padding: 0; background: none; }
+.rw-log .rw-to { margin: 0 0 2px; color: var(--msg-blue); font-weight: 500; }
+.rw-log .rw-to button { max-width: 100%; text-align: start; overflow-wrap: anywhere; }
+.rw-log .rw-to button:disabled { opacity: 1; }
+.rw-log .rw-to button:enabled:hover { text-decoration: underline; text-underline-offset: 2px; }
+.rw-log .rw-delivered { align-self: flex-end; display: flex; color: var(--am-accent); padding-bottom: 3px; }
+.rw-log .rw-responds, .rw-log .rw-chat-quote {
+  color: var(--msg-meta);
+  border-radius: 1px;
+  border-left: 2px solid color-mix(in srgb, currentColor 48%, transparent);
+  background: none;
+  padding: 0 0 0 8px;
+  gap: 4px 8px;
+  margin: 1px 0 6px;
+  font-size: 13px;
+}
+.rw-log .rw-chat-quote:enabled:hover, .rw-log .rw-responds button:enabled:hover { color: var(--msg-blue); }
+.rw-log .rw-responds { flex-wrap: wrap; }
+.rw-log .rw-responds button { max-width: 100%; overflow-wrap: anywhere; text-align: start; }
+.rw-log .rw-chat-quote svg { display: none; }
+.rw-log .rw-chat-quote strong { color: inherit; font-weight: 560; }
+.rw-log .rw-balloon .rw-link[aria-expanded=true] svg { transform: rotate(180deg); }
+
+.rw-log .rw-receipt {
+  margin-top: 4px;
+  gap: 3px 9px;
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.rw-log .rw-receipt [data-status] { display: inline-flex; gap: 5px; align-items: center; }
+.rw-log .rw-receipt button { padding-inline: 3px; min-height: 24px; border-radius: 6px; }
+.rw-log .rw-receipt button:enabled:hover { color: var(--msg-blue); background: var(--am-tint); }
+.rw-log .rw-receipt .rw-accept { color: var(--msg-blue); }
+.rw-log .rw-receipt .rw-retry { color: var(--am-danger); }
+.rw-log .rw-turn-kind { font-weight: 530; }
+.rw-log .rw-turn-peer { color: var(--msg-blue); }
+.rw-log .rw-turn-context { color: var(--msg-meta); }
+.rw-log .rw-stage strong { font-weight: 570; color: var(--am-text); }
+.rw-log .rw-typing { padding: 2px 0; }
+.rw-log .rw-typing i:first-child { margin-inline-start: 3px; }
+.rw-log .rw-message-tools { border-radius: 9px; padding: 2px; gap: 1px; }
+.rw-log .rw-message-tools .rw-reply-action span { display: none; }
+.rw-log .rw-message-tools > button { color: var(--msg-meta); }
+.rw-log .rw-message-tools > button:enabled:is(:hover,[aria-expanded=true]) {
+  color: var(--msg-blue);
+  background: var(--am-tint);
+}
+.rw-log .rw-message-tools > button svg { width: 16px; height: 16px; }
+.rw-log .rw-reaction-chip {
+  font-size: 12px;
+  border-radius: 9px;
+  padding: 1px 8px;
+  color: var(--msg-blue);
+}
+@media (hover:hover) and (pointer:fine) {
+  .rw-log .rw-message-tools {
+    box-shadow: var(--msg-tools-shadow);
+    background: var(--am-surface);
+    border: 1px solid var(--am-line);
+  }
+  .rw-log .rw-message-tools:has([role=status]) { opacity: 1; }
+  .rw-log .rw-message-tools .rw-copy-message span {
+    bottom: calc(100% + 6px);
+    background: var(--am-fg);
+    color: var(--am-bg);
+    font-size: 12px;
+    border: none;
+    padding: 5px 8px;
+    border-radius: 6px;
+  }
+  .rw-log .rw-message:not(:hover,:focus-within) .rw-sender time { opacity: 0; }
+}
+.rw-touch-commands { display: none; }
+@media (pointer:coarse), (max-width:960px) {
+  .rw-react-menu .rw-touch-commands {
+    display: flex;
+    grid-column: 1 / -1;
+    border-top: 1px solid var(--am-line);
+    padding-top: 4px;
+  }
+  .rw-react-menu .rw-touch-commands button {
+    flex: 1;
+    display: flex;
+    gap: 6px;
+    justify-content: center;
+    color: var(--am-text);
+    font-family: inherit; line-height: 1.3;
+    font-size: 14px;
+    border: none;
+    border-radius: 12px;
+    min-height: 40px;
+  }
+}
+.rw-thread .rw-intro { text-align: center; padding: 32px 0 19px; }
+.rw-thread .rw-intro > .rw-intro-mark { display: inline-flex; width: auto; background: none; }
+.rw-thread .rw-intro-mark > svg { background: var(--am-tint); padding: 11px; width: 56px; height: 56px; border-radius: 18px; }
+.rw-thread .rw-intro-mark .rw-avatar { box-shadow: 0 0 0 3px var(--am-surface); border-radius: 50%; }
+.rw-thread .rw-intro-mark .rw-avatar + .rw-avatar { margin-left: -10px; }
+.rw-thread .rw-intro h2 { font-size: 20px; }
+.rw-thread .rw-intro p { font-size: 14px; line-height: 1.6; }
+.rw-thread .rw-intro .rw-btn { margin: 10px auto; }
+.rw-thread .rw-intro ~ .rw-activity { width: min(480px, 100%); margin-inline: auto; }
+.rw-stream .rw-latest {
+  font-size: 13px;
+  padding: 5px 13px;
+  border-radius: 20px;
+  color: var(--am-accent);
+  background: var(--am-surface);
+  box-shadow: 0 3px 12px #1523471f;
+}
+.rw-stream .rw-latest[data-unread=true] { color: white; background: var(--am-primary); }
+.rw-stream .rw-latest svg { width: 15px; }
+@container rooms (max-width: 720px) {
+  .rw-thread .rw-log .rw-message { gap: 8px; }
+  .rw-log .rw-message-content { max-width: calc(100% - 44px); }
+  .rw-thread .rw-log .rw-message .rw-balloon { padding: 8px 11px; }
+  .rw-log .rw-balloon-row { gap: 3px; }
+  .rw-log .rw-message-tools { gap: 0; padding: 0; }
+  .rw-log .rw-message-tools > button { min-width: 32px; min-height: 36px; }
+  .rw-log .rw-receipt { gap: 1px 5px; }
+  .rw-log .rw-receipt button { min-height: 30px; }
+  .rw-log .rw-sender { gap: 3px 5px; }
+  .rw-log .rw-sender time { font-size: 11px; }
+  .rw-log .rw-sender small { font-size: 11px; }
+  .rw-log .rw-responds, .rw-log .rw-chat-quote { font-size: 12px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .rw-log .rw-message-tools, .rw-log .rw-sender time {
+    transition: opacity .15s, transform .16s ease-out;
+  }
+  .rw-log .rw-message:not(:hover,:focus-within) .rw-message-tools:not(:has([aria-expanded=true])) { transform: translateY(2px); }
+  .rw-log .rw-message-tools button, .rw-log .rw-reaction-chip, .rw-log .rw-headshot {
+    transition: transform .13s, background-color .14s, color .14s, box-shadow .15s;
+  }
+  .rw-log .rw-message-tools button:active, .rw-log .rw-reaction-chip:active, .rw-log .rw-headshot:active { transform: scale(.94); }
+  .rw-log .rw-receipt circle { transition: stroke-dasharray .25s; }
+  .rw-stream .rw-latest { animation: rw-appear .18s ease-out; }
+}

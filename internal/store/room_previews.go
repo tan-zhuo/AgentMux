@@ -29,7 +29,7 @@ func (s *Store) RoomPreviews(ids []string) ([]RoomPreview, error) {
 	rows, err := s.db.Query(`
 		SELECT m.room_id,m.body,m.sticker,m.created_at,t.room_reply,
 			COALESCE((SELECT status FROM team_runs r
-				WHERE r.room_id=m.room_id AND status IN ('running','failed','review','draft')
+				WHERE r.room_id=m.room_id AND status IN ('running','failed','review','draft','queued','scheduled','scheduling','todo')
 				AND EXISTS (SELECT 1 FROM room_messages WHERE room_id=r.room_id AND run_id=r.id AND run_id<>'')
 				ORDER BY r.updated_at DESC,r.rowid DESC LIMIT 1),'')
 		FROM json_each(?) rooms
@@ -62,6 +62,10 @@ func (s *Store) RoomPreviews(ids []string) ([]RoomPreview, error) {
 			}
 		} else if item.Text, err = s.cipher.Open(note); err != nil {
 			return nil, err
+		} else if text, sender, e := decodeAssistant(item.Text); e != nil {
+			return nil, e
+		} else if sender != nil {
+			item.Name, item.AgentID, item.Text = sender.Name, sender.ID, text
 		} else if len(sticker) > 0 {
 			if item.Sticker, err = s.cipher.Open(sticker); err != nil {
 				return nil, err

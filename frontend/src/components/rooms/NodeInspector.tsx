@@ -1,3 +1,4 @@
+import { BrandIcon } from '../BrandIcon'
 import {
   ArrowDownLeft, ArrowUpRight, Building2, ChevronDown, CornerUpLeft, Link2, Link2Off,
   LockKeyhole, Pencil, Server, Settings2, ShieldCheck, SlidersHorizontal, Trash2, UserRound, X,
@@ -114,7 +115,7 @@ function Participants({ people, departments, step, patch }: Pick<Props, 'people'
           {people.map(p => <option key={p.id} value={p.id} disabled={!assignable(p)}>{personLabel(p)}</option>)}
         </select>
       </label>
-      {owner && <small className="ni-host"><Server size={13}/>{[owner.cli, owner.host.name, owner.workspace.name].join(' · ')}</small>}
+      {owner && <small className="ni-host"><BrandIcon brand={owner.cli} size={13} fallback={Server}/>{[owner.cli, owner.host.name, owner.workspace.name].join(' · ')}</small>}
       {unavailable && !owner && <small role="alert">{workflowText(lang)('unavailable')}</small>}
       {!people.length ? <small>{dt('noMembers')}</small>
         : (owner && !assignable(owner) || !people.some(assignable)) && <small>{t('control.ineligible')}</small>}

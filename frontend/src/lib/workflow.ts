@@ -1,6 +1,8 @@
 import type { Lang } from './i18n'
 import type { Person } from './rooms'
 import type { Assignment, HandoffRule, ReturnRule, WorkflowSpec } from './team'
+import { enterpriseTemplate } from './itDelivery.ts'
+import type { ITRole } from './itRoles'
 
 export interface WorkflowStep extends Assignment {
   handoffs?: HandoffRule[]
@@ -21,7 +23,7 @@ export interface WorkflowTemplate extends WorkflowSpec {
   steps: WorkflowStep[]
 }
 
-export const presets = ['delivery', 'confirmation', 'regression', 'compact', 'blank'] as const
+export const presets = ['delivery', 'confirmation', 'regression', 'compact', 'blank', 'enterprise'] as const
 export type WorkflowPreset = typeof presets[number]
 export const defaultRounds = 3
 export const roundOptions = Array.from({ length: 10 }, (_, i) => i + 1)
@@ -121,7 +123,9 @@ export function emptyStep(previous: number): WorkflowStep {
   return { name: '', agentId: '', role: '', instruction: '', readOnly: true, gate: false, dependsOn: previous ? [previous] : [] }
 }
 
-export function presetTemplate(id: WorkflowPreset, lang: Lang, people: Person[] = []): WorkflowTemplate {
+export function presetTemplate(id: WorkflowPreset, lang: Lang, people: Person[] = [],
+  roleBindings?: Partial<Record<ITRole, string>>): WorkflowTemplate {
+  if (id === 'enterprise') return enterpriseTemplate(lang, people, roleBindings)
   const locale = { zh: 0, 'zh-Hant': 1, ja: 2, en: 3 }[lang]
   if (id === 'blank') return { id, name: '', rules: '', steps: [emptyStep(0)] }
   function step(name: keyof typeof copy, role: keyof typeof roles, instruction: keyof typeof copy, dependsOn: number[], gate = false) {

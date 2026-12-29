@@ -76,6 +76,9 @@ func (a *AgentService) Save(ag store.Agent) (store.Agent, error) {
 	if err != nil {
 		return store.Agent{}, err
 	}
+	if ag.ID != "" {
+		a.core.Emit("rooms:changed", "")
+	}
 	a.publish()
 	return saved, nil
 }
@@ -94,6 +97,7 @@ func (a *AgentService) Delete(id string) error {
 	a.actMu.Lock()
 	delete(a.lastActivity, id)
 	a.actMu.Unlock()
+	a.core.Emit("rooms:changed", "")
 	a.publish()
 	return nil
 }

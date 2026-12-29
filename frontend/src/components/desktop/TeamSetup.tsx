@@ -5,6 +5,7 @@ import type { Task } from '../../lib/overview'
 import { sharedWorkspace, type TeamMember, type TeamRequest } from '../../lib/team'
 import { useAppStore } from '../../store/useAppStore'
 import { useT } from '../../store/useI18n'
+import { BrandIcon } from '../BrandIcon'
 import { CliMark } from './CliMark'
 import { PlannerNote } from './TeamControls'
 import { TeamFlow } from './TeamFlow'
@@ -128,6 +129,7 @@ export function TeamSetup({ projectId, active, missingEntry, onProject, choices,
           <div className="dt-line mt-3">
             <h2>{t('team.coordinator')}</h2>
             <label className="dt-picker dt-planner">
+              <BrandIcon brand={planner === 'ollama' ? planner : assigned.find(a => a.agent.id === planner)?.cli} size={16} fallback={null} />
               <span>{planner === 'manual' ? t('team.manual') : t('team.desktopPlanner', { name: coordinator || (planner === 'ollama' ? 'Ollama' : t('team.select')) })}</span>
               <ChevronDown size={14} />
               <select id="team-planner" aria-label={t('team.coordinator')} value={planner} onChange={(e) => update({ ...request, planner: e.target.value })}>

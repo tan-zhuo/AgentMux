@@ -27,7 +27,12 @@ func TestRoomAnsweredChatsDoNotEvictWork(t *testing.T) {
 		list[3].ID != "old" || list[3].Chat {
 		t.Fatalf("work and recoverable runs lost: %+v, %v", list, err)
 	}
-	if err := s.InterruptTeams(); err != nil {
+	if ids, err := s.RunningTeamIDs(); err != nil || len(ids) != 1 || ids[0] != "in-flight" {
+		t.Fatal(ids, err)
+	}
+	interrupted := list[0]
+	interrupted.Status = "cancelled"
+	if _, err := s.SaveTeam(interrupted, "interrupted chat"); err != nil {
 		t.Fatal(err)
 	}
 	list, err = s.ListTeams()
@@ -47,8 +52,12 @@ func TestRoomAnsweredChatsDoNotEvictWork(t *testing.T) {
 	}
 	// The status lookup must be local to each room, even under heavy load
 	// from other rooms with more recent work awaiting review.
+	save("pending", "all", "running", false)
 	for i := range 105 {
 		save(fmt.Sprint("other", i), "all", "draft", false)
+	}
+	if ids, err := s.RunningTeamIDs(); err != nil || len(ids) != 1 || ids[0] != "pending" {
+		t.Fatal("recovery missed a run outside the visible list", ids, err)
 	}
 	if previews, err := s.RoomPreviews([]string{"group"}); err != nil || len(previews) != 1 || previews[0].Status != "review" {
 		t.Fatalf("unrelated work displaced room status: %+v, %v", previews, err)

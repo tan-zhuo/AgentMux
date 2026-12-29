@@ -93,7 +93,7 @@
 .dt-identity strong { display: block; font-weight: 650; }
 .dt-identity small { margin-top: 3px; gap: 6px; font-size: 12px; }
 .dt-identity .d-mark, .dt-task .d-mark, .dt-placeholder { flex: none; width: 38px; height: 38px; }
-.dt-identity .d-mark svg, .dt-task .d-mark svg { width: 24px; height: 24px; }
+.dt-identity .d-mark .am-brand, .dt-task .d-mark .am-brand { width: 24px; height: 24px; }
 .dt-placeholder { display: grid; place-items: center; border: 1px dashed var(--dt-border); border-radius: 8px; color: var(--d-light); }
 .dt-person input { flex: 1; }
 .dt-tools { width: 24px; height: 36px; justify-content: center; margin-left: -5px; color: var(--d-light); }
@@ -139,7 +139,7 @@
   border-radius: 7px;
 }
 .dt-node > div { justify-content: center; gap: 6px; font-weight: 500; font-size: 13px; }
-.dt-node .d-mark, .dt-node .d-mark svg { height: 18px; width: 18px; }
+.dt-node .d-mark, .dt-node .d-mark .am-brand { height: 18px; width: 18px; }
 .dt-node .d-mark { background: none; }
 .dt-node small { display: block; margin-top: 4px; font-size: 12px; }
 .dt-join, .dt-down { display: block; color: var(--d-accent); }

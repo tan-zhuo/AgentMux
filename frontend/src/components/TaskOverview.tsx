@@ -15,7 +15,8 @@ import { useConfirm } from '../store/useConfirm'
 import { useTermKeys } from '../store/useTermKeys'
 import { useDialogs } from '../store/useDialogs'
 import { useT } from '../store/useI18n'
-import { RoomLinks } from './rooms/RoomParts'
+import { SelfAvatar } from './rooms/RoomParts'
+import { useMessageLabels } from './rooms/messageLabels'
 import { RoomHub } from './rooms/RoomHub'
 import { useChannels } from './rooms/useChannels'
 import { LoadFailure } from './LoadFailure'
@@ -29,6 +30,7 @@ import { DesktopTools } from './ToolPage'
 import { closeSettings, openHosts, openOverview, openRooms, openSettings, openTask, openTeam, openTools, useDesktopNav } from './desktop/navigation'
 import { HostArt } from './phone/HostArt'
 import './desktop/desktop.css'
+import './desktop/dock.css'
 
 const pinKey = 'agentmux.overview.pins'
 
@@ -185,6 +187,12 @@ export function TaskOverview({ rail, children }: { rail: number; children: React
   const active = !overview ? 'terminal' : settings ? 'settings' : tool ? 'tools' : page
   const home = active === 'tasks'
   const channels = useChannels(active === 'rooms')
+  const tx = useMessageLabels()
+  const places = useRef<HTMLDivElement>(null)
+  const docked = rail >= 190 && active !== 'rooms'
+  const closePlaces = () => {
+    if (places.current?.matches(':popover-open')) places.current.hidePopover()
+  }
   useEffect(() => {
     const model = () => openSettings('model')
     window.addEventListener('agentmux:model-settings', model)
@@ -374,22 +382,42 @@ export function TaskOverview({ rail, children }: { rail: number; children: React
     }],
   ] as const
   const navigation = (
-    <aside className={clsx('d-nav', rail === 64 && 'd-compact')} style={{ width: rail || 236 }}>
-      <div className="d-brand">
-        <span aria-hidden className="overview-logo" /><strong>AgentMux</strong>
-        {!rail && <button className="d-icon ml-auto" aria-label={t('common.close')} onClick={() => drawer.current?.close()}><X /></button>}
-      </div>
+    <aside className="d-nav mx-dock" style={{ width: docked ? rail : 64 }}>
+      <div className="mx-strip">
+      <button type="button" className="mx-me" aria-label={t('room.me') + ' · ' + t('nav.settings')} title={t('nav.settings')}
+        onClick={() => { drawer.current?.close(); openSettings() }}>
+        <SelfAvatar size={38}/>
+      </button>
       <nav>
         {navigate.map(([key, label, Icon, action]) => <button key={key} title={t(label)} aria-label={t(label)}
           aria-current={active === key ? 'page' : undefined}
           onClick={() => { drawer.current?.close(); action() }}>
-          <Icon size={18} /><span>{t(label)}</span>
+          <Icon size={22} /><span>{tx(key)}</span>
           {key === 'tasks' && waitingCount > 0 && <b>{waitingCount}</b>}
         </button>)}
+        {!docked && <button popoverTarget="mx-places" title={tx('places')} aria-label={tx('places')}>
+          <FolderTree size={21}/><span>{t('overview.projects')}</span>
+        </button>}
       </nav>
-      <div className="d-rail-scroll">
-        {rail !== 64 && <RoomLinks channels={channels} selected={active === 'rooms'}
-          open={() => { drawer.current?.close(); openRooms() }} />}
+      <footer>
+        <button className="d-icon" title={t('nav.palette') + ' (Ctrl+K)'} aria-label={t('nav.palette')}
+          onClick={() => { drawer.current?.close(); useAppStore.getState().setPaletteOpen(true) }}>
+          <Command size={19}/>
+        </button>
+        {rail > 0 && <button className="d-icon d-collapse" title={t(collapsed ? 'desk.expand' : 'desk.collapse')}
+          aria-label={t(collapsed ? 'desk.expand' : 'desk.collapse')}
+          onClick={() => useDesktopNav.setState({ collapsed: !collapsed })}>
+          {collapsed ? <PanelLeft size={19} /> : <ChevronsLeft size={19} />}
+        </button>}
+        <button className="d-icon" aria-label={t('nav.settings')} title={t('nav.settings')}
+          aria-current={active === 'settings' ? 'page' : undefined}
+          onClick={() => { drawer.current?.close(); openSettings() }}><Settings size={20}/></button>
+        {!rail && <button className="d-icon" aria-label={t('common.close')} onClick={() => drawer.current?.close()}><X /></button>}
+      </footer>
+      </div>
+      <div className="d-rail-scroll mx-places" ref={places} id="mx-places" popover={docked ? undefined : 'auto'}
+        onClick={e => { if ((e.target as HTMLElement).closest('button')) closePlaces() }}>
+        <div className="d-brand"><span aria-hidden className="overview-logo"/><strong>AgentMux</strong></div>
         <section>
           <h2>{t('overview.projects')}<button className="d-icon" title={t('project.new')} aria-label={t('project.new')}
             onClick={() => { drawer.current?.close(); openDialog({ kind: 'project' }) }}><Plus size={16} /></button></h2>
@@ -407,21 +435,6 @@ export function TaskOverview({ rail, children }: { rail: number; children: React
           </button>)}
         </section>}
       </div>
-      <footer>
-        <button className="d-icon" aria-label={t('nav.settings')} title={t('nav.settings')}
-          aria-current={active === 'settings' ? 'page' : undefined}
-          onClick={() => { drawer.current?.close(); openSettings() }}>
-          <Settings size={17} /><span>{t('nav.settings')}</span>
-        </button>
-        <button className="d-icon" title={t('nav.palette') + ' (Ctrl+K)'} aria-label={t('nav.palette')}
-          onClick={() => { drawer.current?.close(); useAppStore.getState().setPaletteOpen(true) }}>
-          <Command size={17} />
-        </button>
-        {rail > 0 && <button className="d-icon d-collapse" title={t(collapsed ? 'desk.expand' : 'desk.collapse')}
-          onClick={() => useDesktopNav.setState({ collapsed: !collapsed })}>
-          {collapsed ? <PanelLeft size={17} /> : <ChevronsLeft size={18} />}
-        </button>}
-      </footer>
     </aside>
   )
 
@@ -457,7 +470,7 @@ export function TaskOverview({ rail, children }: { rail: number; children: React
       <main className="d-stage">
         <div className="d-page" hidden={active !== 'rooms'}>
           {loadError ? <LoadFailure error={loadError} /> :
-            <RoomHub channels={channels} active={active === 'rooms'} tasks={tasks} create={create} createLabel={createLabel}
+            <RoomHub channels={channels} inbox={!collapsed} active={active === 'rooms'} tasks={tasks} create={create} createLabel={createLabel}
               inspect={id => { change(allTasks); inspectTask(id, false) }} advanced={() => openTeam('')} />}
         </div>
         <div hidden={!home} className="d-page">

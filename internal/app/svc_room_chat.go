@@ -12,7 +12,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// A direct question authorizes exactly one read-only invocation. All visible
+// A direct question authorizes one read-only answer. A user may separately
+// approve one additional read-only call to choose file search terms. All visible
 // destination fields must match, even when two workspaces share a name.
 type RoomChatRequest struct {
 	RoomID            string       `json:"roomId"`
@@ -76,7 +77,11 @@ func (o *OrchService) RoomChat(req RoomChatRequest) (TeamRun, error) {
 	if err := dir.checkProjectVersions(req.Member); err != nil {
 		return TeamRun{}, err
 	}
-	target, _, err = o.roomTaskContext(dir, req.RoomID, t.AgentID, ws.ProjectID, target)
+	var ref roomContext
+	target, ref, err = o.roomTaskContext(dir, req.RoomID, t.AgentID, ws.ProjectID, target)
+	if err == nil {
+		err = ref.access.checkApproval(req.Member)
+	}
 	if err != nil {
 		return TeamRun{}, err
 	}

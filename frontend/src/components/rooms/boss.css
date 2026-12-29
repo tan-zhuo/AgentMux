@@ -1,0 +1,47 @@
+.ba-home { width:min(100%,480px); margin:clamp(14px,9vh,110px) auto 24px; display:flex; flex-direction:column; align-items:center; text-align:center; gap:12px; }
+.ba-symbol { display:inline-grid;place-items:center;flex:none;border-radius:32%;background:linear-gradient(135deg,#5aabff,#3858eb 75%);color:white;width:54px;height:54px;box-shadow:0 6px 18px #426aff27,inset 0 1px 2px #ffffff90; }
+.ba-home h2 {font-size:24px;letter-spacing:-.6px;}
+.ba-home p,.ba-settings p {font-size:13px; line-height:1.7; color:var(--am-muted);overflow-wrap:anywhere;}
+.ba-home .ba-connect {min-height:38px;padding-inline:18px;margin:4px 0;border-radius:10px;}
+.ba-examples {margin-top:12px;width:min(420px,100%);display:grid;gap:8px;}
+.ba-examples button {width:100%;min-height:48px;display:flex;gap:12px;align-items:center;text-align:left;padding:10px 14px;border-radius:10px;border:1px solid var(--am-line); background:var(--am-surface);line-height:1.5;transition:background .15s,transform .15s;}
+.ba-examples button span {flex:1;}
+.ba-examples svg,.ba-tab[aria-pressed=true] {color:var(--am-accent);}
+.ba-examples button:nth-child(2) svg:first-child {color:#8562d6;}
+.ba-examples button:nth-child(3) svg:first-child {color:#159575;}
+.ba-examples button svg:last-child {color:var(--am-muted);}
+.ba-examples button:hover {background:var(--am-tint);transform:translateY(-1px);}
+.ba-settings {display:flex;flex-direction:column;gap:13px;padding:18px 22px;min-width:0;}
+.ba-settings label {display:grid;gap:6px;font-weight:540;}
+.ba-settings label span,.ba-settings .ba-auto,.ba-row,.ba-link,.ba-pending,.ba-flag {display:flex;gap:8px;align-items:center;}
+.ba-settings input:not([type=checkbox]),.ba-settings select {background:var(--am-field);border:1px solid var(--am-line);border-radius:8px;height:38px;min-width:0;max-width:100%;width:100%;padding:0 9px;color:var(--am-fg);}
+.ba-settings input[type=checkbox] {accent-color:var(--am-accent);flex:none;width:16px;height:16px;}
+.ba-footer > .rw-link {margin-right:auto;}
+.ba-settings [role=alert],.ba-footer [role=alert] {color:var(--am-danger);}
+.ba-members {padding-top:14px;border-top:1px solid var(--am-line);display:grid;gap:10px;min-width:0;}
+.ba-row {padding-block:6px;min-width:0;}
+.ba-row > div {flex:1;min-width:0;overflow-wrap:anywhere;}
+.ba-row p {font-size:12px;line-height:1.5;}
+.ba-link {flex-wrap:wrap;}
+.ba-link > select {flex:2 1 190px;}
+.ba-link .am-brand-select {flex:1 1 120px;}
+.ba-pending {color:var(--am-muted);font-size:12px;overflow-wrap:anywhere;}
+.ba-pending span {height:8px;width:8px;border-radius:50%;background:var(--am-accent);animation:ba-pulse 1s infinite alternate;}
+.ba-reply .ba-symbol {width:36px;height:36px;}
+.ba-joined {display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;color:var(--am-muted);font-size:12px;}
+.ba-joined button,.ba-flag button {background:var(--am-tint);border-radius:6px;padding:4px 8px;color:var(--am-accent);}
+.ba-flag {font-size:12px;color:var(--am-muted);padding:0 0 6px 3px;min-width:0;}
+.ba-flag button {display:flex;align-items:center;gap:5px;max-width:62%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.ba-toggle > span {overflow:hidden;text-overflow:ellipsis;}
+.rw-cloud-option .ba-cloud-mark {width:34px;height:34px;display:grid;place-items:center;flex:none;border-radius:10px;background:var(--am-bg);box-shadow:inset 0 0 0 1px var(--am-line);}
+.ba-flag button+button {color:var(--am-muted);background:transparent;}
+.ba-tab i {width:6px;height:6px;border-radius:50%;background:#22a76c;}
+.rw-hub .rw-tabs .ba-tools {margin-left:auto;}
+.ba-tools-list {display:flex;flex-direction:column;padding:8px;overflow:auto;}
+.ba-tools-list button {display:flex;align-items:center;gap:12px;text-align:left;padding:12px 14px;border-radius:8px;}
+.ba-tools-list button:hover {background:var(--am-tint);}
+.ba-tools-list svg {width:18px;height:18px;color:var(--am-accent);}
+@keyframes ba-pulse {from{opacity:.24}to{opacity:1}}
+@media(max-width:640px),(max-height:720px){.ba-home {margin:12px auto;gap:8px;}.ba-home h2 {font-size:20px;}.ba-settings {padding:12px 16px;}.ba-examples {margin-top:4px;gap:6px;}.ba-examples button {font-size:13px;min-height:38px;padding:8px;gap:7px;}}
+@media(prefers-reduced-motion: reduce){.ba-pending span{animation:none;}.ba-examples button:hover{transform:none;}}
+.ba-setup {display:inline-flex;align-items:center;gap:6px;min-height:32px;font-size:13px;}

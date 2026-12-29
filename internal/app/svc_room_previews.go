@@ -12,7 +12,14 @@ func latestRoomReply(run TeamRun) *store.RoomReply {
 	if run.RoomID == "" {
 		return nil
 	}
+	if d := run.Delivery; d != nil && len(d.Events) > 0 {
+		e := d.Events[len(d.Events)-1]
+		return &store.RoomReply{AgentID: e.AccountID, Name: e.Name, Text: e.Body, At: e.At}
+	}
 	var last *store.RoomReply
+	if m := run.Intake; m != nil && m.Advice != "" && m.AdviceAtMS > 0 {
+		last = &store.RoomReply{AgentID: m.PMID, Name: m.PMName, Text: m.Advice, At: m.AdviceAtMS}
+	}
 	consider := func(from int, at int64, text string) {
 		if from < 1 || from > len(run.Tasks) || at <= 0 || text == "" || (last != nil && at < last.At) {
 			return

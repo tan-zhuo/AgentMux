@@ -1,0 +1,44 @@
+.rw-intake-message .rw-headshot, .rw-intake-icon {
+  flex: none;
+  position: relative;
+  width: 36px;
+  height: 36px;
+}
+.rw-intake-message .rw-avatar + .rw-avatar {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  box-shadow: 0 0 0 2px var(--am-surface);
+}
+.rw-intake-icon {
+  display: grid;
+  place-items: center;
+  color: var(--msg-blue);
+  background: var(--am-tint);
+  border-radius: 50%;
+}
+.rw-intake-message[data-event=problem] :is(.rw-intake-icon, .rw-intake-kind) { color: var(--am-warn); }
+.rw-intake-message .rw-intake-kind { color: var(--msg-meta); font-size: 12px; }
+.rw-intake-message[data-event=advice] .rw-intake-kind { color: var(--msg-blue); }
+.rw-intake-message .rw-intake-tag {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: start;
+  color: var(--msg-blue);
+  font-weight: 500;
+}
+.rw-intake-message .rw-intake-tag:disabled { opacity: 1; }
+.rw-intake-open {
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+  border-radius: 5px;
+  margin-top: 3px;
+  min-height: 24px;
+  color: var(--msg-blue);
+  font-size: 12px;
+}
+.rw-intake-open:hover, .rw-intake-tag:enabled:hover { text-decoration: underline; text-underline-offset: 2px; }
+@media (pointer: coarse) {
+  .rw-intake-open { min-height: 32px; }
+}

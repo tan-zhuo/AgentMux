@@ -162,6 +162,9 @@ func (s *Server) handleCall(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "malformed request")
 		return
 	}
+	if !s.allowBackupRPC(w, r, req.Name) {
+		return
+	}
 	result, err := s.registry.Call(req.Name, req.Args)
 	if err != nil {
 		// Service errors are expected traffic (a bad path, a dead host), not

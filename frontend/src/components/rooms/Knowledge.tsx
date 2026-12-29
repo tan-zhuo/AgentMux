@@ -1,4 +1,4 @@
-import { BookOpenText, Building2, ClipboardCheck, ChevronDown, FileText, FolderOpen, History, Library, Network, Pencil, Plus, Search, ShieldCheck, Trash2, Zap } from 'lucide-react'
+import { Building2, ClipboardCheck, ChevronDown, FileText, FolderOpen, History, Library, Network, Pencil, Plus, ShieldCheck, Trash2, Zap } from 'lucide-react'
 import { useState } from 'react'
 import { errText } from '../../lib/api'
 import { newRoomId, type Person, type RoomDirectory, type RoomKnowledge } from '../../lib/rooms'
@@ -10,10 +10,14 @@ import { hierarchy } from './directoryData'
 import { directoryText } from './directoryText'
 import { Avatar, Sheet, SheetTitle } from './RoomParts'
 import type { Channels } from './useChannels'
+import { LibraryFiles } from './LibraryFiles'
+import { EmployeePreview } from './LibraryLookup'
+import { libraryText } from './libraryFilesText'
 import './knowledge.css'
 
 type Scope = 'company' | 'project' | 'department' | 'personal'
 type Props = {
+  openLLM: () => void
   directory: RoomDirectory
   people: Person[]
   write: (doc: RoomKnowledge) => void
@@ -22,9 +26,12 @@ type Props = {
   library: (tool: 'skills' | 'memory') => void
 }
 
-export function Knowledge({ directory, people, write, align, manage, library }: Props) {
+export function Knowledge({ directory, people, write, align, manage, library, openLLM }: Props) {
   const t = useT()
-  const tx = audienceText(useI18n(s => s.lang))
+  const lang = useI18n(s => s.lang)
+  const tx = audienceText(lang)
+  const files = libraryText(lang)
+  const [preview, inspect] = useState(false)
   const [scope, choose] = useState<Scope>('company')
   const [dept, select] = useState('')
   const projects = useAppStore(s => s.snapshot.projects)
@@ -43,6 +50,9 @@ export function Knowledge({ directory, people, write, align, manage, library }: 
   const visible = entries.filter(doc => [doc.title, doc.body].some(value => value.toLowerCase().includes(query)))
   const group = scope === 'department'
   const staff = scope === 'personal'
+  const scopeId = inProject ? project?.id ?? '' : deptId ?? ''
+  const target = inProject ? project?.name : group ? department?.item.name : ''
+  if (preview) return <EmployeePreview people={people} revision={directory.revision} back={() => inspect(false)}/>
   return <div className="rk-library rw-scroll">
     <div className="rk-switch">
       {([['company', Building2], ['project', FolderOpen], ['department', Network], ['personal', Zap]] as const).map(([s, Icon]) =>
@@ -64,8 +74,7 @@ export function Knowledge({ directory, people, write, align, manage, library }: 
           {projects.map(p => <option key={p.id} value={p.id}>{p.name} · {p.id.slice(0, 8)}</option>)}
         </select>
       </label>}
-      <p className="rw-note">{t(staff ? 'room.scopePersonal' : inProject ? 'room.projectHelp' :
-        group ? 'room.scopeDepartment' : 'room.scopeCompany')}</p>
+      <p className="rw-note">{staff ? t('room.scopePersonal') : files(scope)}</p>
       {inProject && project && <small className="rk-recipients">{t('room.projectUsers',
         { n: recipients.length, k: new Set(recipients.map(p => p.host.id)).size })}</small>}
       {staff ? <>
@@ -81,15 +90,16 @@ export function Knowledge({ directory, people, write, align, manage, library }: 
         <FolderOpen size={30}/>{t(directory.projectKnowledge ? 'tree.noProjects' : 'room.projectUpgrade')}
       </div> : group && !department ? <div className="rk-empty"><Network size={30}/><p>{t('room.needDept')}</p>
         <button className="rw-link" onClick={() => manage('')}>{t('room.people')}</button></div> : <>
-        <div className="rk-tools">
-          <label className="rw-filter"><Search size={16}/><input type="search" value={term}
-            placeholder={t('room.searchDoc')} aria-label={t('room.searchDoc')} onChange={e => search(e.target.value)}/></label>
-          <button className="rw-btn rw-primary rk-new" disabled={entries.length >= 8}
+        <LibraryFiles key={scope + '/' + scopeId} scope={{ scope, scopeId }} openLLM={openLLM}
+          label={[t(`room.${scope}`), target, scopeId.slice(0, 8)].filter(Boolean).join(' · ')}
+          asEmployee={people.length ? () => inspect(true) : undefined} term={term} search={search}>
+          <button type="button" className="rw-btn rw-primary rk-new" disabled={entries.length >= 8}
             onClick={() => write({ id: newRoomId(), title: '', body: '', enabled: false, departmentId: deptId,
               ...(inProject && { projectId: project.id }) })}>
             <Plus/>{t('room.newDoc')}</button>
-        </div>
-        <div className="rk-count"><span>{t('room.docCount', { n: entries.filter(doc => doc.enabled).length })}</span><span>{entries.length} / 8</span></div>
+        </LibraryFiles>
+        <div className="rl-heading rk-notes"><h3>{files('notes')}</h3><small>{entries.length} / 8</small>
+          <small>{t('room.docCount', { n: entries.filter(doc => doc.enabled).length })}</small></div>
         {visible.map(doc => <article className="rk-document" key={doc.id}>
           <header>
             <button className="rk-read" aria-expanded={opened === doc.id} onClick={() => expand(opened === doc.id ? '' : doc.id)}>
@@ -105,8 +115,8 @@ export function Knowledge({ directory, people, write, align, manage, library }: 
             <ClipboardCheck size={15}/>{tx('version')}
           </button>}
         </article>)}
-        {!visible.length && <div className="rk-empty"><BookOpenText size={32}/>{t(entries.length ? 'room.noResults' : 'room.noDoc')}</div>}
-        <p className="rk-visibility"><ShieldCheck size={16}/>{t('room.knowVisibility')}</p>
+        {!visible.length && <p className="rk-notes-empty">{entries.length ? t('room.noResults') : files('noNotes')}</p>}
+        <p className="rk-visibility"><ShieldCheck size={16}/>{files('admin')}</p>
       </>}
     </section>
   </div>

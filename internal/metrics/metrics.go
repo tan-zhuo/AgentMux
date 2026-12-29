@@ -123,6 +123,11 @@ type Sample struct {
 	GPUs    []GPU     `json:"gpus"`
 }
 
+// Login shells can reset PATH, including to a directory without basic
+// utilities. Keep these system paths scoped to the metrics command.
+const commandPath = `export PATH="/usr/bin:/bin:/usr/sbin:/sbin${PATH:+:$PATH}"
+`
+
 // window is how long the remote command waits between its two samples. Long
 // enough that rates are not dominated by jitter, short enough that the panel
 // still feels live.
@@ -130,7 +135,7 @@ const window = 0.5
 
 // script is deliberately one string: one exec, one round trip. Every counter
 // that needs a delta is captured on both sides of the same sleep.
-const script = `
+const script = commandPath + `
 S1=$(cat /proc/stat 2>/dev/null)
 N1=$(cat /proc/net/dev 2>/dev/null)
 D1=$(cat /proc/diskstats 2>/dev/null)
